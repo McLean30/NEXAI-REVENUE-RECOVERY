@@ -20,7 +20,7 @@ export interface WorkflowStep {
 interface FutureSectionProps {
   title: string;
   description: string;
-  milestone: number;
+  milestone: number | string;
   milestoneName: string;
   heroIcon: LucideIcon;
   heroTitle: string;

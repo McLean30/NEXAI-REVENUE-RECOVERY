@@ -93,6 +93,21 @@ export function PriorityBadge({ level }: { level: PriorityLevel }) {
   );
 }
 
+/** Marker for figures that come from the live Supabase database. */
+export function LiveTag({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md border border-[#bfe8e2] bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-teal-700 uppercase",
+        className,
+      )}
+    >
+      <span className="size-1.5 rounded-full bg-teal" aria-hidden />
+      Live data
+    </span>
+  );
+}
+
 /** Small uppercase "DEMO DATA" marker for cards showing fictional figures. */
 export function DemoTag({ className, label = "Demo data" }: { className?: string; label?: string }) {
   return (

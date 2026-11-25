@@ -5,7 +5,7 @@
  * Email addresses use reserved `.example` domains and telephone numbers use
  * Ofcom's drama/fiction ranges (01632 960xxx, 07700 900xxx), so none of them
  * can reach a real person. Do not replace this with real client or customer
- * data: real data belongs in the secured database introduced in Milestone 2.
+ * data: real data belongs in the secured Supabase database (live mode) and is never seeded from here.
  */
 
 import type {

@@ -1,15 +1,16 @@
 "use client";
 
-import { ArrowLeft, SearchX } from "lucide-react";
+import { ArrowLeft, Lock, SearchX } from "lucide-react";
 import { ButtonLink } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState, PageHeader, Skeleton } from "@/components/ui/misc";
-import { clientRepository, useClientData } from "@/lib/data/use-clients";
+import { useClientData } from "@/lib/data/client-data";
 import { ClientForm } from "./client-form";
 
 /** Create form (no clientId) or edit form for an existing demo client. */
 export function ClientEditor({ clientId }: { clientId?: string }) {
-  const { ready, clients } = useClientData();
+  const { ready, clients, repository, mode, canEdit } = useClientData();
+  const demoMode = mode === "demo";
 
   if (!clientId) {
     return (
@@ -19,7 +20,7 @@ export function ClientEditor({ clientId }: { clientId?: string }) {
           description="Set up a new client business. You can add campaigns and customer data in later milestones."
           breadcrumbs={[{ label: "Clients", href: "/clients" }, { label: "Add client" }]}
         />
-        <ClientForm repository={clientRepository} />
+        {canEdit ? <ClientForm repository={repository} demoMode={demoMode} /> : <ReadOnlyNotice />}
       </>
     );
   }
@@ -45,7 +46,7 @@ export function ClientEditor({ clientId }: { clientId?: string }) {
           icon={<SearchX className="size-6" />}
           headingLevel="h1"
           title="Client not found"
-          description="This client doesn't exist in this browser's demo data."
+          description={demoMode ? "This client doesn't exist in this browser's demo data." : "This client doesn't exist, or your account doesn't have access to it."}
           action={
             <ButtonLink href="/clients" variant="secondary" icon={<ArrowLeft className="size-4" aria-hidden />}>
               Back to clients
@@ -69,7 +70,28 @@ export function ClientEditor({ clientId }: { clientId?: string }) {
       />
       {/* Re-key on updatedAt: the page may be kept mounted (hidden) by Next.js, so
           the form must restart from the latest saved record, not stale state. */}
-      <ClientForm key={`${client.id}:${client.updatedAt}`} repository={clientRepository} client={client} />
+      {canEdit ? (
+        <ClientForm key={`${client.id}:${client.updatedAt}`} repository={repository} client={client} demoMode={demoMode} />
+      ) : (
+        <ReadOnlyNotice />
+      )}
     </>
+  );
+}
+
+function ReadOnlyNotice() {
+  return (
+    <Card>
+      <EmptyState
+        icon={<Lock className="size-6" />}
+        title="Read-only access"
+        description="Your role can view clients but not add or change them. Ask a Nexai administrator if you need edit access."
+        action={
+          <ButtonLink href="/clients" variant="secondary" icon={<ArrowLeft className="size-4" aria-hidden />}>
+            Back to clients
+          </ButtonLink>
+        }
+      />
+    </Card>
   );
 }

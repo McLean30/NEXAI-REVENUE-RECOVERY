@@ -7,7 +7,6 @@ import { Button, ButtonLink } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select, Textarea, describedBy } from "@/components/ui/form-controls";
 import { useToast } from "@/components/ui/toast";
-import { IS_DEMO_MODE } from "@/lib/config";
 import type { ClientRepository } from "@/lib/data/client-repository";
 import {
   EMPTY_CLIENT_FORM,
@@ -23,6 +22,8 @@ import { CLIENT_STATUSES, CLIENT_STATUS_LABELS, INDUSTRIES, type Client } from "
 
 interface ClientFormProps {
   repository: ClientRepository;
+  /** Demo mode adds the fictional-data safeguards (reserved email domains + confirmation). */
+  demoMode: boolean;
   /** Present when editing an existing client. */
   client?: Client;
 }
@@ -49,7 +50,8 @@ const FIELD_LABELS: Record<ClientFormField, string> = {
   fictionalDataConfirmed: "Fictional data confirmation",
 };
 
-export function ClientForm({ repository, client }: ClientFormProps) {
+export function ClientForm({ repository, client, demoMode }: ClientFormProps) {
+  const IS_DEMO_MODE = demoMode;
   const router = useRouter();
   const { toast } = useToast();
   const formId = useId();
@@ -80,6 +82,7 @@ export function ClientForm({ repository, client }: ClientFormProps) {
       setSubmitError(null);
     };
   }, [client]);
+
 
   const opts = { demoMode: IS_DEMO_MODE };
 
@@ -116,7 +119,7 @@ export function ClientForm({ repository, client }: ClientFormProps) {
       toast({
         tone: "success",
         title: isEdit ? "Client updated" : "Client added",
-        description: `${saved.businessName} was saved to this browser's demo data.`,
+        description: demoMode ? `${saved.businessName} was saved to this browser's demo data.` : `${saved.businessName} was saved.`,
       });
       router.push(`/clients/${saved.id}`);
     } catch (err) {
@@ -197,10 +200,10 @@ export function ClientForm({ repository, client }: ClientFormProps) {
           <Input {...ctl("contactName")} value={values.contactName} onChange={(e) => setField("contactName", e.target.value)} autoComplete="off" placeholder="e.g. Alex Morgan" />
         </Field>
         <Field id={id("contactEmail")} label="Contact email" required error={errors.contactEmail} hint={IS_DEMO_MODE ? FICTIONAL_EMAIL_HINT : undefined}>
-          <Input {...ctl("contactEmail", IS_DEMO_MODE)} type="email" value={values.contactEmail} onChange={(e) => setField("contactEmail", e.target.value)} inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="name@business.example" />
+          <Input {...ctl("contactEmail", IS_DEMO_MODE)} type="email" value={values.contactEmail} onChange={(e) => setField("contactEmail", e.target.value)} inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={IS_DEMO_MODE ? "name@business.example" : "name@business.co.uk"} />
         </Field>
-        <Field id={id("contactPhone")} label="Contact telephone" error={errors.contactPhone} hint="Demo tip: use fictional numbers such as 01632 960 000 or 07700 900 000.">
-          <Input {...ctl("contactPhone", true)} type="tel" value={values.contactPhone} onChange={(e) => setField("contactPhone", e.target.value)} inputMode="tel" autoComplete="off" placeholder="01632 960 123" />
+        <Field id={id("contactPhone")} label="Contact telephone" error={errors.contactPhone} hint={IS_DEMO_MODE ? "Demo tip: use fictional numbers such as 01632 960 000 or 07700 900 000." : undefined}>
+          <Input {...ctl("contactPhone", IS_DEMO_MODE)} type="tel" value={values.contactPhone} onChange={(e) => setField("contactPhone", e.target.value)} inputMode="tel" autoComplete="off" placeholder="01632 960 123" />
         </Field>
       </FormSection>
 

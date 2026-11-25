@@ -198,3 +198,38 @@ export function clientToFormValues(client: ClientInput): ClientFormValues {
     fictionalDataConfirmed: false,
   };
 }
+
+/**
+ * Server-side validation of an already-transformed ClientInput.
+ * Server Actions must never trust data from the browser, even though the
+ * form validated it, so every create/update is checked again here.
+ */
+const clientInputSchema = z
+  .object({
+    businessName: z.string().trim().min(2).max(120),
+    industry: z.enum(INDUSTRIES),
+    contactName: z.string().trim().min(2).max(100),
+    contactEmail: z.email().max(254),
+    contactPhone: z.string().trim().max(30).refine(isValidPhone),
+    websiteUrl: z.string().trim().max(300).refine(isValidWebsite),
+    businessDescription: z.string().trim().max(1000),
+    servicesOffered: z.array(z.string().trim().min(1).max(120)).max(50),
+    approxDatabaseSize: z.number().int().min(0).max(5_000_000).nullable(),
+    commissionRate: z
+      .number()
+      .gt(0)
+      .max(MAX_COMMISSION_RATE)
+      .refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, "At most two decimal places"),
+    status: z.enum(CLIENT_STATUSES),
+    internalNotes: z.string().trim().max(2000),
+  })
+  .strict();
+
+export function parseClientInput(value: unknown): { success: true; data: ClientInput } | { success: false; message: string } {
+  const result = clientInputSchema.safeParse(value);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    return { success: false, message: `Invalid client details (${issue.path.join(".") || "input"}).` };
+  }
+  return { success: true, data: { ...result.data, contactEmail: result.data.contactEmail.toLowerCase() } };
+}

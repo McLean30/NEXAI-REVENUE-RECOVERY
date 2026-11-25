@@ -9,7 +9,7 @@ export default function CustomerDatabasesPage() {
     <FutureSection
       title="Customer Databases"
       description="Each client's past customers, with the eligibility and suppression records needed to contact them lawfully."
-      milestone={2}
+      milestone="2B"
       milestoneName="Secure data foundations"
       heroIcon={Database}
       heroTitle="Client-specific customer databases"

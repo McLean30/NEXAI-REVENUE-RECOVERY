@@ -11,6 +11,8 @@ import { demoClientStore } from "@/lib/data/demo-client-store";
 import { MOBILE_TAB_HREFS, NAV_GROUPS, NAV_ITEMS, isActivePath, type NavItem } from "./nav-items";
 import { Wordmark } from "./wordmark";
 import { DemoModeBanner } from "./demo-mode-banner";
+import { SessionWatcher } from "./session-watcher";
+import { SidebarContext } from "./sidebar-context";
 
 const COLLAPSE_KEY = "nexai-rr:sidebar-collapsed";
 
@@ -139,7 +141,7 @@ function AccountArea({ collapsed }: { collapsed?: boolean }) {
   return (
     <div
       className={cn("flex items-center gap-3 rounded-xl px-2 py-2", collapsed && "justify-center px-0")}
-      title={collapsed ? "Nexai Demo User — not signed in (authentication arrives in Milestone 2)" : undefined}
+      title={collapsed ? "Nexai Demo User — not signed in (demo mode has no sign-in)" : undefined}
     >
       <span className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#3a5578] to-navy-700 text-xs font-bold text-white ring-2 ring-white/10" aria-hidden>
         ND
@@ -160,7 +162,7 @@ function AccountArea({ collapsed }: { collapsed?: boolean }) {
 /* Mobile                                                                    */
 /* ------------------------------------------------------------------------ */
 
-function MobileDrawer({ open, onClose, onReset }: { open: boolean; onClose: () => void; onReset: () => void }) {
+function MobileDrawer({ open, onClose, onReset, footer }: { open: boolean; onClose: () => void; onReset: () => void; footer?: ReactNode }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -221,8 +223,12 @@ function MobileDrawer({ open, onClose, onReset }: { open: boolean; onClose: () =
           <Navigation onNavigate={onClose} />
         </div>
         <div className="space-y-3 border-t border-white/[0.08] p-3">
-          <DemoPanel onReset={onReset} />
-          <AccountArea />
+          {footer ?? (
+            <>
+              <DemoPanel onReset={onReset} />
+              <AccountArea />
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -286,7 +292,16 @@ function TabLink({ item, active }: { item: NavItem; active: boolean }) {
 /* Shell                                                                     */
 /* ------------------------------------------------------------------------ */
 
-export function AppShell({ children }: { children: ReactNode }) {
+interface AppShellProps {
+  children: ReactNode;
+  /** "demo": fictional browser data, no sign-in. "live": Supabase + staff sign-in. */
+  mode: "demo" | "live";
+  /** Signed-in account area (live mode), rendered on the server. */
+  account?: ReactNode;
+}
+
+export function AppShell({ children, mode, account }: AppShellProps) {
+  const demo = mode === "demo";
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -352,8 +367,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Navigation collapsed={collapsed} />
         </div>
         <div className={cn("space-y-3 border-t border-white/[0.08] p-3", collapsed && "px-2.5")}>
-          <DemoPanel collapsed={collapsed} onReset={requestReset} />
-          <AccountArea collapsed={collapsed} />
+          {demo ? (
+            <>
+              <DemoPanel collapsed={collapsed} onReset={requestReset} />
+              <AccountArea collapsed={collapsed} />
+            </>
+          ) : (
+            <SidebarContext value={{ collapsed }}>{account}</SidebarContext>
+          )}
           <button
             type="button"
             onClick={toggleCollapsed}
@@ -384,15 +405,23 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Link href="/" className="rounded-xl" aria-label="Nexai Revenue Recovery — Overview">
           <Wordmark />
         </Link>
-        <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-[#f5c46b]/35 bg-[#f5c46b]/10 px-2.5 py-1 text-[11px] font-bold tracking-wider text-[#f5c46b] uppercase">
-          <FlaskConical className="size-3" aria-hidden /> Demo
-        </span>
+        {demo && (
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-[#f5c46b]/35 bg-[#f5c46b]/10 px-2.5 py-1 text-[11px] font-bold tracking-wider text-[#f5c46b] uppercase">
+            <FlaskConical className="size-3" aria-hidden /> Demo
+          </span>
+        )}
       </header>
 
-      <MobileDrawer open={drawerOpen} onClose={closeDrawer} onReset={requestReset} />
+      <MobileDrawer
+        open={drawerOpen}
+        onClose={closeDrawer}
+        onReset={requestReset}
+        footer={demo ? undefined : <SidebarContext value={{ collapsed: false }}>{account}</SidebarContext>}
+      />
+      {!demo && <SessionWatcher />}
 
       <div className={cn("transition-[padding] duration-200 ease-out", collapsed ? "lg:pl-[76px]" : "lg:pl-[264px]")}>
-        <DemoModeBanner />
+        {demo && <DemoModeBanner />}
         <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-[1400px] px-4 pt-5 pb-28 outline-none sm:px-6 sm:pt-7 lg:px-10 lg:pt-8 lg:pb-14">
           {children}
         </main>

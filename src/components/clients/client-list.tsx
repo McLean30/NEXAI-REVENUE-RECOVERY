@@ -17,8 +17,7 @@ import {
   type StatusFilter,
 } from "@/lib/clients/filter";
 import { summariseClient, type ClientSummary } from "@/lib/clients/metrics";
-import { useClientData } from "@/lib/data/use-clients";
-import { DEMO_CAMPAIGNS, DEMO_PERFORMANCE } from "@/lib/demo/seed";
+import { useClientData } from "@/lib/data/client-data";
 import { formatDate, formatPence } from "@/lib/format";
 import { CLIENT_STATUSES, CLIENT_STATUS_LABELS, INDUSTRIES, type Client, type Industry } from "@/lib/types/domain";
 import { cn, initials } from "@/lib/utils";
@@ -29,15 +28,15 @@ const STATUS_CHIPS: { value: StatusFilter; label: string }[] = [
 ];
 
 export function ClientList() {
-  const { ready, clients } = useClientData();
+  const { ready, clients, campaigns, performance, mode, canEdit } = useClientData();
   const [filters, setFilters] = useState<ClientFilters>(DEFAULT_CLIENT_FILTERS);
   const searchId = useId();
 
   const summaries = useMemo(() => {
     const map = new Map<string, ClientSummary>();
-    for (const c of clients) map.set(c.id, summariseClient(c, DEMO_CAMPAIGNS, DEMO_PERFORMANCE));
+    for (const c of clients) map.set(c.id, summariseClient(c, campaigns, performance));
     return map;
-  }, [clients]);
+  }, [clients, campaigns, performance]);
 
   const visible = useMemo(
     () => filterClients(clients, filters, (id) => summaries.get(id)?.revenueRecoveredPence ?? 0),
@@ -169,7 +168,7 @@ export function ClientList() {
               Clear filters
             </Button>
           )}
-          <DemoTag className="hidden sm:inline-flex" />
+          {mode === "demo" && <DemoTag className="hidden sm:inline-flex" />}
         </div>
       </div>
 
@@ -180,8 +179,9 @@ export function ClientList() {
           <EmptyState
             icon={<Building2 className="size-6" />}
             title="No clients yet"
-            description="Add your first fictional client to explore the client workspace."
+            description={mode === "demo" ? "Add your first fictional client to explore the client workspace." : "Add your first client business to start building its workspace."}
             action={
+              canEdit &&
               <ButtonLink href="/clients/new" icon={<Plus className="size-4" aria-hidden />}>
                 Add client
               </ButtonLink>
@@ -202,7 +202,7 @@ export function ClientList() {
       ) : (
         <>
           <ClientCards clients={visible} summaries={summaries} />
-          <ClientTable clients={visible} summaries={summaries} />
+          <ClientTable clients={visible} summaries={summaries} demo={mode === "demo"} />
         </>
       )}
     </Card>
@@ -272,11 +272,11 @@ function ClientCards({ clients, summaries }: { clients: Client[]; summaries: Map
 }
 
 /** Desktop table layout. */
-function ClientTable({ clients, summaries }: { clients: Client[]; summaries: Map<string, ClientSummary> }) {
+function ClientTable({ clients, summaries, demo }: { clients: Client[]; summaries: Map<string, ClientSummary>; demo: boolean }) {
   return (
     <div className="hidden border-t border-line xl:block">
       <table className="w-full text-left text-sm">
-        <caption className="sr-only">Clients (fictional demo data)</caption>
+        <caption className="sr-only">{demo ? "Clients (fictional demo data)" : "Clients"}</caption>
         <thead>
           <tr className="border-b border-line bg-canvas/60 text-xs tracking-wide text-muted uppercase">
             <th scope="col" className="py-3 pr-3 pl-5 font-semibold">Business</th>

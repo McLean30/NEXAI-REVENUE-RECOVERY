@@ -30,8 +30,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Breadcrumbs, EmptyState, Skeleton } from "@/components/ui/misc";
 import { useToast } from "@/components/ui/toast";
 import { summariseClient } from "@/lib/clients/metrics";
-import { clientRepository, useClientData } from "@/lib/data/use-clients";
-import { DEMO_CAMPAIGNS, DEMO_PERFORMANCE } from "@/lib/demo/seed";
+import { useClientData } from "@/lib/data/client-data";
 import { displayUrl, formatDate, formatDateTime, formatNumber, formatPence, formatPercent } from "@/lib/format";
 import { CLIENT_STATUS_LABELS, type ActivityType } from "@/lib/types/domain";
 import { cn, initials } from "@/lib/utils";
@@ -48,7 +47,9 @@ const ACTIVITY_ICONS: Record<ActivityType, LucideIcon> = {
 };
 
 export function ClientDetail({ clientId }: { clientId: string }) {
-  const { ready, clients, activity } = useClientData();
+  const { ready, clients, activity, campaigns: allCampaigns, performance, repository, mode, canEdit } = useClientData();
+  const demo = mode === "demo";
+  const tag = demo ? <DemoTag /> : undefined;
   const { toast } = useToast();
   const [dialog, setDialog] = useState<"archive" | "restore" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,8 +57,8 @@ export function ClientDetail({ clientId }: { clientId: string }) {
 
   const client = clients.find((c) => c.id === clientId);
   const campaigns = useMemo(
-    () => DEMO_CAMPAIGNS.filter((c) => c.clientId === clientId).sort((a, b) => b.date.localeCompare(a.date)),
-    [clientId],
+    () => allCampaigns.filter((c) => c.clientId === clientId).sort((a, b) => b.date.localeCompare(a.date)),
+    [allCampaigns, clientId],
   );
   const timeline = useMemo(() => activity.filter((a) => a.clientId === clientId).slice(0, 8), [activity, clientId]);
 
@@ -70,7 +71,11 @@ export function ClientDetail({ clientId }: { clientId: string }) {
           icon={<SearchX className="size-6" />}
           headingLevel="h1"
           title="Client not found"
-          description="This client doesn't exist in this browser's demo data. It may have been removed when the demo data was reset."
+          description={
+            demo
+              ? "This client doesn't exist in this browser's demo data. It may have been removed when the demo data was reset."
+              : "This client doesn't exist, or your account doesn't have access to it."
+          }
           action={
             <ButtonLink href="/clients" variant="secondary" icon={<ArrowLeft className="size-4" aria-hidden />}>
               Back to clients
@@ -81,7 +86,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
     );
   }
 
-  const summary = summariseClient(client, DEMO_CAMPAIGNS, DEMO_PERFORMANCE);
+  const summary = summariseClient(client, allCampaigns, performance);
   const archived = client.status === "archived";
 
   async function confirmAction() {
@@ -89,15 +94,19 @@ export function ClientDetail({ clientId }: { clientId: string }) {
     setBusy(true);
     try {
       if (dialog === "archive") {
-        await clientRepository.archive(client.id);
+        await repository.archive(client.id);
         toast({ tone: "success", title: "Client archived", description: `${client.businessName} is hidden from current clients. Its records are kept.` });
       } else {
-        const restored = await clientRepository.restore(client.id);
+        const restored = await repository.restore(client.id);
         toast({ tone: "success", title: "Client restored", description: `${restored.businessName} is ${CLIENT_STATUS_LABELS[restored.status].toLowerCase()} again.` });
       }
       setDialog(null);
-    } catch {
-      toast({ tone: "error", title: "Action failed", description: "The change could not be saved. Please try again." });
+    } catch (err) {
+      toast({
+        tone: "error",
+        title: "Action failed",
+        description: err instanceof Error && err.message ? err.message : "The change could not be saved. Please try again.",
+      });
     } finally {
       setBusy(false);
     }
@@ -129,6 +138,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
             </div>
           </div>
         </div>
+        {canEdit ? (
         <div className="grid grid-cols-2 gap-2 sm:flex">
           <ButtonLink href={`/clients/${client.id}/edit`} variant="secondary" icon={<Pencil className="size-4" aria-hidden />}>
             Edit
@@ -143,6 +153,9 @@ export function ClientDetail({ clientId }: { clientId: string }) {
             </Button>
           )}
         </div>
+        ) : (
+          <p className="rounded-xl bg-canvas px-3 py-2 text-sm text-muted">Read-only access</p>
+        )}
       </header>
 
       {archived && (
@@ -203,7 +216,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
               title="Campaign history"
               description="Campaigns run for this client"
               icon={<Megaphone className="size-[18px]" />}
-              action={<DemoTag />}
+              action={tag}
             />
             {campaigns.length === 0 ? (
               <EmptyState
@@ -235,6 +248,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
 
           <div className="grid gap-6 md:grid-cols-2">
             <FutureCard
+              tag={tag}
               icon={BellRing}
               title="Interested enquiries"
               milestone={5}
@@ -249,9 +263,10 @@ export function ClientDetail({ clientId }: { clientId: string }) {
               footer="Lead-by-lead tracking arrives with the Reply Analyser."
             />
             <FutureCard
+              tag={tag}
               icon={Database}
               title="Customer database"
-              milestone={2}
+              milestone="2B"
               body={
                 <>
                   <p className="font-display text-3xl font-bold text-navy tabular">
@@ -260,7 +275,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
                   <p className="mt-1 text-sm text-muted">Approximate past customers (reported by the client).</p>
                 </>
               }
-              footer="Secure imports, eligibility and suppression arrive in Milestone 2."
+              footer="Secure imports, eligibility and suppression arrive in Milestone 2B."
             />
           </div>
 
@@ -269,7 +284,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
               title="Follow-up activity"
               description="Calls, notes and changes for this client"
               icon={<History className="size-[18px]" />}
-              action={<DemoTag />}
+              action={tag}
             />
             {timeline.length === 0 ? (
               <EmptyState className="py-10" icon={<History className="size-6" />} title="No activity yet" description="Changes you make to this client will appear here." />
@@ -308,13 +323,13 @@ export function ClientDetail({ clientId }: { clientId: string }) {
               <ContactRow icon={Mail} label="Email" value={client.contactEmail} />
               <ContactRow icon={Phone} label="Telephone" value={client.contactPhone || "Not provided"} />
               <p className="rounded-xl bg-canvas p-3 text-xs leading-relaxed text-muted">
-                Contact details are shown as text only. Nothing in this demo sends emails or places calls.
+                Contact details are shown as text only. Nothing in this application sends emails or places calls.
               </p>
             </CardBody>
           </Card>
 
           <Card>
-            <CardHeader title="Revenue & commission" icon={<PoundSterling className="size-[18px]" />} action={<DemoTag />} />
+            <CardHeader title="Revenue & commission" icon={<PoundSterling className="size-[18px]" />} action={tag} />
             <CardBody>
               <dl className="space-y-3 text-sm">
                 <Row label="Agreed commission" value={formatPercent(client.commissionRate)} />
@@ -378,10 +393,10 @@ function MiniStat({ label, value, detail }: { label: string; value: string; deta
   );
 }
 
-function FutureCard({ icon: Icon, title, milestone, body, footer }: { icon: LucideIcon; title: string; milestone: number; body: ReactNode; footer: string }) {
+function FutureCard({ icon: Icon, title, milestone, body, footer, tag }: { icon: LucideIcon; title: string; milestone: number | string; body: ReactNode; footer: string; tag?: ReactNode }) {
   return (
     <Card className="flex flex-col">
-      <CardHeader title={title} icon={<Icon className="size-[18px]" />} action={<DemoTag />} headingLevel="h2" />
+      <CardHeader title={title} icon={<Icon className="size-[18px]" />} action={tag} headingLevel="h2" />
       <CardBody className="flex-1">{body}</CardBody>
       <p className="flex items-center gap-2 border-t border-line px-5 py-3 text-xs text-muted sm:px-6">
         <span className="rounded-md bg-ice px-1.5 py-0.5 font-semibold text-brand-700">M{milestone}</span>

@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Plus } from "lucide-react";
 import { ButtonLink } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/misc";
 import { ClientList } from "@/components/clients/client-list";
+import { LiveAllClients, LiveLoading } from "@/components/data/live-client-data";
+import { IS_LIVE_MODE } from "@/lib/config";
 
 export const metadata: Metadata = { title: "Clients" };
 
@@ -18,7 +21,15 @@ export default function ClientsPage() {
           </ButtonLink>
         }
       />
-      <ClientList />
+      {IS_LIVE_MODE ? (
+        <Suspense fallback={<LiveLoading><ClientList /></LiveLoading>}>
+          <LiveAllClients>
+            <ClientList />
+          </LiveAllClients>
+        </Suspense>
+      ) : (
+        <ClientList />
+      )}
     </>
   );
 }

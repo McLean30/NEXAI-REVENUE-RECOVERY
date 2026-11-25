@@ -11,7 +11,7 @@ import { ClientNotFoundError, type ClientDataSnapshot, type ClientRepository } f
  * - "Reset demo data" restores the original fictional dataset.
  *
  * localStorage is NOT secure storage. Real client data must only be stored in
- * the Supabase database introduced in Milestone 2.
+ * the Supabase database (live mode).
  */
 
 export const DEMO_STORAGE_KEY = "nexai-rr:demo-data:v1";

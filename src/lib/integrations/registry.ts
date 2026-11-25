@@ -18,7 +18,7 @@ export interface PlannedIntegration {
   name: string;
   provider: "Make.com" | "Brevo" | "OpenAI" | "Supabase" | "Email inbox";
   purpose: string;
-  milestone: number;
+  milestone: number | string;
   status: IntegrationStatus;
   notes?: string;
 }
@@ -60,7 +60,7 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
 ];
 
 export const PLATFORM_INTEGRATIONS: PlannedIntegration[] = [
-  { id: "supabase", name: "Supabase database & auth", provider: "Supabase", purpose: "Secure multi-client database, staff authentication and Row Level Security.", milestone: 2, status: "not_connected" },
+  { id: "supabase", name: "Supabase database & auth", provider: "Supabase", purpose: "Secure multi-client database, staff authentication and Row Level Security.", milestone: "2A", status: "not_connected" },
   { id: "brevo", name: "Brevo", provider: "Brevo", purpose: "Campaign drafts, approved sending and unsubscribe handling.", milestone: 4, status: "not_connected" },
   { id: "openai", name: "OpenAI", provider: "OpenAI", purpose: "Model configuration for analysis, copywriting and reply classification.", milestone: 3, status: "not_connected" },
   { id: "inbox", name: "Reply inbox", provider: "Email inbox", purpose: "Receiving campaign replies for classification.", milestone: 5, status: "not_connected" },

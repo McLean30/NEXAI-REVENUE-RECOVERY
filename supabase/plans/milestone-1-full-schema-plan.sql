@@ -1,4 +1,15 @@
 -- =============================================================================
+-- DESIGN REFERENCE ONLY — DO NOT APPLY
+-- =============================================================================
+-- This was the Milestone 1 full-schema plan. It must NOT be applied to the
+-- shared Nexai Supabase project: it uses un-prefixed table names and a generic
+-- `private` schema, and revokes privileges on ALL public tables, which would
+-- affect other Nexai applications. Future tables (customers, campaigns, leads,
+-- sales, commissions) will be re-created from this design as additive,
+-- nrr_-prefixed migrations in supabase/migrations/.
+-- =============================================================================
+
+-- =============================================================================
 -- NEXAI REVENUE RECOVERY — initial schema (planned for Milestone 2)
 -- =============================================================================
 -- Status: PREPARED, NOT YET APPLIED TO A REAL SUPABASE PROJECT.

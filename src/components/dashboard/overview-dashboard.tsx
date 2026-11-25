@@ -17,14 +17,13 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { Card, CardHeader } from "@/components/ui/card";
-import { CampaignStatusBadge, DemoTag, PriorityBadge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/misc";
+import { CampaignStatusBadge, DemoTag, LiveTag, PriorityBadge } from "@/components/ui/badge";
+import { EmptyState, Skeleton } from "@/components/ui/misc";
 import { StatCard } from "./stat-card";
 import { computeOverview } from "@/lib/clients/metrics";
-import { useClientData } from "@/lib/data/use-clients";
-import { DEMO_CAMPAIGNS, DEMO_PERFORMANCE, DEMO_PRIORITIES } from "@/lib/demo/seed";
+import { useClientData } from "@/lib/data/client-data";
 import { formatDate, formatNumber, formatPence } from "@/lib/format";
-import type { Client, PriorityKind } from "@/lib/types/domain";
+import type { Campaign, Client, PriorityKind } from "@/lib/types/domain";
 import { cn, initials } from "@/lib/utils";
 
 const PRIORITY_ICONS: Record<PriorityKind, { icon: LucideIcon; style: string }> = {
@@ -36,8 +35,9 @@ const PRIORITY_ICONS: Record<PriorityKind, { icon: LucideIcon; style: string }> 
 };
 
 export function OverviewDashboard() {
-  const { ready, clients } = useClientData();
-  const stats = useMemo(() => computeOverview(clients, DEMO_CAMPAIGNS, DEMO_PERFORMANCE), [clients]);
+  const { ready, clients, campaigns, performance, priorities, mode } = useClientData();
+  const demo = mode === "demo";
+  const stats = useMemo(() => computeOverview(clients, campaigns, performance), [clients, campaigns, performance]);
   const clientById = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
 
   return (
@@ -47,7 +47,7 @@ export function OverviewDashboard() {
           <h2 id="summary-heading" className="text-sm font-semibold tracking-wide text-muted uppercase">
             Portfolio summary
           </h2>
-          <DemoTag label="Fictional demo figures" />
+          {demo ? <DemoTag label="Fictional demo figures" /> : <LiveTag />}
         </div>
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-6 2xl:grid-cols-5">
           <StatCard
@@ -65,7 +65,7 @@ export function OverviewDashboard() {
             value={formatNumber(stats.activeCampaigns)}
             icon={Megaphone}
             accent="blue"
-            footnote={`${stats.campaignsAwaitingReview} awaiting review`}
+            footnote={demo ? `${stats.campaignsAwaitingReview} awaiting review` : "Campaigns arrive in Milestone 3"}
           />
           <StatCard
             label="Interested enquiries"
@@ -74,7 +74,7 @@ export function OverviewDashboard() {
             icon={BellRing}
             accent="violet"
             loading={!ready}
-            footnote="Handed to business owners"
+            footnote={demo ? "Handed to business owners" : "Reply tracking arrives in Milestone 5"}
           />
           <StatCard
             label="Revenue recovered"
@@ -83,7 +83,7 @@ export function OverviewDashboard() {
             icon={TrendingUp}
             accent="teal"
             loading={!ready}
-            footnote="Verified client sales"
+            footnote={demo ? "Verified client sales" : "Sales tracking arrives in Milestone 6"}
           />
           <StatCard
             label="Outstanding commission"
@@ -91,7 +91,7 @@ export function OverviewDashboard() {
             icon={PoundSterling}
             accent="amber"
             loading={!ready}
-            footnote="Earned, not yet paid"
+            footnote={demo ? "Earned, not yet paid" : "Commission tracking arrives in Milestone 6"}
             className="col-span-2 lg:col-span-3 2xl:col-span-1"
           />
         </div>
@@ -103,10 +103,18 @@ export function OverviewDashboard() {
             title="Today's priorities"
             description="What needs attention across your clients"
             icon={<CalendarCheck className="size-[18px]" />}
-            action={<DemoTag />}
+            action={demo ? <DemoTag /> : undefined}
           />
+          {priorities.length === 0 && (
+            <EmptyState
+              className="py-10"
+              icon={<CalendarCheck className="size-6" />}
+              title="Nothing needs attention yet"
+              description="Priorities will appear here once campaigns, replies and commissions are being tracked."
+            />
+          )}
           <ul className="divide-y divide-line" aria-label="Today's priorities">
-            {DEMO_PRIORITIES.map((p) => {
+            {priorities.map((p) => {
               const { icon: Icon, style } = PRIORITY_ICONS[p.kind];
               const client = p.clientId ? clientById.get(p.clientId) : undefined;
               return (
@@ -136,9 +144,11 @@ export function OverviewDashboard() {
               );
             })}
           </ul>
-          <p className="border-t border-line px-5 py-3 text-xs text-muted sm:px-6">
-            Illustrative only — automated reminders are not active in Milestone 1.
-          </p>
+          {demo && (
+            <p className="border-t border-line px-5 py-3 text-xs text-muted sm:px-6">
+              Illustrative only — automated reminders are not active yet.
+            </p>
+          )}
         </Card>
 
         <Card className="2xl:col-span-3">
@@ -146,11 +156,11 @@ export function OverviewDashboard() {
             title="Recent campaigns"
             description="Latest activity across client campaigns"
             icon={<Megaphone className="size-[18px]" />}
-            action={<DemoTag />}
+            action={demo ? <DemoTag /> : undefined}
           />
-          <RecentCampaigns ready={ready} clientById={clientById} />
+          <RecentCampaigns ready={ready} clientById={clientById} campaigns={campaigns} demo={demo} />
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-3 sm:px-6">
-            <p className="text-xs text-muted">No emails are sent or scheduled from this demo.</p>
+            <p className="text-xs text-muted">No emails are sent or scheduled from this dashboard.</p>
             <Link
               href="/campaign-studio"
               className="inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-brand hover:text-brand-700"
@@ -164,8 +174,18 @@ export function OverviewDashboard() {
   );
 }
 
-function RecentCampaigns({ ready, clientById }: { ready: boolean; clientById: Map<string, Client> }) {
-  const campaigns = [...DEMO_CAMPAIGNS].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7);
+function RecentCampaigns({
+  ready,
+  clientById,
+  campaigns: allCampaigns,
+  demo,
+}: {
+  ready: boolean;
+  clientById: Map<string, Client>;
+  campaigns: Campaign[];
+  demo: boolean;
+}) {
+  const campaigns = [...allCampaigns].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7);
 
   if (!ready) {
     return (
@@ -174,6 +194,17 @@ function RecentCampaigns({ ready, clientById }: { ready: boolean; clientById: Ma
           <Skeleton key={i} className="h-12 w-full" />
         ))}
       </div>
+    );
+  }
+
+  if (campaigns.length === 0) {
+    return (
+      <EmptyState
+        className="py-10"
+        icon={<Megaphone className="size-6" />}
+        title="No campaigns yet"
+        description="Campaigns will be created in Campaign Studio from Milestone 3."
+      />
     );
   }
 
@@ -208,7 +239,7 @@ function RecentCampaigns({ ready, clientById }: { ready: boolean; clientById: Ma
       {/* Desktop: table */}
       <div className="hidden md:block">
         <table className="w-full text-left text-sm">
-          <caption className="sr-only">Recent campaigns (fictional demo data)</caption>
+          <caption className="sr-only">{demo ? "Recent campaigns (fictional demo data)" : "Recent campaigns"}</caption>
           <thead>
             <tr className="border-b border-line text-xs font-semibold tracking-wide text-muted uppercase">
               <th scope="col" className="py-3 pr-3 pl-6 font-semibold">Campaign</th>

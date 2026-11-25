@@ -1,24 +1,19 @@
-import type { Client, ClientInput, Industry } from "@/lib/types/domain";
-import { INDUSTRIES } from "@/lib/types/domain";
-import type { ClientContactRow, ClientRow } from "@/lib/types/database";
+import { INDUSTRIES, type ActivityEvent, type ActivityType, type Client, type ClientInput, type Industry } from "@/lib/types/domain";
+import type { NrrAuditEventRow, NrrClientRow } from "@/lib/types/database";
 
-/**
- * Mapping between database rows and the UI's `Client` shape. Used by the
- * Supabase repository in Milestone 2; covered by tests now so the mapping is
- * ready and the domain/database types cannot silently drift apart.
- */
-export function clientFromRows(row: ClientRow, primaryContact: ClientContactRow | null): Client {
+/** Map a database row to the UI's `Client` shape. */
+export function clientFromRow(row: NrrClientRow): Client {
   const industry = (INDUSTRIES as readonly string[]).includes(row.industry) ? (row.industry as Industry) : "Other";
   return {
     id: row.id,
     businessName: row.business_name,
     industry,
-    contactName: primaryContact?.full_name ?? "",
-    contactEmail: primaryContact?.email ?? "",
-    contactPhone: primaryContact?.phone ?? "",
+    contactName: row.contact_name,
+    contactEmail: row.contact_email,
+    contactPhone: row.contact_phone ?? "",
     websiteUrl: row.website_url ?? "",
     businessDescription: row.business_description ?? "",
-    servicesOffered: row.services_offered,
+    servicesOffered: row.services_offered ?? [],
     approxDatabaseSize: row.approx_database_size,
     commissionRate: Number(row.commission_rate),
     status: row.status,
@@ -30,27 +25,41 @@ export function clientFromRows(row: ClientRow, primaryContact: ClientContactRow 
   };
 }
 
-/** Columns written to `clients` for an insert/update (contact is stored separately). */
+/**
+ * Columns written for an insert/update. Status is excluded: archiving and
+ * restoring are separate, explicit operations.
+ */
 export function clientInputToRow(input: ClientInput) {
   return {
     business_name: input.businessName,
     industry: input.industry,
-    website_url: input.websiteUrl || null,
-    business_description: input.businessDescription || null,
+    contact_name: input.contactName,
+    contact_email: input.contactEmail,
+    contact_phone: input.contactPhone,
+    website_url: input.websiteUrl,
+    business_description: input.businessDescription,
     services_offered: input.servicesOffered,
     approx_database_size: input.approxDatabaseSize,
     commission_rate: input.commissionRate,
-    status: input.status,
-    internal_notes: input.internalNotes || null,
-  } satisfies Partial<ClientRow>;
+    internal_notes: input.internalNotes,
+  } satisfies Partial<NrrClientRow>;
 }
 
-export function primaryContactFromInput(input: ClientInput, clientId: string) {
+const ACTION_TYPES: Record<string, ActivityType> = {
+  client_created: "client_created",
+  client_updated: "client_updated",
+  client_status_changed: "status_changed",
+  client_archived: "client_archived",
+  client_restored: "client_restored",
+};
+
+export function activityFromAuditRow(row: NrrAuditEventRow): ActivityEvent {
   return {
-    client_id: clientId,
-    full_name: input.contactName,
-    email: input.contactEmail || null,
-    phone: input.contactPhone || null,
-    is_primary: true,
-  } satisfies Partial<ClientContactRow>;
+    id: String(row.id),
+    clientId: row.client_id ?? "",
+    type: ACTION_TYPES[row.action] ?? "note",
+    summary: row.summary,
+    actor: row.actor_name ?? "Unknown user",
+    occurredAt: row.occurred_at,
+  };
 }

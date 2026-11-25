@@ -18,7 +18,9 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/misc";
 import { ResetDemoDataButton } from "@/components/layout/reset-demo-data";
-import { getServerConfigStatus } from "@/lib/config";
+import { IS_LIVE_MODE, SUPABASE_URL, getServerConfigStatus } from "@/lib/config";
+import { getStaffAccess } from "@/lib/auth/staff";
+import { Suspense } from "react";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -26,13 +28,12 @@ interface SettingsArea {
   icon: LucideIcon;
   title: string;
   description: string;
-  milestone: number;
+  milestone: number | string;
 }
 
 const AREAS: SettingsArea[] = [
   { icon: Building, title: "Nexai account", description: "Company details, billing contact and default commission terms.", milestone: 2 },
-  { icon: Users, title: "Team members", description: "Invite Nexai staff, assign roles (owner, admin, operator, viewer) and client access.", milestone: 2 },
-  { icon: Database, title: "Supabase connection", description: "Database, authentication and Row Level Security for multi-client data separation.", milestone: 2 },
+  { icon: Users, title: "Team members", description: "Invite Nexai staff, assign roles (owner, admin, operator, viewer) and client access from the dashboard. Today this is done by a database administrator.", milestone: 7 },
   { icon: Workflow, title: "Make.com connections", description: "Server-side webhooks for NRR 01–04, configured per environment.", milestone: 3 },
   { icon: Mail, title: "Brevo connections", description: "Per-client sender details, lists and campaign draft preparation.", milestone: 4 },
   { icon: Sparkles, title: "OpenAI configuration", description: "Model choice and usage limits for analysis, copywriting and reply classification.", milestone: 3 },
@@ -48,6 +49,40 @@ export default function SettingsPage() {
       <PageHeader title="Settings" description="Workspace configuration, connections and security. Most settings arrive with the milestones that need them." />
 
       <div className="space-y-6 lg:space-y-8">
+        {IS_LIVE_MODE ? (
+          <Card id="data-mode" className="scroll-mt-24 overflow-hidden">
+            <div className="border-b border-[#bfe8e2] bg-teal-50 px-5 py-4 sm:px-6">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="grid size-10 place-items-center rounded-xl bg-[#d3f1ec] text-teal-700" aria-hidden>
+                  <Database className="size-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-[15px] font-semibold text-navy">Data mode: Live</h2>
+                  <p className="text-sm text-teal-700">Connected to the shared Nexai Supabase project.</p>
+                </div>
+                <Badge tone="teal">Live</Badge>
+              </div>
+            </div>
+            <CardBody className="grid gap-6 lg:grid-cols-2">
+              <ul className="space-y-2.5 text-sm leading-relaxed text-ink">
+                <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Client records are stored in Supabase and available on any device you sign in from.</li>
+                <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Only active Revenue Recovery staff can sign in. A Supabase account on its own grants no access.</li>
+                <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Row Level Security limits every query to the clients your role permits.</li>
+                <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Client changes are recorded in an access-controlled audit log.</li>
+                <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Revenue Recovery tables are prefixed nrr_ and kept separate from other Nexai applications.</li>
+              </ul>
+              <div className="rounded-2xl border border-line bg-canvas p-4">
+                <h3 className="text-sm font-semibold text-navy">Your access</h3>
+                <Suspense fallback={<p className="mt-2 text-sm text-muted">Loading…</p>}>
+                  <CurrentStaff />
+                </Suspense>
+                <p className="mt-4 text-xs leading-relaxed text-muted">
+                  Supabase project: <span className="font-mono break-all">{SUPABASE_URL.replace(/^https:\/\//, "")}</span>
+                </p>
+              </div>
+            </CardBody>
+          </Card>
+        ) : (
         <Card id="data-mode" className="scroll-mt-24 overflow-hidden">
           <div className="border-b border-[#f1d9a6] bg-[#fff8ea] px-5 py-4 sm:px-6">
             <div className="flex flex-wrap items-center gap-3">
@@ -78,6 +113,7 @@ export default function SettingsPage() {
             </div>
           </CardBody>
         </Card>
+        )}
 
         <section aria-labelledby="areas-heading">
           <h2 id="areas-heading" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
@@ -130,5 +166,24 @@ export default function SettingsPage() {
         </Card>
       </div>
     </>
+  );
+}
+
+const ROLE_DESCRIPTIONS = {
+  owner: "Owner — full access to every client and the audit log.",
+  admin: "Admin — full access to every client and the audit log.",
+  operator: "Operator — can view and edit the clients assigned to you, and add new clients.",
+  viewer: "Viewer — read-only access to the clients assigned to you.",
+} as const;
+
+async function CurrentStaff() {
+  const access = await getStaffAccess();
+  if (access.status !== "staff") return null;
+  return (
+    <div className="mt-2 text-sm">
+      <p className="font-semibold text-navy">{access.staff.fullName}</p>
+      <p className="text-muted">{access.staff.email}</p>
+      <p className="mt-2 text-ink">{ROLE_DESCRIPTIONS[access.staff.role]}</p>
+    </div>
   );
 }

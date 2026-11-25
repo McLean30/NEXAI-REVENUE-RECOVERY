@@ -20,12 +20,12 @@ function makeRepo(): ClientRepository & { create: ReturnType<typeof vi.fn>; upda
   };
 }
 
-function renderForm(props: { client?: Client } = {}) {
+function renderForm(props: { client?: Client; demoMode?: boolean } = {}) {
   const repo = makeRepo();
   const user = userEvent.setup();
   render(
     <ToastProvider>
-      <ClientForm repository={repo} {...props} />
+      <ClientForm repository={repo} demoMode={props.demoMode ?? true} client={props.client} />
     </ToastProvider>,
   );
   return { repo, user };
@@ -92,6 +92,33 @@ describe("ClientForm", () => {
     await vi.waitFor(() => expect(repo.update).toHaveBeenCalledTimes(1));
     expect(repo.update.mock.calls[0][0]).toBe(client.id);
     expect(repo.update.mock.calls[0][1]).toMatchObject({ businessName: "ABC Plumbing & Heating Ltd", commissionRate: 10 });
+  });
+
+  it("live mode accepts real business emails and has no fictional-data checkbox", async () => {
+    const { repo, user } = renderForm({ demoMode: false });
+    expect(screen.queryByLabelText(/i confirm these details are fictional/i)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText(/business name/i), "Harbour Dental");
+    await user.selectOptions(screen.getByLabelText(/^industry/i), "Dental");
+    await user.type(screen.getByLabelText(/main contact name/i), "Sam Lee");
+    await user.type(screen.getByLabelText(/contact email/i), "sam@harbourdental.co.uk");
+    await user.type(screen.getByLabelText(/agreed commission/i), "5");
+    await user.click(screen.getByRole("button", { name: "Add client" }));
+    await vi.waitFor(() => expect(repo.create).toHaveBeenCalledTimes(1));
+    expect(repo.create.mock.calls[0][0]).toMatchObject({ contactEmail: "sam@harbourdental.co.uk" });
+    expect(await screen.findByText("Harbour Dental was saved.")).toBeInTheDocument();
+  });
+
+  it("shows a server error message when saving fails", async () => {
+    const { repo, user } = renderForm({ demoMode: false });
+    repo.create.mockRejectedValueOnce(new Error("Your role is read-only, so you can't change clients."));
+    await user.type(screen.getByLabelText(/business name/i), "Harbour Dental");
+    await user.selectOptions(screen.getByLabelText(/^industry/i), "Dental");
+    await user.type(screen.getByLabelText(/main contact name/i), "Sam Lee");
+    await user.type(screen.getByLabelText(/contact email/i), "sam@harbourdental.co.uk");
+    await user.type(screen.getByLabelText(/agreed commission/i), "5");
+    await user.click(screen.getByRole("button", { name: "Add client" }));
+    expect(await screen.findByText(/read-only/)).toBeInTheDocument();
+    expect(pushMock).not.toHaveBeenCalled();
   });
 
   it("locks the status field for archived clients", () => {

@@ -1,7 +1,10 @@
+import { Suspense } from "react";
 import { Plus } from "lucide-react";
 import { ButtonLink } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/misc";
 import { OverviewDashboard } from "@/components/dashboard/overview-dashboard";
+import { LiveAllClients, LiveLoading } from "@/components/data/live-client-data";
+import { IS_LIVE_MODE } from "@/lib/config";
 
 export default function OverviewPage() {
   return (
@@ -15,7 +18,15 @@ export default function OverviewPage() {
           </ButtonLink>
         }
       />
-      <OverviewDashboard />
+      {IS_LIVE_MODE ? (
+        <Suspense fallback={<LiveLoading><OverviewDashboard /></LiveLoading>}>
+          <LiveAllClients>
+            <OverviewDashboard />
+          </LiveAllClients>
+        </Suspense>
+      ) : (
+        <OverviewDashboard />
+      )}
     </>
   );
 }
