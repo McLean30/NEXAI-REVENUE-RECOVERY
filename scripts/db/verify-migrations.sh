@@ -16,9 +16,13 @@ for f in supabase/migrations/*.sql; do
   echo "Applying $f"
   psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$f"
 done
-# The RLS test always ends by raising NRR_RLS_REPORT (which rolls it back).
-OUT=$(psql "$DB_URL" -q -f scripts/db/nrr-rls-test.sql 2>&1 || true)
+# Each RLS test always ends by raising NRR_RLS_REPORT (which rolls it back).
+STATUS=0
+for t in scripts/db/nrr-rls-test.sql scripts/db/nrr-contacts-rls-test.sql; do
+  OUT=$(psql "$DB_URL" -q -f "$t" 2>&1 || true)
+  REPORT=$(echo "$OUT" | grep -o 'NRR_RLS_REPORT.*' || true)
+  echo "$t: ${REPORT:-$OUT}"
+  echo "$REPORT" | grep -q 'failed=0 ' || STATUS=1
+done
 psql "$ADMIN_URL" -q -c "drop database if exists $DB"
-REPORT=$(echo "$OUT" | grep -o 'NRR_RLS_REPORT.*' || true)
-echo "${REPORT:-$OUT}"
-echo "$REPORT" | grep -q 'failed=0' && echo "RLS test passed" || { echo "RLS test FAILED"; exit 1; }
+[ $STATUS -eq 0 ] && echo "RLS tests passed" || { echo "RLS tests FAILED"; exit 1; }

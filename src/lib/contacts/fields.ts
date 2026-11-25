@@ -1,0 +1,116 @@
+/**
+ * Internal customer fields that CSV columns can be mapped to, plus the
+ * header aliases used to suggest mappings automatically. Suggestions are only
+ * suggestions: the user reviews and confirms every mapping before import.
+ */
+
+export type ContactFieldKey =
+  | "email"
+  | "first_name"
+  | "last_name"
+  | "full_name"
+  | "customer_reference"
+  | "phone"
+  | "previous_service"
+  | "previous_category"
+  | "customer_type"
+  | "last_purchase_date"
+  | "notes"
+  | "marketing_consent"
+  | "consent_date"
+  | "consent_source"
+  | "marketing_preference"
+  | "last_marketing_contact_date";
+
+/** What to do with a CSV column. */
+export type ColumnTarget = ContactFieldKey | "__additional" | "__ignore";
+
+export interface ContactFieldDef {
+  key: ContactFieldKey;
+  label: string;
+  description: string;
+  kind: "email" | "text" | "date" | "consent";
+  maxLength?: number;
+  aliases: string[];
+}
+
+export const CONTACT_FIELDS: ContactFieldDef[] = [
+  { key: "email", label: "Email address", description: "Required. One per customer.", kind: "email", aliases: ["email", "emailaddress", "e-mail", "customeremail", "mail", "emailaddr", "contactemail"] },
+  { key: "first_name", label: "First name", description: "", kind: "text", maxLength: 100, aliases: ["firstname", "forename", "givenname", "first"] },
+  { key: "last_name", label: "Last name", description: "", kind: "text", maxLength: 100, aliases: ["lastname", "surname", "familyname", "last"] },
+  { key: "full_name", label: "Full name (split into first/last)", description: "Used when there is a single name column.", kind: "text", maxLength: 200, aliases: ["name", "customername", "fullname", "clientname", "contactname", "customer"] },
+  { key: "customer_reference", label: "Customer reference", description: "The client's own ID for the customer.", kind: "text", maxLength: 100, aliases: ["customerref", "customerreference", "customerid", "reference", "ref", "accountnumber", "accountno", "customernumber", "clientid", "id", "customerno"] },
+  { key: "phone", label: "Telephone", description: "", kind: "text", maxLength: 40, aliases: ["phone", "telephone", "tel", "mobile", "phonenumber", "contactnumber", "mobilenumber", "telephonenumber"] },
+  { key: "previous_service", label: "Previous service or product", description: "What they bought or had done.", kind: "text", maxLength: 200, aliases: ["lastjob", "service", "lastservice", "previousservice", "jobtype", "product", "lastproduct", "treatment", "servicetype", "lastpurchaseitem", "previousproduct", "job"] },
+  { key: "previous_category", label: "Purchase category", description: "Broad category of the last purchase.", kind: "text", maxLength: 120, aliases: ["category", "servicecategory", "productcategory", "purchasecategory", "previouscategory", "jobcategory"] },
+  { key: "customer_type", label: "Customer type", description: "e.g. Residential, Commercial, New, Returning.", kind: "text", maxLength: 60, aliases: ["customertype", "type", "accounttype", "clienttype"] },
+  { key: "last_purchase_date", label: "Last purchase date", description: "Never estimated: blank if unknown.", kind: "date", aliases: ["lastpurchase", "lastpurchasedate", "servicedate", "lastvisit", "lastappointment", "lastjobdate", "lastorderdate", "dateoflastservice", "lastservicedate", "lastbooking", "purchasedate", "lastvisitdate", "jobdate"] },
+  { key: "notes", label: "Customer notes", description: "", kind: "text", maxLength: 2000, aliases: ["notes", "note", "comments", "comment", "customernotes"] },
+  { key: "marketing_consent", label: "Marketing consent status", description: "e.g. Yes / No / Unsubscribed / Soft opt-in.", kind: "consent", aliases: ["marketingconsent", "consent", "optin", "marketingoptin", "emailconsent", "subscribed", "marketing", "marketingstatus", "emailoptin", "newsletter", "emailmarketing", "consentstatus"] },
+  { key: "consent_date", label: "Consent date", description: "", kind: "date", aliases: ["consentdate", "optindate", "dateofconsent", "consentgiven", "subscribeddate"] },
+  { key: "consent_source", label: "Consent source", description: "Where consent was collected.", kind: "text", maxLength: 300, aliases: ["consentsource", "optinsource", "signupsource", "source", "leadsource"] },
+  { key: "marketing_preference", label: "Marketing preference", description: "", kind: "text", maxLength: 300, aliases: ["marketingpreference", "preferences", "contactpreference", "preference", "communicationpreference"] },
+  { key: "last_marketing_contact_date", label: "Last marketing contact date", description: "Only if the client actually knows it.", kind: "date", aliases: ["lastmarketingcontact", "lastemailed", "lastcontacted", "lastcontactdate", "lastmarketingemail", "lastemaildate", "lastcampaigndate"] },
+];
+
+export const FIELD_BY_KEY = Object.fromEntries(CONTACT_FIELDS.map((f) => [f.key, f])) as Record<ContactFieldKey, ContactFieldDef>;
+
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_ROWS = 10_000;
+export const MAX_COLUMNS = 100;
+export const MAX_ADDITIONAL_FIELDS = 20;
+export const IMPORT_BATCH_SIZE = 500;
+
+export function normaliseHeader(header: string): string {
+  return header.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Suggest a target for each header. Each internal field is suggested at most
+ * once (first matching column wins); everything else defaults to "ignore" so
+ * nothing is imported without the user choosing it.
+ */
+export function suggestMapping(headers: string[]): ColumnTarget[] {
+  const used = new Set<ContactFieldKey>();
+  const exact = headers.map((h) => {
+    const n = normaliseHeader(h);
+    const field = CONTACT_FIELDS.find((f) => !used.has(f.key) && f.aliases.includes(n));
+    if (field) used.add(field.key);
+    return field?.key ?? null;
+  });
+  // Second pass: looser "contains" matches for headers like "Customer Email Address".
+  return exact.map((target, i): ColumnTarget => {
+    if (target) return target;
+    const n = normaliseHeader(headers[i]);
+    if (!used.has("email") && n.includes("email")) {
+      used.add("email");
+      return "email";
+    }
+    if (!used.has("last_purchase_date") && /(last|previous).*(date|visit|purchase|service|job)/.test(n) && !n.includes("marketing") && !n.includes("contact")) {
+      used.add("last_purchase_date");
+      return "last_purchase_date";
+    }
+    return "__ignore";
+  });
+}
+
+export interface MappingProblem {
+  code: "no_email" | "duplicate_target" | "name_conflict";
+  message: string;
+}
+
+export function checkMapping(mapping: ColumnTarget[]): MappingProblem[] {
+  const problems: MappingProblem[] = [];
+  const counts = new Map<ColumnTarget, number>();
+  for (const t of mapping) counts.set(t, (counts.get(t) ?? 0) + 1);
+  if (!counts.has("email")) problems.push({ code: "no_email", message: "Choose which column contains the email address." });
+  for (const [t, n] of counts) {
+    if (t !== "__ignore" && t !== "__additional" && n > 1) {
+      problems.push({ code: "duplicate_target", message: `"${FIELD_BY_KEY[t].label}" is mapped from ${n} columns. Map each field from one column only.` });
+    }
+  }
+  if (counts.has("full_name") && (counts.has("first_name") || counts.has("last_name"))) {
+    problems.push({ code: "name_conflict", message: "Use either a full-name column or first/last name columns, not both." });
+  }
+  return problems;
+}

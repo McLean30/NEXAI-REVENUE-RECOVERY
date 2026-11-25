@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   Archive,
   ArchiveRestore,
@@ -273,9 +274,17 @@ export function ClientDetail({ clientId }: { clientId: string }) {
                     {client.approxDatabaseSize !== null ? formatNumber(client.approxDatabaseSize) : "—"}
                   </p>
                   <p className="mt-1 text-sm text-muted">Approximate past customers (reported by the client).</p>
+                  {!demo && (
+                    <Link
+                      href={`/customer-databases?client=${client.id}`}
+                      className="mt-3 inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-brand hover:underline"
+                    >
+                      Open customer database
+                    </Link>
+                  )}
                 </>
               }
-              footer="Secure imports, eligibility and suppression arrive in Milestone 2B."
+              footer={demo ? "Customer databases need live mode (secure sign-in and database)." : "Imports, eligibility evidence and suppressions are managed per client."}
             />
           </div>
 

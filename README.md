@@ -5,10 +5,11 @@ reactivation campaigns for multiple UK small and medium-sized businesses — fro
 client onboarding through campaigns, interested enquiries, verified sales and
 commission.
 
-> **Status: Milestone 2A — Supabase integration and secure staff authentication.**
-> Client management runs on the shared Nexai Supabase project with real sign-in,
-> Row Level Security and an audit log. Campaigns, replies, revenue and AI/email
-> integrations are not built yet, and nothing sends email.
+> **Status: Milestone 2B — customer database management and segmentation.**
+> Client management and per-client customer databases run on the shared Nexai
+> Supabase project with real sign-in, Row Level Security and audit trails.
+> Campaigns, replies, revenue and all AI/email integrations are not built yet:
+> nothing sends email and nothing is sent to Make.com, Brevo or OpenAI.
 
 ---
 
@@ -81,6 +82,40 @@ This takes effect on their next request.
 `grant_staff` / `deactivate_staff` can only be run by a database administrator
 (the SQL Editor); they cannot be called through the API.
 
+## Customer databases (Milestone 2B)
+
+Each client has its own, completely separate customer database. The same email
+under two clients is two unrelated records; nothing is merged across clients.
+
+**Uploading a CSV** (Customer Databases → *Upload database*; owners, admins and operators):
+
+1. **Client & file:** choose the client, then a `.csv` file (≤ 5 MB, ≤ 10,000 rows, ≤ 100 columns). The file is read in the browser, in a background worker. **The original file is never uploaded or stored.**
+2. **Preview:** the first 5 rows exactly as in the file.
+3. **Map columns:** obvious mappings are suggested (e.g. *Customer Name / Email / Last Job / Service Date* or *First Name / Surname / Email Address / Last Purchase*). Every column can be mapped, kept as "additional information" or excluded. The email column is required. You see a preview of how rows will be stored.
+4. **Validate:** emails are normalised and checked. Dates are read as UK day-month-year, and invalid or future dates are left blank (never guessed). You see duplicates within the file, contacts already stored for the client and contacts already suppressed. For existing contacts, choose **skip** (default) or **fill blanks only**; neither ever overwrites values, eligibility or suppression.
+5. **Eligibility:** a summary of what the file says about consent. **No contact can become "Verified eligible" through an import.** "Consent" with a date or source is recorded as *consent evidence recorded*; without evidence it becomes *pending review*; a soft opt-in is *pending review*; unrecognised values are *pending review*; opt-outs ("Unsubscribed", "No") become suppressions. You must acknowledge this before continuing.
+6. **Confirm:** a summary, then import. Rows are sent in batches of 500, re-validated on the server and written by a database function running under RLS. You can stop between batches; re-running a file never duplicates contacts.
+7. **Results:** counts, with a link to the import summary (row numbers and issue codes only, no customer values).
+
+Sample fictional files are in `samples/`: `customers-clean.csv`, `customers-messy.csv` (every kind of problem), `customers-reimport.csv` and `customers-5000.csv`.
+
+**Marketing eligibility** (states: Unknown, Pending review, Consent evidence recorded, Soft opt-in evidence recorded, Verified eligible, Ineligible, plus Unsubscribed and Suppressed, which come from suppressions and always take priority):
+
+- Evidence fields: permission basis, consent date, source, evidence reference, whether an opt-out was offered, whether it was exercised, whether campaigns concern similar products, notes, reviewer and review date (recorded automatically).
+- **Only owners/admins can set "Verified eligible"**, one contact at a time, and the database rejects it unless the evidence is complete. For consent that means a date plus a source or reference. For a soft opt-in it means opt-out offered, not exercised, similar products only, plus a source or reference. There is no bulk "mark all eligible" action.
+- An exercised opt-out forces *Ineligible*.
+- "Eligible for marketing" means verified, not suppressed, and follow-ups not stopped. A separate provider-policy check (`provider_policy_verified_at`) is reserved for before sending (Milestone 4); soft opt-in is **not** treated as provider-approved consent.
+
+**Suppressions** are stored by client and email, so they survive re-imports and even outlive the contact record. Reasons: unsubscribed, marketing objection, hard bounce, spam complaint, manual, unclear permission, other. They can't be edited or deleted. Lifting one requires an owner/admin and a written reason of at least 10 characters, and is audited. There is no automatic resubscription.
+
+**Segments:** filter by last purchase (recent, inactive 6/12/24 months, potentially due annual service, unknown date), date range, service, category, customer type, effective eligibility, last marketing contact and follow-up status. Every preview shows **contacts in segment** and **eligible for marketing now** as separate numbers. Missing data never matches a date filter. Segments can be saved; their counts are recalculated live.
+
+**Contact frequency:** last marketing email, last campaign reference, last reply, engagement status, and a follow-up stop with reason. Past contacts can only be recorded manually, with a date, when the client reports them; nothing is estimated.
+
+**Customer record page:** information (email and client can't be changed), eligibility evidence review, suppression, follow-ups, import source and a full history of every change.
+
+**NRR 01 payload:** the Segments page shows the aggregated analysis payload prepared on the server: business name, industry, description, services, campaign goal, totals and segment counts by service category and purchase period. **It contains no personal data, groups under 5 customers are merged or dropped, and it is not sent anywhere.** The webhook connects in Milestone 3.
+
 ## Scripts
 
 | Command | What it does |
@@ -90,9 +125,12 @@ This takes effect on their next request.
 | `npm run lint` | ESLint |
 | `npm test` | Unit and component tests (Vitest + Testing Library) |
 | `npm run verify` | typecheck → lint → test → build |
-| `npm run db:verify` | Apply the migrations to a throwaway **local** PostgreSQL database and run the RLS test (refuses hosted Supabase URLs) |
+| `npm run db:verify` | Apply the migrations to a throwaway **local** PostgreSQL database and run both RLS test suites (refuses hosted Supabase URLs) |
 | `node scripts/live-security-test.mjs` | Direct-API attack test against the real project with test accounts (see the file header) |
 | `node scripts/e2e-live.cjs` | Browser end-to-end test of the live app with test accounts (see the file header) |
+| `node scripts/live-security-test-contacts.mjs` | Direct-API attack test of customer-database isolation, eligibility and suppression rules |
+| `node scripts/e2e-contacts.cjs` | Browser end-to-end test of uploads, re-imports, 5,000-row import, eligibility, suppression, segments, isolation and mobile |
+| `node scripts/generate-sample-contacts.mjs` | Regenerates the fictional sample CSVs in `samples/` |
 
 The live scripts need fictional test accounts, passed via `NRR_TEST_USERS_FILE`.
 They create clients named `NRR TEST …`, which a database admin removes afterwards.
@@ -142,8 +180,13 @@ No service-role or secret key is used anywhere.
 Project: **McLean30's Project** (`owjllllafgxokjwuqjlr`, eu-west-1). It also hosts
 Nexai HQ (`hq_*` tables), which this app never touches.
 
-Migration `supabase/migrations/20261125143030_nrr_core.sql` (applied) is additive
-only:
+Applied migrations (all additive):
+
+- `20261125143030_nrr_core.sql` (2A): staff, clients, access, audit
+- `20261125155735_nrr_customer_databases.sql` (2B): customer databases (below). Its only change to an existing object is to Revenue Recovery's own `nrr_audit_events`: the allowed entity types were extended and its read policy recreated.
+- `20261125160450_nrr_match_contacts.sql` (2B): pre-import duplicate/suppression check
+
+2A objects:
 
 | Object | Purpose |
 | --- | --- |
@@ -153,6 +196,12 @@ only:
 | `public.nrr_audit_events` | Append-only audit trail written by triggers |
 | `public.nrr_staff_role`, `nrr_access_level`, `nrr_client_status` | Enum types |
 | schema `nrr_private` | RLS helpers, triggers, `grant_staff` / `deactivate_staff` (not exposed via the API) |
+| `public.nrr_contacts` *(2B)* | A client's customers, with eligibility evidence and contact-frequency fields. `unique (client_id, email)` |
+| `public.nrr_contact_imports` *(2B)* | Import history, counts, column mapping and issue codes (no customer values) |
+| `public.nrr_contact_suppressions` *(2B)* | Per-client suppressions by email; immutable except an admin lift with reason |
+| `public.nrr_segments` *(2B)* | Saved segment filters (archived, never deleted) |
+| `public.nrr_contact_events` *(2B)* | Append-only per-customer history |
+| RPCs *(2B, security invoker)* | `nrr_import_contacts_batch`, `nrr_list_contacts`, `nrr_segment_preview`, `nrr_contact_stats`, `nrr_contact_analysis`, `nrr_match_contacts` |
 
 Key rules enforced in the database:
 
@@ -163,18 +212,19 @@ Key rules enforced in the database:
 - Every client create/update/archive/restore is audited with staff member, action, client and timestamp. Staff and access changes are audited too. Owners/admins read the whole log; other staff read events only for clients they can see. Nobody can edit or delete audit rows through the API.
 - Future client-owned tables (customers, campaigns, leads, sales, commissions) must carry `client_id` → `nrr_clients.id`. The plan in `supabase/plans/` shows the composite-key pattern for keeping records from mixing between clients.
 
-## Verification (Milestone 2A)
+## Verification
 
 | Check | Result |
 | --- | --- |
 | TypeScript, ESLint, production build (live and demo) | Pass |
-| Unit/component tests | 97/97 |
-| RLS test, local PostgreSQL | 34/34 |
-| Same RLS test on real Supabase (rolled-back transaction) | 34/34 |
-| Direct-API attack test on real Supabase (`live-security-test.mjs`) | 27/27 |
-| Browser E2E on real Supabase (`e2e-live.cjs`) | 43/43, no console errors |
+| Unit/component tests (Vitest) | 164/164 |
+| RLS suites on local PostgreSQL: 2A + 2B | 34/34 + 51/51 |
+| Same RLS suites on real Supabase (rolled-back transactions) | 34/34 + 51/51 |
+| Direct-API attack tests on real Supabase: 2A + 2B | 27/27 + 33/33 |
+| Browser E2E on real Supabase: 2A + 2B | 43/43 + 61/61, no console errors, no external requests from the browser |
+| 5,000-contact import | 5,000 created; about 18–26 s; no main-thread task over 1 s |
 | Milestone 1 demo-mode browser flow | Pass |
-| Other tables unchanged (structure, RLS, policies, triggers, row counts, data checksums vs. pre-change baseline) | Unchanged |
+| Other applications' tables (structure, RLS, policies, triggers, rows, data checksums, grants) vs. pre-2A baseline | Unchanged |
 
 ## Security notes and limitations
 
@@ -184,12 +234,17 @@ Key rules enforced in the database:
 - **Password reset** uses the Supabase dashboard. The app has no "forgot password" flow, because that would send emails.
 - **Rate limiting** relies on Supabase Auth's built-in limits.
 - **Session cookies** are the standard `@supabase/ssr` cookies (readable by page JavaScript, as Supabase's browser client requires). A strict Content-Security-Policy is recommended in Milestone 7.
+- **Customer data lives only in Supabase.** CSV files are parsed in the browser and never uploaded or stored. There is no export or bulk-delete feature, no customer data in logs or analytics, and nothing is sent to AI, Make.com or Brevo.
+- **The import's duplicate check** (`nrr_match_contacts`) only answers for emails the caller supplies, and only for clients they can access. Tests confirmed other staff and outsiders learn nothing.
+- **Contacts can't be deleted through the app.** Handling a GDPR erasure request is a database-admin task for now and needs a documented procedure, which should also cover the per-contact history. Recommended before real data.
+- **Dates are read as UK day-month-year.** A US-format file (MM/DD) with days ≤ 12 would be misread. The preview shows mapped dates so this can be caught, but it isn't detected automatically.
+- **Eligibility review is one contact at a time**, by design, so nobody can mark a whole database eligible at once. Bulk review tooling would need careful design.
 - Supabase's security advisor reports no issues for `nrr_` objects. Its 6 informational notes concern the existing `hq_*` tables (RLS on, no policies — deny-all by design) and were left unchanged.
 
 ## Roadmap
 
 1. Dashboard foundation, Arctic Blue design, client management ✓
-2. **2A** Supabase, staff authentication, RLS, audit ✓ · **2B** customer databases, eligibility, suppression
+2. **2A** Supabase, staff authentication, RLS, audit ✓ · **2B** customer databases, eligibility, suppression, segments ✓
 3. AI Campaign Studio and Make.com NRR 01/02
 4. Brevo integration, drafts, approvals and sending controls
 5. Reply analyser, interested leads, human follow-up tracking

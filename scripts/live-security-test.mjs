@@ -100,7 +100,10 @@ const idB = crypto.randomUUID();
 const viewer = await signedIn("viewer");
 {
   const { data } = await viewer.from("nrr_clients").select("id");
-  check("unassigned viewer sees no clients", data?.length === 0, `rows=${data?.length}`);
+  const { data: access } = await viewer.from("nrr_client_access").select("client_id");
+  const seen = (data ?? []).map((r) => r.id).sort().join(",");
+  const assigned = (access ?? []).map((r) => r.client_id).sort().join(",");
+  check("viewer sees exactly the clients assigned to them", seen === assigned, `rows=${data?.length}, assigned=${access?.length}`);
   const { error } = await viewer.from("nrr_clients").insert(newClient("NRR TEST viewer"));
   check("viewer cannot create clients", error, error?.code);
 }

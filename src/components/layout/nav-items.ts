@@ -34,7 +34,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Revenue recovery",
     items: [
-      { href: "/customer-databases", label: "Customer Databases", shortLabel: "Databases", icon: Database, milestone: "2B" },
+      { href: "/customer-databases", label: "Customer Databases", shortLabel: "Databases", icon: Database },
       { href: "/campaign-studio", label: "Campaign Studio", shortLabel: "Studio", icon: Sparkles, milestone: 3 },
       { href: "/replies-leads", label: "Replies & Leads", shortLabel: "Leads", icon: MessageSquareReply, milestone: 5 },
       { href: "/revenue-commissions", label: "Revenue & Commissions", shortLabel: "Revenue", icon: PoundSterling, milestone: 6 },
