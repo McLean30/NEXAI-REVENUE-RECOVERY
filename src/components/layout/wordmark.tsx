@@ -1,22 +1,52 @@
+import Image from "next/image";
 import { cn } from "@/lib/utils";
 
 /**
- * Text-based NEXAI wordmark placeholder. No official logo asset exists in the
- * project yet; replace this component's contents once one is supplied.
+ * Nexai brand lock-up: the glowing scorpion mark (extracted from the official
+ * Nexai Digital logo onto a transparent background, public/brand/) with the
+ * NEXAI wordmark set in light, widely-spaced Montserrat to match the logo.
+ * Designed to sit on the dark navy / deep-blue header surfaces.
  */
-export function Wordmark({ collapsed = false, className }: { collapsed?: boolean; className?: string }) {
+export function Wordmark({
+  collapsed = false,
+  size = "md",
+  className,
+}: {
+  collapsed?: boolean;
+  size?: "md" | "lg";
+  className?: string;
+}) {
+  const lg = size === "lg";
   return (
-    <span className={cn("flex items-center gap-2.5", className)}>
-      <span
-        className="grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#2b8cf0] to-brand font-display text-[15px] font-extrabold text-white shadow-[0_6px_16px_-6px_rgb(22_120_220/0.8),inset_0_1px_0_rgb(255_255_255/0.25)]"
+    <span className={cn("flex items-center", lg ? "gap-4" : "gap-2.5", className)}>
+      <Image
+        src={lg ? "/brand/nexai-mark-large.png" : "/brand/nexai-mark.png"}
+        alt=""
+        width={lg ? 106 : 29}
+        height={lg ? 160 : 44}
+        priority
+        unoptimized
+        className={cn("shrink-0 select-none", lg ? "h-24 w-auto" : "h-10 w-auto")}
         aria-hidden
-      >
-        N
-      </span>
+      />
       {!collapsed && (
         <span className="flex min-w-0 flex-col leading-none">
-          <span className="font-display text-[17px] font-extrabold tracking-[0.18em] text-white">NEXAI</span>
-          <span className="mt-1 text-[11px] font-medium tracking-wide whitespace-nowrap text-[#9fb3cc]">Revenue Recovery</span>
+          <span
+            className={cn(
+              "font-brand font-light text-[#d6e9ff] [text-shadow:0_0_14px_rgb(56_152_255/0.55)]",
+              lg ? "text-[34px] tracking-[0.28em]" : "text-[19px] tracking-[0.26em]",
+            )}
+          >
+            NEXAI
+          </span>
+          <span
+            className={cn(
+              "font-brand font-normal whitespace-nowrap text-[#8fc1ff] uppercase",
+              lg ? "mt-2.5 text-[13px] tracking-[0.34em]" : "mt-1.5 text-[9.5px] tracking-[0.3em]",
+            )}
+          >
+            Revenue Recovery
+          </span>
         </span>
       )}
       {collapsed && <span className="sr-only">Nexai Revenue Recovery</span>}

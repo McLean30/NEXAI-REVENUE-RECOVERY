@@ -138,6 +138,16 @@ In this cloud sandbox Node needs `NODE_USE_ENV_PROXY=1` to reach Supabase.
 
 ---
 
+## Branding
+
+The Nexai scorpion mark is extracted from the official Nexai Digital logo onto a
+transparent background (`public/brand/nexai-mark.png`, plus `-large` for the
+sign-in page). The app icons are `src/app/icon.png` and `apple-icon.png`. The
+NEXAI wordmark uses Montserrat Light with wide letter-spacing to match the
+logo. Wherever the logo appears (sidebar, mobile top bar, menu, sign-in), it
+sits on a deep logo-blue surface (`brand-glow` / `brand-glow-x` in
+`globals.css`) that blends into the navy palette.
+
 ## Architecture
 
 ```

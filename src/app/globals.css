@@ -9,6 +9,7 @@
 @theme {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-jakarta), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-brand: var(--font-montserrat), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 
   /* Core palette (from the brief) */
   --color-canvas: #f6f9fd;
@@ -31,6 +32,8 @@
   --color-teal-50: #e7f7f5;
   --color-teal-700: #067568;
   --color-line-strong: #c9d6e4;
+  /* Deep "logo blue" used behind the brand mark so it blends with the Nexai logo */
+  --color-brand-night: #071637;
 
   --shadow-card: 0 1px 2px rgb(20 38 61 / 0.04), 0 1px 3px rgb(20 38 61 / 0.04);
   --shadow-card-hover: 0 4px 16px -4px rgb(20 38 61 / 0.1), 0 2px 4px rgb(20 38 61 / 0.04);
@@ -104,4 +107,27 @@
 
 @utility safe-bottom {
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+/*
+ * Brand surfaces behind the Nexai logo. Deep "logo blue" with a soft glow
+ * where the scorpion sits and a faint dot texture echoing the logo's
+ * starfield, fading into the navy sidebar so the mark blends in.
+ */
+@utility brand-glow {
+  background-color: var(--color-navy);
+  background-image:
+    radial-gradient(70% 90% at 22% 45%, rgb(30 132 255 / 0.30), transparent 70%),
+    radial-gradient(rgb(140 190 255 / 0.16) 0.8px, transparent 1.2px),
+    linear-gradient(180deg, var(--color-brand-night) 0%, #0b1c40 55%, var(--color-navy) 100%);
+  background-size: auto, 18px 18px, auto;
+}
+
+@utility brand-glow-x {
+  background-color: var(--color-navy);
+  background-image:
+    radial-gradient(40% 140% at 8% 50%, rgb(30 132 255 / 0.32), transparent 70%),
+    radial-gradient(rgb(140 190 255 / 0.14) 0.8px, transparent 1.2px),
+    linear-gradient(90deg, var(--color-brand-night) 0%, #0c1d42 50%, var(--color-navy) 100%);
+  background-size: auto, 18px 18px, auto;
 }

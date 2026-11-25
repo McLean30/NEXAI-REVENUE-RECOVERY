@@ -207,7 +207,7 @@ function MobileDrawer({ open, onClose, onReset, footer }: { open: boolean; onClo
         aria-label="Navigation menu"
         className="safe-bottom absolute inset-y-0 left-0 flex w-[min(20rem,86vw)] animate-slide-in-left flex-col bg-navy shadow-pop"
       >
-        <div className="flex h-16 items-center justify-between px-4">
+        <div className="brand-glow-x flex h-16 items-center justify-between border-b border-white/[0.06] px-4">
           <Wordmark />
           <button
             ref={closeRef}
@@ -358,7 +358,7 @@ export function AppShell({ children, mode, account }: AppShellProps) {
           collapsed ? "w-[76px]" : "w-[264px]",
         )}
       >
-        <div className={cn("flex h-[72px] items-center px-5", collapsed && "justify-center px-0")}>
+        <div className={cn("brand-glow flex h-[88px] items-center border-b border-white/[0.06] px-5", collapsed && "justify-center px-0")}>
           <Link href="/" className="rounded-xl" aria-label="Nexai Revenue Recovery — Overview">
             <Wordmark collapsed={collapsed} />
           </Link>
@@ -391,7 +391,7 @@ export function AppShell({ children, mode, account }: AppShellProps) {
       </aside>
 
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-40 flex h-16 items-center gap-2 bg-navy px-3 shadow-[0_6px_20px_-12px_rgb(14_27_44/0.8)] lg:hidden">
+      <header className="brand-glow-x sticky top-0 z-40 flex h-16 items-center gap-2 px-3 shadow-[0_6px_20px_-12px_rgb(14_27_44/0.8)] lg:hidden">
         <button
           type="button"
           onClick={() => setDrawerOpen(true)}
