@@ -32,6 +32,9 @@ export const DEMO_BUSINESS = {
   services: ["Annual boiler servicing", "Boiler and central heating installation", "Bathroom repairs", "Emergency call-outs", "Power flushing"],
   targetCustomer: "Past residential customers who have not booked a service recently",
   campaignGoal: "Reactivate past customers who are due or overdue a boiler service or heating check",
+  /** Approved fictional brand tone (used by NRR 02 only). */
+  brandTone:
+    "Friendly, professional and reassuring. Use clear, natural British English with a helpful, trustworthy local-business feel. Avoid jargon, pushy sales language, exaggerated claims and unapproved offers.",
 } as const;
 
 export const DEMO_SEGMENTS = {

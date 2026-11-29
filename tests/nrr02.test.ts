@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { getDemoContacts } from "@/lib/demo/customer-database";
-import { buildNrr02DemoBody, cleanCtaUrl, matchSegment } from "@/lib/demo/nrr02-payload";
+import { buildNrr02DemoBody, matchSegment, NRR02_INPUT_FIELDS } from "@/lib/demo/nrr02-payload";
+import { buildNrr01DemoPayload, toNrr01WebhookBody } from "@/lib/demo/nrr01-payload";
 import { parseNrr02Response, splitWarnings } from "@/lib/integrations/nrr02-response";
 import { missingFieldsFrom400 } from "@/lib/integrations/make-webhook";
 import { signAnalysis, verifyAnalysis } from "@/lib/integrations/analysis-token";
@@ -68,48 +69,58 @@ describe("NRR 01 → NRR 02 hand-off token", () => {
 });
 
 // --- Input adapter ----------------------------------------------------------
-describe("NRR 02 input adapter", () => {
-  const body = buildNrr02DemoBody(contacts, ANALYSIS);
+describe("NRR 02 input adapter (contract from the live scenario's 400 response)", () => {
+  const body = buildNrr02DemoBody(ANALYSIS);
   const json = JSON.stringify(body);
 
-  it("maps the NRR 01 recommendation to the right aggregate segment", () => {
+  it("sends exactly the 8 fields the scenario requires, nothing else", () => {
+    expect(Object.keys(body).sort()).toEqual([...NRR02_INPUT_FIELDS].sort());
+    expect(Object.keys(body).sort()).toEqual(
+      ["brand_tone", "business_description", "business_name", "campaign_goal", "campaign_strategy", "services", "target_segment", "test_mode"],
+    );
+  });
+
+  it("maps the NRR 01 recommendation to target_segment", () => {
     expect(matchSegment("boiler_service")).toBe("boiler_service");
+    expect(matchSegment("Past boiler service customers (boiler_service)")).toBe("boiler_service");
     expect(matchSegment("Past bathroom repair customers")).toBe("bathroom_repair");
     expect(matchSegment("Heating installation customers")).toBe("heating_installation");
     expect(matchSegment("Something unrelated")).toBeNull();
-    expect(body.recommended_segment).toBe("Past boiler service customers");
-    expect(body.segment_summary).toMatchObject({ segment: "boiler_service", customer_count: 30, verified_eligible_count: 0 });
+    expect(body.target_segment).toBe("Past boiler service customers");
+    expect(buildNrr02DemoBody({ ...ANALYSIS, recommended_segment: "Lapsed homeowners" }).target_segment).toBe("Lapsed homeowners");
   });
 
-  it("includes business context and the NRR 01 recommendation", () => {
-    expect(body).toMatchObject({
+  it("includes the business context, NRR 01 strategy and the approved brand tone", () => {
+    expect(body).toEqual({
       business_name: "ABC Plumbing & Heating",
-      reasoning: ANALYSIS.reasoning,
+      business_description: expect.stringContaining("Family-run plumbing and heating firm"),
+      services: expect.arrayContaining(["Annual boiler servicing"]),
+      target_segment: "Past boiler service customers",
+      campaign_goal: "Reactivate past customers who are due or overdue a boiler service or heating check",
       campaign_strategy: ANALYSIS.campaign_strategy,
-      warnings: ANALYSIS.warnings,
-      approved_offer: null,
-      call_to_action_url: null,
+      brand_tone:
+        "Friendly, professional and reassuring. Use clear, natural British English with a helpful, trustworthy local-business feel. Avoid jargon, pushy sales language, exaggerated claims and unapproved offers.",
       test_mode: true,
     });
     expect(Array.isArray(body.services)).toBe(true);
+    expect(body.test_mode).toBe(true);
   });
 
-  it("is aggregate-only with no personal data", () => {
+  it("contains no personal data or customer counts", () => {
     expect(json).not.toContain("@");
     expect(json).not.toMatch(/abc-demo-\d/);
     for (const c of contacts) {
       expect(json).not.toContain(`${c.firstName} ${c.lastName}`);
       expect(json).not.toContain(c.lastServiceDate);
     }
-    for (const k of ["first_name", "last_name", "email", "phone", "contact_id"]) expect(json).not.toContain(`"${k}"`);
+    for (const k of ["first_name", "last_name", "email", "phone", "contact_id", "customer_count"]) expect(json).not.toContain(`"${k}"`);
   });
 
-  it("keeps test_mode true and validates the optional offer and URL", () => {
-    const b = buildNrr02DemoBody(contacts, ANALYSIS, { approvedOffer: " 10% off servicing ", ctaUrl: "https://abc.example/book" });
-    expect(b.test_mode).toBe(true);
-    expect(b.approved_offer).toBe("10% off servicing");
-    expect(b.call_to_action_url).toBe("https://abc.example/book");
-    for (const bad of ["http://abc.example", "javascript:alert(1)", "https://u:p@abc.example", "not a url", 5]) expect(cleanCtaUrl(bad)).toBeNull();
+  it("does not change the NRR 01 request (no brand_tone there)", () => {
+    const nrr01 = toNrr01WebhookBody(buildNrr01DemoPayload(contacts));
+    expect(Object.keys(nrr01).sort()).toEqual(
+      ["approved_offer", "business_description", "business_name", "campaign_goal", "customer_segments", "services", "target_customer", "test_mode"],
+    );
   });
 });
 
@@ -211,7 +222,6 @@ describe("POST /api/nrr02/campaign", () => {
     const otherSession = await createDemoSessionToken(SECRET);
     expect((await handleCampaignRequest(req("/api/nrr02/campaign", body, otherSession), deps(f))).status).toBe(409);
     expect((await handleCampaignRequest(req("/api/nrr02/campaign", { ...body, analysis: "x" }, cookie), deps(f))).status).toBe(400);
-    expect((await handleCampaignRequest(req("/api/nrr02/campaign", { ...body, cta_url: "http://insecure.example" }, cookie), deps(f))).status).toBe(400);
     expect(f).not.toHaveBeenCalled();
   });
 
@@ -222,24 +232,27 @@ describe("POST /api/nrr02/campaign", () => {
     expect(await r.json()).toMatchObject({ code: "not_configured" });
   });
 
-  it("sends the aggregate body to NRR 02 and returns the validated campaign", async () => {
+  it("sends only the 8 contract fields to NRR 02 and returns the validated campaign", async () => {
     const { cookie, body } = await setup();
     const f = vi.fn(async () => res(JSON.stringify(JSON.stringify(CAMPAIGN))));
-    const r = await handleCampaignRequest(req("/api/nrr02/campaign", { ...body, approved_offer: null, cta_url: "https://abc.example/book" }, cookie), deps(f));
+    // Extra fields from the browser are ignored, never forwarded.
+    const r = await handleCampaignRequest(req("/api/nrr02/campaign", { ...body, approved_offer: "50% off", cta_url: "https://abc.example/book", extra: "x" }, cookie), deps(f));
     expect(r.status).toBe(200);
     const data = await r.json();
     expect(data).toMatchObject({
       ok: true,
       campaign: { campaign_name: CAMPAIGN.campaign_name, subject_lines: CAMPAIGN.subject_lines },
-      context: { client_name: "ABC Plumbing & Heating", recommended_segment: "Past boiler service customers", cta_url: "https://abc.example/book" },
+      context: { client_name: "ABC Plumbing & Heating", recommended_segment: "Past boiler service customers" },
       meta: { test_mode: true },
     });
     const [calledUrl, init] = f.mock.calls[0] as unknown as [URL, RequestInit];
     expect(String(calledUrl)).toBe(ENV.MAKE_NRR02_WEBHOOK_URL);
     const sent = JSON.parse(String(init.body));
+    expect(Object.keys(sent).sort()).toEqual([...NRR02_INPUT_FIELDS].sort());
     expect(sent.test_mode).toBe(true);
-    expect(sent.segment_summary.customer_count).toBe(30);
-    expect(JSON.stringify(sent)).not.toContain("@");
+    expect(sent.target_segment).toBe("Past boiler service customers");
+    expect(sent.brand_tone).toMatch(/^Friendly, professional and reassuring/);
+    expect(JSON.stringify(sent)).not.toMatch(/50% off|abc\.example|@/);
     expect(JSON.stringify(data)).not.toContain("hook.eu1.make.com");
   });
 

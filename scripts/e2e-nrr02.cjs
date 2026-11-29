@@ -113,10 +113,11 @@ const mock = http.createServer((req, res) => {
   check("NRR 01 still only ran once", hits.nrr01.length === 1);
 
   const sent = JSON.parse(hits.nrr02[hits.nrr02.length - 1]);
-  check("NRR 02 body has the documented fields", ["business_name", "business_description", "services", "target_customer", "campaign_goal", "recommended_segment", "segment_summary", "reasoning", "campaign_strategy", "warnings", "approved_offer", "call_to_action_url", "test_mode"].every((k) => k in sent), Object.keys(sent).join(","));
-  check("test_mode true", sent.test_mode === true);
-  check("uses the NRR 01 analysis", sent.reasoning === ANALYSIS.reasoning && sent.recommended_segment === "Past boiler service customers");
-  check("aggregate segment summary only", sent.segment_summary.customer_count === 30 && !JSON.stringify(sent).includes("@") && !/abc-demo-\d/.test(JSON.stringify(sent)));
+  check("NRR 02 body has exactly the 8 contract fields", Object.keys(sent).sort().join() === "brand_tone,business_description,business_name,campaign_goal,campaign_strategy,services,target_segment,test_mode", Object.keys(sent).join(","));
+  check("test_mode true, services array", sent.test_mode === true && Array.isArray(sent.services));
+  check("uses the NRR 01 analysis", sent.campaign_strategy === ANALYSIS.campaign_strategy && sent.target_segment === "Past boiler service customers");
+  check("brand tone included", /^Friendly, professional and reassuring/.test(sent.brand_tone));
+  check("no personal data", !JSON.stringify(sent).includes("@") && !/abc-demo-\d/.test(JSON.stringify(sent)));
 
   // Campaign Studio.
   await main.getByTestId("draft-editor").waitFor();

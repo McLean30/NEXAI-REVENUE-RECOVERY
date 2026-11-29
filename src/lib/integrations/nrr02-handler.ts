@@ -6,16 +6,16 @@ import "server-only";
  * 2. Accepts the NRR 01 analysis only with its signed token (same session,
  *    unchanged content, not expired), so NRR 01 doesn't run again.
  * 3. Cost control: per-session/IP/global limits; one creation at a time.
- * 4. Builds the aggregate NRR 02 body on the server and calls Make.com.
+ * 4. Builds the NRR 02 body (the scenario's 8 required fields only) on the
+ *    server and calls Make.com.
  * 5. Validates the AI JSON (no invented content) and returns the campaign.
  *
  * Nothing is saved on the server, sent, scheduled or approved, and no
  * eligibility can change. Drafts are stored only in the user's browser.
  */
 
-import { DEMO_BUSINESS, getDemoContacts } from "@/lib/demo/customer-database";
-import { cleanOffer } from "@/lib/demo/nrr01-payload";
-import { buildNrr02DemoBody, cleanCtaUrl } from "@/lib/demo/nrr02-payload";
+import { DEMO_BUSINESS } from "@/lib/demo/customer-database";
+import { buildNrr02DemoBody } from "@/lib/demo/nrr02-payload";
 import { campaignGuard as defaultGuard, type createAnalysisGuard } from "./analysis-guard";
 import { verifyAnalysis } from "./analysis-token";
 import { authoriseDemoRequest, clientIp, jsonError, readJsonObject, type EndpointDeps, type ErrorBody, type ErrorTable } from "./endpoint-guards";
@@ -32,7 +32,7 @@ export type CampaignResponse =
   | {
       ok: true;
       campaign: Nrr02Campaign;
-      context: { client_id: string; client_name: string; campaign_goal: string; recommended_segment: string; approved_offer: string | null; cta_url: string | null };
+      context: { client_id: string; client_name: string; campaign_goal: string; recommended_segment: string };
       meta: { test_mode: true; duration_ms: number; completed_at: string; fields_used: Record<string, string>; response_fields: string[] };
     }
   | ErrorBody<CampaignErrorCode>;
@@ -55,12 +55,10 @@ export async function handleCampaignRequest(req: Request, deps: EndpointDeps & {
 
   const input = await readJsonObject(req, 80_000);
   if (!input) return jsonError(ERRORS, "bad_request");
-  const { client_id: clientId, analysis: rawAnalysis, analysis_token: token, approved_offer: offer, cta_url: ctaUrlRaw } = input;
+  // Only the client and the signed analysis are used; anything else is ignored.
+  const { client_id: clientId, analysis: rawAnalysis, analysis_token: token } = input;
   const analysis = asAnalysis(rawAnalysis);
   if (typeof clientId !== "string" || !analysis) return jsonError(ERRORS, "bad_request");
-  if ((offer !== undefined && offer !== null && typeof offer !== "string") || (ctaUrlRaw !== undefined && ctaUrlRaw !== null && typeof ctaUrlRaw !== "string")) return jsonError(ERRORS, "bad_request");
-  const ctaUrl = ctaUrlRaw ? cleanCtaUrl(ctaUrlRaw) : null;
-  if (ctaUrlRaw && !ctaUrl) return jsonError(ERRORS, "bad_request");
   if (clientId !== DEMO_BUSINESS.clientId) return jsonError(ERRORS, "unknown_client");
 
   const check = await verifyAnalysis(token, auth.secret, auth.sessionId, canonicalAnalysis(analysis));
@@ -73,7 +71,7 @@ export async function handleCampaignRequest(req: Request, deps: EndpointDeps & {
   if (!decision.allowed) return jsonError(ERRORS, decision.reason === "rate_limited" ? "too_many_requests" : decision.reason, { retryAfterMs: decision.retryAfterMs });
 
   try {
-    const body = buildNrr02DemoBody(getDemoContacts(clientId), analysis, { approvedOffer: offer, ctaUrl });
+    const body = buildNrr02DemoBody(analysis);
     const result = await callMakeWebhook(body, {
       url,
       fetchImpl: deps.fetchImpl,
@@ -95,9 +93,7 @@ export async function handleCampaignRequest(req: Request, deps: EndpointDeps & {
         client_id: clientId,
         client_name: DEMO_BUSINESS.businessName,
         campaign_goal: DEMO_BUSINESS.campaignGoal,
-        recommended_segment: body.recommended_segment,
-        approved_offer: cleanOffer(offer),
-        cta_url: ctaUrl,
+        recommended_segment: body.target_segment,
       },
       meta: {
         test_mode: true,

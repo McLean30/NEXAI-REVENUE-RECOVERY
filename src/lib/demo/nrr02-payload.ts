@@ -2,35 +2,33 @@ import "server-only";
 /**
  * NRR 02 INPUT ADAPTER (AI Campaign Creator), demo only.
  *
- * Built on the server from (a) the fictional business profile, (b) the
- * aggregate summary of the recommended segment and (c) the signed NRR 01
- * analysis. Aggregate data only: no names, emails, phone numbers, contact IDs
- * or individual dates. test_mode is always true.
+ * Contract taken from the live scenario's own HTTP 400 response
+ * (29 Nov 2026), which listed exactly these required fields:
+ *   business_name, business_description, services, target_segment,
+ *   campaign_goal, campaign_strategy, brand_tone, test_mode
+ * Only these fields are sent. Value types (services as an array, test_mode as
+ * the boolean true) are confirmed only once a live run succeeds.
  *
- * Provisional contract (confirm against the live scenario):
- *   business_name, business_description, services[], target_customer,
- *   campaign_goal, recommended_segment, segment_summary{…} | null,
- *   reasoning, campaign_strategy, warnings[], approved_offer | null,
- *   call_to_action_url | null, test_mode: true
+ * Built on the server from the fictional business profile and the signed
+ * NRR 01 analysis. No names, emails, phone numbers, contact IDs or
+ * individual dates, and no customer counts.
  */
 
-import { DEMO_BUSINESS, DEMO_SEGMENTS, DEMO_SEGMENT_KEYS, type DemoContact, type DemoSegment } from "./customer-database";
-import { buildNrr01DemoPayload, cleanOffer, type Nrr01DemoPayload } from "./nrr01-payload";
+import { DEMO_BUSINESS, DEMO_SEGMENTS, DEMO_SEGMENT_KEYS, type DemoSegment } from "./customer-database";
 import type { Nrr01Analysis } from "@/lib/integrations/nrr01-response";
+
+export const NRR02_INPUT_FIELDS = [
+  "business_name", "business_description", "services", "target_segment", "campaign_goal", "campaign_strategy", "brand_tone", "test_mode",
+] as const;
 
 export interface Nrr02WebhookBody {
   business_name: string;
   business_description: string;
   services: string[];
-  target_customer: string;
+  target_segment: string;
   campaign_goal: string;
-  recommended_segment: string;
-  segment_summary: Nrr01DemoPayload["customer_segments"][number] | null;
-  reasoning: string;
   campaign_strategy: string;
-  warnings: string[];
-  approved_offer: string | null;
-  call_to_action_url: string | null;
+  brand_tone: string;
   test_mode: true;
 }
 
@@ -45,38 +43,21 @@ export function matchSegment(recommended: string): DemoSegment | null {
   return words.find(([re]) => re.test(t))?.[1] ?? null;
 }
 
-/** https only, no credentials, at most 300 characters; anything else → null. */
-export function cleanCtaUrl(v: unknown): string | null {
-  if (typeof v !== "string" || !v.trim() || v.length > 300) return null;
-  try {
-    const u = new URL(v.trim());
-    return u.protocol === "https:" && !u.username && !u.password ? u.href : null;
-  } catch {
-    return null;
-  }
+/** The segment name sent as target_segment: the demo label when recognised, otherwise NRR 01's own text. */
+export function targetSegmentFor(analysis: Nrr01Analysis): string {
+  const seg = matchSegment(analysis.recommended_segment);
+  return seg ? DEMO_SEGMENTS[seg].label : analysis.recommended_segment.slice(0, 200);
 }
 
-export function buildNrr02DemoBody(
-  contacts: readonly DemoContact[],
-  analysis: Nrr01Analysis,
-  opts: { approvedOffer?: unknown; ctaUrl?: unknown } = {},
-): Nrr02WebhookBody {
-  const aggregate = buildNrr01DemoPayload(contacts);
-  const seg = matchSegment(analysis.recommended_segment);
-  const summary = seg ? aggregate.customer_segments.find((s) => s.segment === seg) ?? null : null;
+export function buildNrr02DemoBody(analysis: Nrr01Analysis): Nrr02WebhookBody {
   return {
     business_name: DEMO_BUSINESS.businessName,
     business_description: DEMO_BUSINESS.businessDescription,
     services: [...DEMO_BUSINESS.services],
-    target_customer: DEMO_BUSINESS.targetCustomer,
+    target_segment: targetSegmentFor(analysis),
     campaign_goal: DEMO_BUSINESS.campaignGoal,
-    recommended_segment: seg ? DEMO_SEGMENTS[seg].label : analysis.recommended_segment.slice(0, 200),
-    segment_summary: summary ? { ...summary, recency: summary.recency.map((r) => ({ ...r })) } : null,
-    reasoning: analysis.reasoning,
     campaign_strategy: analysis.campaign_strategy,
-    warnings: [...analysis.warnings],
-    approved_offer: cleanOffer(opts.approvedOffer),
-    call_to_action_url: cleanCtaUrl(opts.ctaUrl),
+    brand_tone: DEMO_BUSINESS.brandTone,
     test_mode: true,
   };
 }

@@ -84,11 +84,12 @@ After a successful analysis, **Create Campaign Draft** (an explicit click; never
 automatic) sends the analysis to NRR 02 and opens the result in **Campaign Studio**.
 
 ```
-Browser ──POST /api/nrr02/campaign {client_id, analysis, analysis_token, approved_offer?, cta_url?}──▶ server
+Browser ──POST /api/nrr02/campaign {client_id, analysis, analysis_token}──▶ server
   1. demo mode + session + same origin; rate limits and one run at a time (as NRR 01)
   2. analysis_token: an HMAC the server issued with the NRR 01 result (same session, unchanged, < 2 h)
      so NRR 01 is not run again and the browser can't substitute its own "analysis"
-  3. builds the aggregate NRR 02 body (docs/nrr02-contract.md) → MAKE_NRR02_WEBHOOK_URL
+  3. builds the NRR 02 body: the scenario's 8 required fields only (docs/nrr02-contract.md),
+     incl. target_segment and the approved brand_tone → MAKE_NRR02_WEBHOOK_URL
   4. validates the AI JSON (required: campaign_name, subject_lines, email_body, call_to_action)
 Browser ◀── campaign → saved as a demo draft in this browser → /campaign-studio?draft=…
 ```
@@ -102,7 +103,7 @@ Browser ◀── campaign → saved as a demo draft in this browser → /campai
   - actions: Edit draft, Save demo draft, Cancel edits, Discard draft, Return to analysis
 - Every draft shows **"DEMO DRAFT — NOT APPROVED FOR SENDING"** and **"AI-generated campaign — human review required"**. There is no send, schedule, recipient import, approval or Brevo control.
 - **Storage:** drafts and the latest analysis are kept in this browser's `localStorage` (`nexai-rr:demo-campaigns:v1`, `nexai-rr:demo-nrr01-analysis:v1`). They survive a refresh but **are not shared between devices or people**, and never go to Supabase. Up to 20 drafts are kept.
-- **Contract:** see [docs/nrr02-contract.md](docs/nrr02-contract.md). It is provisional until a real Make.com run confirms it.
+- **Contract:** see [docs/nrr02-contract.md](docs/nrr02-contract.md). The input fields come from the live scenario's 400 response; the output contract is confirmed once a live run succeeds.
 - CSV import, saved segments and eligibility editing still need live mode (individual Supabase sign-in), so they stay disabled in demo mode. Live email sign-in is kept unchanged for
 production (set `NRR_DEMO_MODE` to anything other than `true`).
 

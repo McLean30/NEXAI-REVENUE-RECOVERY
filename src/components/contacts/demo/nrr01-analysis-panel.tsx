@@ -148,7 +148,7 @@ export function Nrr01AnalysisPanel({
               <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted">Showing your latest analysis from this browser. Run it again for a fresh one.</p>
             )}
             <AnalysisResults analysis={shown.result.analysis} meta={shown.result.meta} totalContacts={totalContacts} verifiedEligible={verifiedEligible} />
-            <CreateCampaignDraft clientId={clientId} result={shown.result} approvedOffer={shown.offer} />
+            <CreateCampaignDraft clientId={clientId} result={shown.result} />
           </>
         )}
 
@@ -269,17 +269,14 @@ const CREATE_FALLBACK: Record<number, { code: string; message: string }> = {
   504: { code: "timeout", message: "The AI took too long and the request was stopped. Please try again." },
 };
 
-function CreateCampaignDraft({ clientId, result, approvedOffer }: { clientId: string; result: Success; approvedOffer: string | null }) {
+function CreateCampaignDraft({ clientId, result }: { clientId: string; result: Success }) {
   const router = useRouter();
   const [state, setState] = useState<CreateState>({ kind: "idle" });
-  const [ctaUrl, setCtaUrl] = useState("");
   const inFlight = useRef(false);
-  const urlId = useId();
   const loading = state.kind === "loading";
-  const urlProblem = ctaUrl.trim() && !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(ctaUrl.trim()) ? "Use a full https:// address, or leave it empty." : "";
 
   async function create() {
-    if (inFlight.current || urlProblem) return; // explicit click only; no duplicates
+    if (inFlight.current) return; // explicit click only; no duplicates
     inFlight.current = true;
     setState({ kind: "loading", startedAt: Date.now() });
     try {
@@ -290,8 +287,6 @@ function CreateCampaignDraft({ clientId, result, approvedOffer }: { clientId: st
           client_id: clientId,
           analysis: result.analysis,
           analysis_token: result.analysis_token,
-          approved_offer: approvedOffer,
-          cta_url: ctaUrl.trim() || null,
         }),
         signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS),
         cache: "no-store",
@@ -320,8 +315,8 @@ function CreateCampaignDraft({ clientId, result, approvedOffer }: { clientId: st
           followUpEmail: c.follow_up_email ?? "",
           callToAction: c.call_to_action,
           warnings: c.warnings,
-          approvedOffer: data.context.approved_offer,
-          ctaUrl: data.context.cta_url,
+          approvedOffer: null,
+          ctaUrl: null,
           createdAt: now,
           updatedAt: now,
           source: { nrr02CompletedAt: data.meta.completed_at, nrr02DurationMs: data.meta.duration_ms, responseFields: data.meta.response_fields },
@@ -355,19 +350,16 @@ function CreateCampaignDraft({ clientId, result, approvedOffer }: { clientId: st
       <h4 id="create-draft-title" className="flex items-center gap-2 font-bold text-navy">
         <PenLine className="size-4 text-brand" aria-hidden /> Next step: create a campaign draft
       </h4>
-      <p className="mt-1 text-sm text-muted">
-        NRR 02 turns this analysis into polished campaign copy you can review and edit in Campaign Studio. It reuses this analysis (NRR 01 won&rsquo;t run
-        again) and sends aggregate information only. The draft is not approved for sending.
-      </p>
-      <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-        <Field id={urlId} label="Booking page URL (optional)" hint="Only add a real page the business uses. Without one, the AI won't add a link." error={urlProblem || undefined}>
-          <Input id={urlId} type="url" inputMode="url" value={ctaUrl} maxLength={300} onChange={(e) => setCtaUrl(e.target.value)} placeholder="https://" disabled={loading} autoComplete="off" />
-        </Field>
-        <Button onClick={create} disabled={loading || Boolean(urlProblem)} loading={loading} icon={<PenLine className="size-4" aria-hidden />}>
+      <div className="mt-1 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+        <p className="text-sm text-muted md:max-w-2xl">
+          NRR 02 turns this analysis into polished campaign copy you can review and edit in Campaign Studio. It reuses this analysis (NRR 01 won&rsquo;t run
+          again) and sends only the business details, target segment, strategy and brand tone. It sends no offer or booking link, so the draft
+          shouldn&rsquo;t contain either. The draft is not approved for sending.
+        </p>
+        <Button onClick={create} disabled={loading} loading={loading} icon={<PenLine className="size-4" aria-hidden />} className="shrink-0">
           {loading ? "Creating…" : "Create Campaign Draft"}
         </Button>
       </div>
-      {approvedOffer && <p className="mt-2 text-xs text-muted">Approved offer included: &ldquo;{approvedOffer}&rdquo;</p>}
       {state.kind === "loading" && (
         <div className="mt-4">
           <LoadingNotice startedAt={state.startedAt} text="AI is creating your campaign..." />

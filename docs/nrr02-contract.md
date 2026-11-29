@@ -1,30 +1,30 @@
 # NRR 02 – AI Campaign Creator: webhook contract (demo)
 
-**Status: provisional until confirmed by a real Make.com run.** The adapters are
-`src/lib/demo/nrr02-payload.ts` (input) and `src/lib/integrations/nrr02-response.ts`
-(output). If the live scenario uses other names, change only those two files.
+**Input contract: taken from the live scenario.** On 29 Nov 2026 the scenario's
+HTTP 400 response listed exactly these required fields, so only these are sent.
+Value types are confirmed once a live run succeeds. The output contract below is
+still provisional. The adapters are `src/lib/demo/nrr02-payload.ts` (input) and
+`src/lib/integrations/nrr02-response.ts` (output); if the scenario changes,
+change only those two files.
 
 ## Request (dashboard server → Make.com)
 
 `POST MAKE_NRR02_WEBHOOK_URL`, `Content-Type: application/json`
 
-| Field | Type | Notes |
+| Field | Type sent | Source |
 | --- | --- | --- |
-| `business_name` | string | Fictional: ABC Plumbing & Heating |
-| `business_description` | string | |
-| `services` | string[] | |
-| `target_customer` | string | |
-| `campaign_goal` | string | |
-| `recommended_segment` | string | From NRR 01, mapped to the segment label (e.g. "Past boiler service customers") |
-| `segment_summary` | object \| null | Aggregate only: `segment`, `segment_name`, `previous_service_category`, `customer_count`, `verified_eligible_count` (0), `median_months_since_last_service`, `recency[]`, `recency_withheld_small_groups` |
-| `reasoning` | string | From NRR 01 |
-| `campaign_strategy` | string | From NRR 01 |
-| `warnings` | string[] | From NRR 01 |
-| `approved_offer` | string \| null | Only if the operator entered an approved offer |
-| `call_to_action_url` | string \| null | Only if the operator entered a real https booking page |
-| `test_mode` | `true` | Always the boolean `true` |
+| `business_name` | string | Fictional profile: ABC Plumbing & Heating |
+| `business_description` | string | Fictional profile |
+| `services` | string[] | Fictional profile |
+| `target_segment` | string | NRR 01's `recommended_segment`, mapped to the segment label (e.g. "Past boiler service customers"); NRR 01's own text if it doesn't match a known segment |
+| `campaign_goal` | string | Fictional profile |
+| `campaign_strategy` | string | NRR 01 |
+| `brand_tone` | string | Approved fictional brand tone: "Friendly, professional and reassuring. Use clear, natural British English with a helpful, trustworthy local-business feel. Avoid jargon, pushy sales language, exaggerated claims and unapproved offers." |
+| `test_mode` | boolean `true` | Always |
 
-Never included: names, email addresses, phone numbers, contact IDs or individual dates.
+Not sent (the scenario doesn't accept them): target customer description,
+segment counts, NRR 01 reasoning and warnings, approved offer, booking URL.
+Never sent: names, email addresses, phone numbers, contact IDs or individual dates.
 
 ## Response (Make.com → dashboard server)
 
@@ -48,8 +48,8 @@ HTTP 400 responses are shown with any field names they list
 
 - Write natural, professional British English for a UK homeowner; avoid generic marketing clichés.
 - Return only the JSON object above. Put internal notes and risks in `warnings`, never in the email copy.
-- If `approved_offer` is null, don't mention offers, discounts, prices, promotions or free services.
-- If `call_to_action_url` is null, don't include any link; use a CTA such as "Reply to this email to arrange a convenient time".
+- The request has no offer and no booking link: don't mention offers, discounts, prices, promotions or free services, and don't include links; use a CTA such as "Reply to this email to arrange a convenient time".
+- Follow `brand_tone`.
 - Never invent phone numbers, links, services, testimonials, guarantees or customer permissions.
 - Don't write lines such as "There is no approved offer associated with this message."
 
