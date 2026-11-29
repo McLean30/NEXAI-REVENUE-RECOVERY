@@ -2,9 +2,11 @@
  * Usage: E2E_DEMO_PASSWORD=<password> BASE_URL=http://localhost:3000 node scripts/e2e-demo-customer-database.cjs */
 const { chromium } = require("playwright");
 
-// Route test HTTP requests through the outbound proxy when one is configured.
-const PROXY_OPT = process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
 const BASE = process.env.BASE_URL || "http://localhost:3000";
+// Route requests to a remote (deployed) site through the outbound proxy when one
+// is configured; local runs connect directly.
+const IS_LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(BASE);
+const PROXY_OPT = process.env.HTTPS_PROXY && !IS_LOCAL ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
 const PW = process.env.E2E_DEMO_PASSWORD;
 if (!PW) { console.error("Set E2E_DEMO_PASSWORD"); process.exit(2); }
 let pass = 0, fail = 0;
@@ -136,7 +138,7 @@ const DB = "/customer-databases";
   await page.goto(BASE + DB);
   await page.getByRole("main").locator("[data-testid=contact-list-mobile] li").first().waitFor();
   check("mobile list shows cards", (await page.getByRole("main").locator("[data-testid=contact-list-mobile] li").count()) === 25);
-  await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/db-mobile.png` : "/dev/null", fullPage: false });
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/db-mobile.png` });
   await page.setViewportSize({ width: 1280, height: 900 });
 
   // Existing dashboard features still work.

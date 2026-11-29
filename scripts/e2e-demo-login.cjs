@@ -4,9 +4,11 @@
 const { chromium } = require("playwright");
 const crypto = require("node:crypto");
 
-// Route test HTTP requests through the outbound proxy when one is configured.
-const PROXY_OPT = process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
 const BASE = process.env.BASE_URL || "http://localhost:3000";
+// Route requests to a remote (deployed) site through the outbound proxy when one
+// is configured; local runs connect directly.
+const IS_LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(BASE);
+const PROXY_OPT = process.env.HTTPS_PROXY && !IS_LOCAL ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
 const PW = process.env.E2E_DEMO_PASSWORD;
 if (!PW) { console.error("Set E2E_DEMO_PASSWORD"); process.exit(2); }
 let pass = 0, fail = 0;
