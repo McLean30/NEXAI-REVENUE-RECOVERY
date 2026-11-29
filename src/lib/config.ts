@@ -1,15 +1,17 @@
 /**
  * Runtime configuration and application mode.
  *
- * LIVE mode — when the public Supabase URL and publishable key are configured:
- *   real staff sign-in, data stored in Supabase and protected by Row Level
- *   Security. The fictional demo store is never used.
+ * DEMO mode — when NRR_DEMO_MODE=true (or Supabase is not configured):
+ *   one shared demo password (server secret NRR_DEMO_ACCESS_PASSWORD) unlocks
+ *   FICTIONAL data held only in the browser. Demo mode never reads or writes
+ *   Supabase data, even if Supabase variables are present, so the shared
+ *   password cannot reach real records and database security is unchanged.
  *
- * DEMO mode — when Supabase is not configured: fictional data held only in the
- *   browser's localStorage, no sign-in. Demo mode has no Supabase credentials,
- *   so it physically cannot read or write production data.
+ * LIVE mode — when NRR_DEMO_MODE is not "true" and Supabase is configured:
+ *   individual staff sign-in with Supabase Auth; data in Supabase under RLS.
  *
- * NEXT_PUBLIC_ values are inlined at build time, so the mode is fixed per build.
+ * The mode is decided on the server (NRR_DEMO_MODE is not exposed to the
+ * browser); client components receive it as a prop.
  */
 
 export type DataMode = "demo" | "live";
@@ -23,7 +25,12 @@ export function isSupabaseConfigured(): boolean {
   return Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
 }
 
-export const DATA_MODE: DataMode = isSupabaseConfigured() ? "live" : "demo";
+/** Explicit development/demo switch (server-side environment variable). */
+export function isDemoModeRequested(): boolean {
+  return process.env.NRR_DEMO_MODE === "true";
+}
+
+export const DATA_MODE: DataMode = isDemoModeRequested() || !isSupabaseConfigured() ? "demo" : "live";
 export const IS_DEMO_MODE = DATA_MODE === "demo";
 export const IS_LIVE_MODE = DATA_MODE === "live";
 
@@ -42,6 +49,8 @@ export interface ConfigStatus {
 export function getServerConfigStatus(): ConfigStatus[] {
   const has = (name: string) => Boolean(process.env[name]);
   return [
+    { key: "NRR_DEMO_MODE", label: "Demo mode switch", configured: process.env.NRR_DEMO_MODE === "true", serverOnly: true, milestone: "Demo" },
+    { key: "NRR_DEMO_ACCESS_PASSWORD", label: "Demo access password", configured: has("NRR_DEMO_ACCESS_PASSWORD"), serverOnly: true, milestone: "Demo" },
     { key: "NEXT_PUBLIC_SUPABASE_URL", label: "Supabase project URL", configured: has("NEXT_PUBLIC_SUPABASE_URL"), serverOnly: false, milestone: "2A" },
     { key: "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", label: "Supabase publishable key", configured: has("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") || has("NEXT_PUBLIC_SUPABASE_ANON_KEY"), serverOnly: false, milestone: "2A" },
     { key: "MAKE_NRR01_WEBHOOK_URL", label: "Make.com NRR 01 webhook", configured: has("MAKE_NRR01_WEBHOOK_URL"), serverOnly: true, milestone: "3" },

@@ -17,15 +17,35 @@ commission.
 
 | | **Live mode** | **Demo mode** |
 | --- | --- | --- |
-| When | `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are set | Either variable is missing |
-| Sign-in | Required: Supabase email + password, **and** an active `nrr_staff` membership | None |
+| When | `NRR_DEMO_MODE` is not `true`, and both Supabase variables are set | `NRR_DEMO_MODE=true`, or either Supabase variable is missing |
+| Sign-in | Required: Supabase email + password, **and** an active `nrr_staff` membership | One shared demo password (`NRR_DEMO_ACCESS_PASSWORD`), checked on the server |
 | Client data | Supabase `nrr_clients`, protected by RLS, on any device | Fictional seed data in this browser's `localStorage` |
 | Campaign/revenue figures | Empty states until those milestones exist | Labelled fictional demo figures |
 | Safeguards | Server-side validation, RLS, audit log | Only fictional email domains accepted, plus a "these details are fictional" confirmation |
 
-The mode is fixed at build time. A demo build has no Supabase URL or key at all
-(verified: neither appears in the demo bundle), so it cannot read or write
-production data. The fictional demo clients are never uploaded to Supabase.
+The mode is decided on the server. Demo mode never reads or writes Supabase data,
+even when the Supabase variables are present, so the shared password cannot
+reach real records. The fictional demo clients are never uploaded to Supabase.
+
+## Demo access (password-only)
+
+Set `NRR_DEMO_MODE=true` and `NRR_DEMO_ACCESS_PASSWORD=<password>` as server
+environment variables (on Vercel, mark the password **Sensitive**). Never commit
+the password. Then:
+
+- The sign-in page shows one password field (show/hide toggle). There's no email, username or registration.
+- The password is compared on the server in constant time. A correct password sets a signed `nrr_demo_session` cookie (HttpOnly, SameSite=Lax, Secure on HTTPS) that expires after **8 hours**. Changing the password ends every session.
+- Every dashboard page and server endpoint requires the cookie (proxy + server-side check). Requests without it are redirected to sign-in, or get `401` for POSTs.
+- Five wrong attempts from one IP within 15 minutes lock that IP until the window ends (50 globally). Limits are kept in memory per server instance, so they're a basic safeguard.
+- If the password variable is missing, sign-in is disabled and all access is denied.
+- **Sign out** is in the sidebar (and the phone menu).
+- A **DEMO MODE** banner is always visible.
+
+Limitations: demo data is fictional and stored in each browser's `localStorage`,
+so it does **not** sync across devices or between people. Customer Databases
+(Milestone 2B) need an individual Supabase sign-in, so in demo mode that section
+shows an explanation instead of data. Live email sign-in is kept unchanged for
+production (set `NRR_DEMO_MODE` to anything other than `true`).
 
 ## Quick start
 
@@ -242,7 +262,7 @@ Key rules enforced in the database:
 - **No MFA yet.** Planned for Milestone 7; recommended before real client data volumes grow.
 - **Staff and access management is SQL-only** (`grant_staff`, `nrr_client_access`). A team-management screen is planned.
 - **Password reset** uses the Supabase dashboard. The app has no "forgot password" flow, because that would send emails.
-- **Rate limiting** relies on Supabase Auth's built-in limits.
+- **Rate limiting** relies on Supabase Auth's built-in limits (live mode). Demo-mode limits are in-memory per server instance.
 - **Session cookies** are the standard `@supabase/ssr` cookies (readable by page JavaScript, as Supabase's browser client requires). A strict Content-Security-Policy is recommended in Milestone 7.
 - **Customer data lives only in Supabase.** CSV files are parsed in the browser and never uploaded or stored. There is no export or bulk-delete feature, no customer data in logs or analytics, and nothing is sent to AI, Make.com or Brevo.
 - **The import's duplicate check** (`nrr_match_contacts`) only answers for emails the caller supplies, and only for clients they can access. Tests confirmed other staff and outsiders learn nothing.

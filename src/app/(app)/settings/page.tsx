@@ -101,7 +101,7 @@ export default function SettingsPage() {
               <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />All clients, campaigns and figures are fictional demonstration data.</li>
               <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Client changes are saved in this browser&apos;s local storage only. They are not sent anywhere, are not shared with other devices and are not secure storage.</li>
               <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Forms only accept fictional email domains (such as .example) and require confirmation that details are fictional.</li>
-              <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />&ldquo;Nexai Demo User&rdquo; is a placeholder. There is no authentication in this version.</li>
+              <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Access uses one shared demo password, checked on the server. It identifies no individual and only unlocks fictional demo data; sessions expire after 8 hours.</li>
               <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />No emails are sent and no external services are called.</li>
             </ul>
             <div className="rounded-2xl border border-line bg-canvas p-4">

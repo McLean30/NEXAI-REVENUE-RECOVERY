@@ -1,10 +1,51 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { IS_LIVE_MODE, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
+import { IS_DEMO_MODE, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import { SIGN_IN_PATH, isPublicPath } from "@/lib/auth/paths";
+import { DEMO_SESSION_COOKIE, getDemoAccessPassword, verifyDemoSessionToken } from "@/lib/auth/demo-session";
 
 /**
- * Runs before every page request (LIVE mode only):
+ * DEMO mode: every page and Server Action requires a valid demo session
+ * cookie (issued after the shared password is checked on the server).
+ */
+async function demoProxy(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
+  const token = request.cookies.get(DEMO_SESSION_COOKIE)?.value;
+  const check = await verifyDemoSessionToken(token, getDemoAccessPassword());
+
+  if (isPublicPath(pathname)) {
+    if (check.valid && pathname === SIGN_IN_PATH) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
+    return NextResponse.next();
+  }
+
+  if (!check.valid) {
+    const isServerAction = request.method === "POST" && request.headers.has("next-action");
+    if (isServerAction || request.method !== "GET") {
+      return new NextResponse("Sign in required", { status: 401, headers: { "Cache-Control": "no-store" } });
+    }
+    const url = request.nextUrl.clone();
+    url.pathname = SIGN_IN_PATH;
+    url.search = "";
+    url.searchParams.set("reason", check.reason === "expired" || check.reason === "invalid" ? "expired" : "required");
+    if (pathname !== "/") url.searchParams.set("next", pathname + search);
+    const res = NextResponse.redirect(url);
+    if (token) res.cookies.delete(DEMO_SESSION_COOKIE);
+    return res;
+  }
+
+  const res = NextResponse.next();
+  res.headers.set("Cache-Control", "private, no-store");
+  return res;
+}
+
+/**
+ * Runs before every page request.
+ * LIVE mode:
  *  1. refreshes the Supabase session cookie when the access token is due;
  *  2. optimistically sends visitors without a valid session to /sign-in.
  *
@@ -13,7 +54,7 @@ import { SIGN_IN_PATH, isPublicPath } from "@/lib/auth/paths";
  * Security enforces it in the database.
  */
 export async function proxy(request: NextRequest) {
-  if (!IS_LIVE_MODE) return NextResponse.next();
+  if (IS_DEMO_MODE) return demoProxy(request);
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {

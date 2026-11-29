@@ -4,7 +4,7 @@ import { cleanup } from "@testing-library/react";
 
 afterEach(() => {
   cleanup();
-  window.localStorage.clear();
+  if (typeof window !== "undefined") window.localStorage.clear();
 });
 
 // next/navigation is provided by the Next.js runtime; give components a simple stand-in.

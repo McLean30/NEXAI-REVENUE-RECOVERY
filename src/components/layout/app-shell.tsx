@@ -296,7 +296,7 @@ interface AppShellProps {
   children: ReactNode;
   /** "demo": fictional browser data, no sign-in. "live": Supabase + staff sign-in. */
   mode: "demo" | "live";
-  /** Signed-in account area (live mode), rendered on the server. */
+  /** Account area with sign-out (live: staff member; demo: shared demo access). */
   account?: ReactNode;
 }
 
@@ -370,7 +370,7 @@ export function AppShell({ children, mode, account }: AppShellProps) {
           {demo ? (
             <>
               <DemoPanel collapsed={collapsed} onReset={requestReset} />
-              <AccountArea collapsed={collapsed} />
+              {account ? <SidebarContext value={{ collapsed }}>{account}</SidebarContext> : <AccountArea collapsed={collapsed} />}
             </>
           ) : (
             <SidebarContext value={{ collapsed }}>{account}</SidebarContext>
@@ -416,7 +416,14 @@ export function AppShell({ children, mode, account }: AppShellProps) {
         open={drawerOpen}
         onClose={closeDrawer}
         onReset={requestReset}
-        footer={demo ? undefined : <SidebarContext value={{ collapsed: false }}>{account}</SidebarContext>}
+        footer={
+          demo && !account ? undefined : (
+            <>
+              {demo && <DemoPanel onReset={requestReset} />}
+              <SidebarContext value={{ collapsed: false }}>{account}</SidebarContext>
+            </>
+          )
+        }
       />
       {!demo && <SessionWatcher />}
 

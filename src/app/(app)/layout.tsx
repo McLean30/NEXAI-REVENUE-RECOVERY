@@ -5,18 +5,26 @@ import { Skeleton } from "@/components/ui/misc";
 import { IS_LIVE_MODE } from "@/lib/config";
 import { getStaffAccess, requireStaff } from "@/lib/auth/staff";
 import { DemoClientDataProvider } from "@/lib/data/client-data";
+import { requireDemoSession } from "@/lib/auth/demo-gate";
+import { DemoAccount } from "@/components/layout/demo-account";
 
 /**
- * Dashboard layout. In LIVE mode every page is wrapped in a staff gate:
+ * Dashboard layout. In DEMO mode every page requires a valid demo session
+ * (shared password, checked on the server). In LIVE mode every page is wrapped in a staff gate:
  * the session is verified with Supabase Auth and the user must be active
  * Revenue Recovery staff. (Pages that load data also re-check, and RLS
  * enforces access in the database.)
  */
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   if (!IS_LIVE_MODE) {
+    // Password-only demo: fictional browser data, gated by a demo session.
     return (
-      <AppShell mode="demo">
-        <DemoClientDataProvider>{children}</DemoClientDataProvider>
+      <AppShell mode="demo" account={<DemoAccount />}>
+        <Suspense fallback={<PageSkeleton />}>
+          <DemoGate>
+            <DemoClientDataProvider>{children}</DemoClientDataProvider>
+          </DemoGate>
+        </Suspense>
       </AppShell>
     );
   }
@@ -34,6 +42,11 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       </Suspense>
     </AppShell>
   );
+}
+
+async function DemoGate({ children }: { children: ReactNode }) {
+  await requireDemoSession();
+  return <>{children}</>;
 }
 
 async function StaffGate({ children }: { children: ReactNode }) {
