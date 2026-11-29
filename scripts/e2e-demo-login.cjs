@@ -73,8 +73,8 @@ const check = (name, ok, extra = "") => { if (ok) pass++; else fail++; console.l
     check(`section ${p} loads`, r.status() === 200 && new URL(page.url()).pathname === p);
   }
   await page.goto(BASE + "/customer-databases");
-  await page.getByText(/live mode only/i).first().waitFor({ timeout: 10000 }).catch(() => {});
-  check("Customer Databases shows explanation, no live data", /live mode only/i.test(await page.locator("main").innerText()));
+  await page.getByRole("main").getByText(/fictional demo data/i).first().waitFor({ timeout: 10000 }).catch(() => {});
+  check("Customer Databases shows fictional demo data only", /fictional demo data/i.test(await page.getByRole("main").innerText()));
   await page.goto(BASE + "/sign-in");
   check("/sign-in when signed in → dashboard", new URL(page.url()).pathname === "/");
 

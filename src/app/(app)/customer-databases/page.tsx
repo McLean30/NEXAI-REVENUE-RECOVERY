@@ -13,7 +13,7 @@ import { ContactFilters } from "@/components/contacts/contact-filters";
 import { EligibilityBadge } from "@/components/contacts/eligibility-badge";
 import { ImportStatusBadge } from "@/components/contacts/import-status-badge";
 import { Pagination } from "@/components/contacts/pagination";
-import { CustomerDatabasesPlaceholder } from "@/components/contacts/customer-databases-placeholder";
+import { DemoCustomerDatabase } from "@/components/contacts/demo/demo-customer-database";
 import { IS_LIVE_MODE } from "@/lib/config";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { getContactStats, listClientOptions, listContacts, listImports, PAGE_SIZE } from "@/lib/data/contacts";
@@ -27,7 +27,19 @@ type SP = PageProps<"/customer-databases">["searchParams"];
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 export default function CustomerDatabasesPage({ searchParams }: { searchParams: SP }) {
-  if (!IS_LIVE_MODE) return <CustomerDatabasesPlaceholder />;
+  if (!IS_LIVE_MODE) {
+    return (
+      <>
+        <PageHeader
+          title="Customer Databases"
+          description="A fictional, read-only customer database for demonstration. No real customer data, and nothing here sends emails."
+        />
+        <Suspense fallback={<PageSkeleton />}>
+          <DemoDatabase searchParams={searchParams} />
+        </Suspense>
+      </>
+    );
+  }
   return (
     <>
       <PageHeader
@@ -39,6 +51,10 @@ export default function CustomerDatabasesPage({ searchParams }: { searchParams: 
       </Suspense>
     </>
   );
+}
+
+async function DemoDatabase({ searchParams }: { searchParams: SP }) {
+  return <DemoCustomerDatabase params={await searchParams} />;
 }
 
 async function CustomerDatabases({ searchParams }: { searchParams: SP }) {

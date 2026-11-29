@@ -5,7 +5,7 @@ import { ButtonLink } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Breadcrumbs, EmptyState, Skeleton } from "@/components/ui/misc";
 import { ContactWorkspace } from "@/components/contacts/contact-workspace";
-import { CustomerDatabasesPlaceholder } from "@/components/contacts/customer-databases-placeholder";
+import { DemoContactDetail } from "@/components/contacts/demo/demo-contact-detail";
 import { IS_LIVE_MODE } from "@/lib/config";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { getContactDetail } from "@/lib/data/contacts";
@@ -13,12 +13,23 @@ import { getContactDetail } from "@/lib/data/contacts";
 export const metadata: Metadata = { title: "Customer record" };
 
 export default function ContactPage({ params }: PageProps<"/customer-databases/contacts/[contactId]">) {
-  if (!IS_LIVE_MODE) return <CustomerDatabasesPlaceholder />;
+  if (!IS_LIVE_MODE) {
+    return (
+      <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
+        <DemoContact params={params} />
+      </Suspense>
+    );
+  }
   return (
     <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
       <Contact params={params} />
     </Suspense>
   );
+}
+
+async function DemoContact({ params }: { params: PageProps<"/customer-databases/contacts/[contactId]">["params"] }) {
+  const { contactId } = await params;
+  return <DemoContactDetail contactId={contactId} />;
 }
 
 async function Contact({ params }: { params: PageProps<"/customer-databases/contacts/[contactId]">["params"] }) {

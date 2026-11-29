@@ -18,7 +18,7 @@ export function CustomerDatabasesPlaceholder() {
             marketing eligibility, consent or soft opt-in evidence, and suppression lists.
           </p>
           <p className="mt-2 font-semibold text-white">
-            Customer databases need live mode (Supabase sign-in and Row Level Security). They are disabled in this demo build, so no customer data can be entered here.
+            CSV imports, saved segments and eligibility editing need live mode (individual Supabase sign-in and Row Level Security), so they are disabled in demo mode. The fictional, read-only demo database is on the Customer Databases page.
           </p>
         </>
       }

@@ -41,10 +41,21 @@ the password. Then:
 - **Sign out** is in the sidebar (and the phone menu).
 - A **DEMO MODE** banner is always visible.
 
-Limitations: demo data is fictional and stored in each browser's `localStorage`,
-so it does **not** sync across devices or between people. Customer Databases
-(Milestone 2B) need an individual Supabase sign-in, so in demo mode that section
-shows an explanation instead of data. Live email sign-in is kept unchanged for
+Limitations: demo client edits are fictional and stored in each browser's
+`localStorage`, so they do **not** sync across devices or between people.
+
+### Fictional customer database (demo mode)
+
+In demo mode, Customer Databases shows a fictional, **read-only** database for
+**ABC Plumbing & Heating** (Plumbing and Heating · United Kingdom · Demo Client):
+
+- Exactly 100 invented contacts: 30 boiler service, 20 bathroom repair, 15 heating installation and 35 other customers.
+- Each has a demo ID, a name, a reserved `.example` email, a segment, the previous service and category, a last-service date, a customer status (active/lapsed/dormant) and a suppression status. No phone numbers.
+- Marketing eligibility is **NOT VERIFIED** for everyone. Suppressed contacts show as ineligible, everyone else as unverified.
+- The page has client selection, totals, a segment breakdown, search (name, email, ID or service), filters (segment, eligibility, status, recency), pagination and contact details. It works on phones and desktops.
+- Data is generated deterministically on the server (`src/lib/demo/customer-database.ts`, server-only). It never touches Supabase or browser storage and is **identical on every device**. Nothing can be edited, so nothing needs to persist.
+- `src/lib/demo/nrr01-payload.ts` builds the aggregate NRR 01 payload: business details, services, target customer, campaign goal, optional approved offer, segment counts, recency buckets, and `test_mode: true`. It has no names, emails, IDs or individual dates, and counts under 5 are withheld. The **Analyse Customer Database** button is shown but disabled until Make.com is connected (Milestone 3). A preview shows exactly what would be sent.
+- CSV import, saved segments and eligibility editing still need live mode (individual Supabase sign-in), so they stay disabled in demo mode. Live email sign-in is kept unchanged for
 production (set `NRR_DEMO_MODE` to anything other than `true`).
 
 ## Quick start
@@ -149,6 +160,8 @@ Sample fictional files are in `samples/`: `customers-clean.csv`, `customers-mess
 | `node scripts/live-security-test.mjs` | Direct-API attack test against the real project with test accounts (see the file header) |
 | `node scripts/e2e-live.cjs` | Browser end-to-end test of the live app with test accounts (see the file header) |
 | `node scripts/live-security-test-contacts.mjs` | Direct-API attack test of customer-database isolation, eligibility and suppression rules |
+| `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-login.cjs` | Browser test of the password-only demo login (gate, cookie, expiry, logout, rate limit) |
+| `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-customer-database.cjs` | Browser test of the fictional customer database (counts, search, filters, details, payload, mobile) |
 | `node scripts/e2e-contacts.cjs` | Browser end-to-end test of uploads, re-imports, 5,000-row import, eligibility, suppression, segments, isolation and mobile |
 | `node scripts/generate-sample-contacts.mjs` | Regenerates the fictional sample CSVs in `samples/` |
 
