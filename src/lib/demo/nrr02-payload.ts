@@ -16,6 +16,7 @@ import "server-only";
 
 import { DEMO_BUSINESS, DEMO_SEGMENTS, DEMO_SEGMENT_KEYS, type DemoSegment } from "./customer-database";
 import type { Nrr01Analysis } from "@/lib/integrations/nrr01-response";
+import { matchSegmentIn } from "./segment-match";
 
 export const NRR02_INPUT_FIELDS = [
   "business_name", "business_description", "services", "target_segment", "campaign_goal", "campaign_strategy", "brand_tone", "test_mode",
@@ -34,13 +35,8 @@ export interface Nrr02WebhookBody {
 
 /** Match NRR 01's recommendation ("boiler_service", a label, or prose) to one demo segment. */
 export function matchSegment(recommended: string): DemoSegment | null {
-  const t = recommended.toLowerCase();
-  const direct = DEMO_SEGMENT_KEYS.find((k) => t === k || t.includes(k));
-  if (direct) return direct;
-  const byLabel = DEMO_SEGMENT_KEYS.find((k) => t.includes(DEMO_SEGMENTS[k].label.toLowerCase()) || t.includes(DEMO_SEGMENTS[k].category.toLowerCase()));
-  if (byLabel) return byLabel;
-  const words: [RegExp, DemoSegment][] = [[/boiler serv/, "boiler_service"], [/bathroom/, "bathroom_repair"], [/heating install|installation/, "heating_installation"], [/other|general/, "other"]];
-  return words.find(([re]) => re.test(t))?.[1] ?? null;
+  const refs = DEMO_SEGMENT_KEYS.map((k) => ({ key: k, label: DEMO_SEGMENTS[k].label, category: DEMO_SEGMENTS[k].category }));
+  return (matchSegmentIn(refs, recommended)?.key as DemoSegment | undefined) ?? null;
 }
 
 /** The segment name sent as target_segment: the demo label when recognised, otherwise NRR 01's own text. */

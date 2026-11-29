@@ -34,6 +34,19 @@ export interface DemoCampaignDraft {
   createdAt: string;
   updatedAt: string;
   source: { nrr02CompletedAt: string; nrr02DurationMs: number; responseFields: string[] };
+  /** Latest NRR 03 TEST-MODE preparation result for this exact content (cleared when the content changes). */
+  preparation?: PreparationRecord | null;
+}
+
+export interface PreparationRecord {
+  outcome: "blocked" | "simulated";
+  at: string;
+  durationMs: number;
+  httpStatus: number;
+  reasons: string[];
+  fields: { label: string; value: string }[];
+  markedSimulated: boolean;
+  responseFields: string[];
 }
 
 export interface SavedAnalysis {

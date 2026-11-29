@@ -1,0 +1,16 @@
+import { describe, expect, it } from "vitest";
+import { INTEGRATION_STATUS_LABELS, MAKE_SCENARIOS, PLATFORM_INTEGRATIONS } from "@/lib/integrations/registry";
+
+describe("integration statuses", () => {
+  const status = (id: string) => MAKE_SCENARIOS.find((s) => s.id === id)?.status;
+  it("reflects what has been verified", () => {
+    expect(status("nrr-01")).toBe("connected_tested");
+    expect(status("nrr-02")).toBe("connected_tested");
+    expect(status("nrr-03")).toBe("connected_untested");
+    expect(status("nrr-04")).toBe("not_connected");
+    expect(INTEGRATION_STATUS_LABELS.connected_untested).toBe("Connected · awaiting live test");
+  });
+  it("keeps Brevo itself not connected", () => {
+    expect(PLATFORM_INTEGRATIONS.find((i) => i.id === "brevo")?.status).toBe("not_connected");
+  });
+});

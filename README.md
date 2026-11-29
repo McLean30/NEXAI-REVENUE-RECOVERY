@@ -104,6 +104,26 @@ Browser ◀── campaign → saved as a demo draft in this browser → /campai
 - Every draft shows **"DEMO DRAFT — NOT APPROVED FOR SENDING"** and **"AI-generated campaign — human review required"**. There is no send, schedule, recipient import, approval or Brevo control.
 - **Storage:** drafts and the latest analysis are kept in this browser's `localStorage` (`nexai-rr:demo-campaigns:v1`, `nexai-rr:demo-nrr01-analysis:v1`). They survive a refresh but **are not shared between devices or people**, and never go to Supabase. Up to 20 drafts are kept.
 - **Contract:** see [docs/nrr02-contract.md](docs/nrr02-contract.md). The input fields come from the live scenario's 400 response; the output contract is confirmed once a live run succeeds.
+
+### NRR 03 – Brevo Campaign Preparation (Milestone 5, TEST MODE, demo only)
+
+Campaign Studio has a **Brevo Campaign Preparation** section for each saved demo draft:
+
+- **Summary:** client, campaign name, chosen subject, target segment, CTA, follow-up and warnings.
+- **Statuses:**
+  - Content: *Draft* / *Ready for review* (content review only, never approval)
+  - *Blocked — eligibility unverified* (0 of 100 verified; 94 unverified, 6 suppressed/ineligible)
+  - *Awaiting Brevo setup*
+  - *Not approved for sending*
+- **Prepare Campaign** shows a preview first (**DEMO MODE — NO EMAILS WILL BE SENT**: name, subject, email, segment, fictional count, eligibility, approval). Then an explicit **Run test preparation (NRR 03)** calls `POST /api/nrr03/prepare`. **Back to editing** returns to the draft.
+- **Server:** same protections as NRR 01/02 (session, same origin, limits, one run at a time, 50 s timeout). The server sets `human_approved: false`, truthful eligibility, aggregate counts and `test_mode: true`; the browser can't override them. See [docs/nrr03-contract.md](docs/nrr03-contract.md).
+- **Outcomes:**
+  - an **expected safety block** (shown as such, not as an error)
+  - a **SIMULATED DRAFT — NOT CREATED IN BREVO**
+  - an **invalid request** (the scenario's message)
+  - errors with manual retry
+- The result is stored with the draft in this browser and cleared when the content changes.
+- **No Brevo:** `BREVO_API_KEY` is never read, Brevo is never called, and nothing can be sent, scheduled, imported or approved. Real Brevo campaign creation is a later milestone, after the sending domain and security checks.
 - CSV import, saved segments and eligibility editing still need live mode (individual Supabase sign-in), so they stay disabled in demo mode. Live email sign-in is kept unchanged for
 production (set `NRR_DEMO_MODE` to anything other than `true`).
 
@@ -212,6 +232,7 @@ Sample fictional files are in `samples/`: `customers-clean.csv`, `customers-mess
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-login.cjs` | Browser test of the password-only demo login (gate, cookie, expiry, logout, rate limit) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr01.cjs` | Browser test of NRR 01 against a local mock webhook (start the app with `MAKE_NRR01_WEBHOOK_URL=http://127.0.0.1:4010/hook NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr02.cjs` | Browser test of NRR 01 → NRR 02 → Campaign Studio against local mocks (start the app with `MAKE_NRR01_WEBHOOK_URL=http://127.0.0.1:4011/nrr01 MAKE_NRR02_WEBHOOK_URL=http://127.0.0.1:4011/nrr02 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
+| `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr03.cjs` | Browser test of Brevo Campaign Preparation (NRR 03, test mode) against a local mock (start the app with `MAKE_NRR03_WEBHOOK_URL=http://127.0.0.1:4012/nrr03 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-customer-database.cjs` | Browser test of the fictional customer database (counts, search, filters, details, payload, mobile) |
 | `node scripts/e2e-contacts.cjs` | Browser end-to-end test of uploads, re-imports, 5,000-row import, eligibility, suppression, segments, isolation and mobile |
 | `node scripts/generate-sample-contacts.mjs` | Regenerates the fictional sample CSVs in `samples/` |

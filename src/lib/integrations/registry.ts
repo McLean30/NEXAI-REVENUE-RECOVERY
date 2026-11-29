@@ -3,8 +3,10 @@
  *
  * This file is DESCRIPTIVE ONLY. Live integrations, demo mode only, aggregate
  * fictional data only: NRR 01 (Milestone 3, nrr01-*.ts) and NRR 02
- * (Milestone 4, nrr02-*.ts). Nothing calls Brevo, OpenAI, Gmail or Outlook.
- * Mark NRR 02 "connected_tested" only after a successful real Make.com run.
+ * (Milestone 4, nrr02-*.ts), NRR 03 in TEST MODE (Milestone 5, nrr03-*.ts:
+ * safety block or simulated draft only). Nothing calls Brevo directly, and
+ * BREVO_API_KEY is never read. Nothing calls OpenAI, Gmail or Outlook.
+ * Mark a scenario "connected_tested" only after a successful real Make.com run.
  * Integrations:
  *
  *  - run exclusively on the server (Route Handlers / Server Actions);
@@ -47,8 +49,8 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     provider: "Make.com",
     purpose: "Generates professional campaign email content from approved business information and strategy.",
     milestone: 4,
-    status: "connected_untested",
-    notes: "Fictional demo data only: after an analysis, Create Campaign Draft. Not yet verified with a real Make.com run.",
+    status: "connected_tested",
+    notes: "Fictional demo data only: after an analysis, Create Campaign Draft. Real Make.com run verified.",
   },
   {
     id: "nrr-03",
@@ -56,8 +58,8 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     provider: "Make.com",
     purpose: "Prepares approved email campaign drafts for Brevo.",
     milestone: 4,
-    status: "not_connected",
-    notes: "Currently returns simulated draft responses only — no live Brevo connection.",
+    status: "connected_untested",
+    notes: "TEST MODE only: Campaign Studio → Prepare Campaign. Returns a safety block or a simulated draft; never creates a real Brevo campaign. Awaiting a live test.",
   },
   {
     id: "nrr-04",

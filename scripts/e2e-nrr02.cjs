@@ -129,7 +129,10 @@ const mock = http.createServer((req, res) => {
   check("three subject lines selectable", (await main.getByTestId("section-subjects").getByRole("radio").count()) === 3);
   check("warnings as separate items", studio.includes(CAMPAIGN.warnings[0]) && studio.includes(CAMPAIGN.warnings[1]));
   check("no send/schedule/approve/import/activate controls", (await main.getByRole("button", { name: /send|schedule|approve|import|activate/i }).count()) === 0);
-  check("scenario statuses", /Connected · tested/.test(studio) && /Connected · awaiting live test/.test(studio) && (studio.match(/Not connected/g) || []).length === 2);
+  const scen = (await main.getByTestId("scenario-status").innerText()).split("\n").filter(Boolean);
+  const statusOf = (id) => scen[scen.findIndex((l) => l.startsWith(id)) - 1];
+  check("scenario statuses: NRR 01/02 tested, NRR 03 awaiting live test, NRR 04 not connected",
+    statusOf("NRR 01") === "Connected · tested" && statusOf("NRR 02") === "Connected · tested" && statusOf("NRR 03") === "Connected · awaiting live test" && statusOf("NRR 04") === "Not connected", scen.join(" | "));
 
   // Edit + save + refresh.
   await main.getByRole("button", { name: "Edit draft" }).click();

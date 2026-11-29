@@ -11,6 +11,9 @@ import "server-only";
  */
 
 import { MAX_RESPONSE_BYTES } from "./parse-ai-json";
+import { missingFieldsFrom400, safeErrorDetail } from "./make-text";
+
+export { missingFieldsFrom400, safeErrorDetail } from "./make-text";
 
 /** Route Handlers allow 60s; leave headroom for everything else. */
 export const MAKE_TIMEOUT_MS = 50_000;
@@ -20,8 +23,8 @@ export type MakeErrorCode =
   | "invalid_response" | "incomplete_response" | "no_ai_response";
 
 export type MakeCallResult<T> =
-  | { ok: true; data: T; durationMs: number }
-  | { ok: false; code: MakeErrorCode; status?: number; missing?: string[]; durationMs: number };
+  | { ok: true; data: T; status: number; durationMs: number }
+  | { ok: false; code: MakeErrorCode; status?: number; missing?: string[]; detail?: string; durationMs: number };
 
 /** What a response parser may return. */
 export type ParseOutcome<T> =
@@ -43,38 +46,17 @@ export function getMakeWebhookUrl(name: string, env: Record<string, string | und
   return null;
 }
 
-/**
- * Field names from a Make.com 400 response, when it lists them (e.g.
- * {"missing_fields":["x"]} or {"error":"Missing required field: x"}).
- * Only identifier-like names are returned; anything else is dropped.
- */
-export function missingFieldsFrom400(text: string): string[] {
-  const names = new Set<string>();
-  const ident = /^[A-Za-z_][A-Za-z0-9_.]{0,60}$/;
-  let obj: unknown;
-  try {
-    obj = JSON.parse(text);
-  } catch {
-    obj = null;
-  }
-  if (obj && typeof obj === "object") {
-    for (const key of ["missing_fields", "missing", "required_fields", "fields", "errors"]) {
-      const v = (obj as Record<string, unknown>)[key];
-      if (Array.isArray(v)) for (const x of v) if (typeof x === "string" && ident.test(x)) names.add(x);
-    }
-  }
-  if (names.size) return [...names].slice(0, 20);
-  // Otherwise look for "missing/required field: x" in the error message text only.
-  const sources = obj && typeof obj === "object" ? Object.values(obj as Record<string, unknown>).filter((v): v is string => typeof v === "string") : [text];
-  for (const src of sources) {
-    for (const m of src.slice(0, 2000).matchAll(/\b(?:missing|required)\b[^:\n]{0,30}?\b(?:field|parameter|property|key)s?\b\s*[:=]?\s*["'`]?([A-Za-z_][A-Za-z0-9_.]{1,60})/gi)) names.add(m[1]);
-  }
-  return [...names].slice(0, 20);
-}
-
 export async function callMakeWebhook<T>(
   body: unknown,
-  opts: { url: URL; parse: (text: string) => ParseOutcome<T>; fetchImpl?: typeof fetch; timeoutMs?: number; now?: () => number },
+  opts: {
+    url: URL;
+    parse: (text: string) => ParseOutcome<T>;
+    /** Optionally treat a 4xx body as an expected outcome (e.g. a safety block) instead of an error. */
+    parseClientError?: (status: number, text: string) => T | null;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    now?: () => number;
+  },
 ): Promise<MakeCallResult<T>> {
   const now = opts.now ?? Date.now;
   const started = now();
@@ -95,6 +77,14 @@ export async function callMakeWebhook<T>(
   }
 
   if (!res.ok) {
+    if (res.status >= 400 && res.status < 500 && res.status !== 429 && opts.parseClientError) {
+      const text = (await res.text().catch(() => "")).slice(0, 5000);
+      const expected = opts.parseClientError(res.status, text);
+      if (expected !== null) return done({ ok: true as const, data: expected, status: res.status });
+      const missing = missingFieldsFrom400(text);
+      const detail = safeErrorDetail(text);
+      return done({ ok: false as const, code: "rejected" as const, status: res.status, ...(missing.length ? { missing } : {}), ...(detail ? { detail } : {}) });
+    }
     if (res.status === 400) {
       const text = await res.text().catch(() => "");
       const missing = missingFieldsFrom400(text.slice(0, 5000));
@@ -118,7 +108,7 @@ export async function callMakeWebhook<T>(
   if (text.length > MAX_RESPONSE_BYTES) return done({ ok: false as const, code: "invalid_response" as const, status: res.status });
 
   const parsed = opts.parse(text);
-  if (parsed.ok) return done({ ok: true as const, data: parsed.value });
+  if (parsed.ok) return done({ ok: true as const, data: parsed.value, status: res.status });
   if (parsed.code === "missing_fields") return done({ ok: false as const, code: "incomplete_response" as const, status: res.status, missing: parsed.missing });
   if (parsed.code === "no_ai_response") return done({ ok: false as const, code: "no_ai_response" as const, status: res.status });
   return done({ ok: false as const, code: "invalid_response" as const, status: res.status });

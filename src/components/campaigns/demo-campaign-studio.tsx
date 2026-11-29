@@ -17,6 +17,8 @@ import { useToast } from "@/components/ui/toast";
 import { deleteDraft, listDrafts, saveDraft, subscribe, type DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
 import { reviewFlags } from "@/lib/campaigns/review-checks";
 import { formatDateTime } from "@/lib/format";
+import type { DatabaseFacts, SegmentFacts } from "@/lib/campaigns/preparation";
+import { BrevoPreparation } from "./brevo-preparation";
 import { cn } from "@/lib/utils";
 
 export interface ScenarioStatus {
@@ -29,7 +31,7 @@ export interface ScenarioStatus {
 const NO_DRAFTS: DemoCampaignDraft[] = [];
 export const DRAFT_STATUS_LABEL = "DEMO DRAFT — NOT APPROVED FOR SENDING";
 
-export function DemoCampaignStudio({ scenarios }: { scenarios: ScenarioStatus[] }) {
+export function DemoCampaignStudio({ scenarios, segments, database }: { scenarios: ScenarioStatus[]; segments: SegmentFacts[]; database: DatabaseFacts }) {
   const drafts = useSyncExternalStore(subscribe, listDrafts, () => NO_DRAFTS);
   const params = useSearchParams();
   const router = useRouter();
@@ -49,7 +51,7 @@ export function DemoCampaignStudio({ scenarios }: { scenarios: ScenarioStatus[] 
         </p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-start">
         <Card className="lg:sticky lg:top-6">
           <CardHeader title="Demo drafts" description={`${drafts.length} saved in this browser`} icon={<FileText className="size-[18px]" />} />
           {drafts.length === 0 ? (
@@ -81,6 +83,8 @@ export function DemoCampaignStudio({ scenarios }: { scenarios: ScenarioStatus[] 
           <DraftEditor
             key={selected.id}
             draft={selected}
+            segments={segments}
+            database={database}
             onDiscarded={() => router.replace("/campaign-studio", { scroll: false })}
           />
         ) : (
@@ -121,7 +125,7 @@ const pickWorking = (d: DemoCampaignDraft): Working => ({
   campaignName: d.campaignName, subject: d.subject, emailBody: d.emailBody, followUpEmail: d.followUpEmail, callToAction: d.callToAction,
 });
 
-function DraftEditor({ draft, onDiscarded }: { draft: DemoCampaignDraft; onDiscarded: () => void }) {
+function DraftEditor({ draft, segments, database, onDiscarded }: { draft: DemoCampaignDraft; segments: SegmentFacts[]; database: DatabaseFacts; onDiscarded: () => void }) {
   const { toast } = useToast();
   const [editing, setEditing] = useState(false);
   const [w, setW] = useState<Working>(() => pickWorking(draft));
@@ -144,7 +148,8 @@ function DraftEditor({ draft, onDiscarded }: { draft: DemoCampaignDraft; onDisca
       return;
     }
     try {
-      saveDraft({ ...draft, ...w, campaignName: w.campaignName.trim().slice(0, 200) });
+      // Changed content needs a fresh preparation check; editing is never approval.
+      saveDraft({ ...draft, ...w, campaignName: w.campaignName.trim().slice(0, 200), preparation: dirty ? null : draft.preparation ?? null });
       setEditing(false);
       toast({ tone: "success", title: "Demo draft saved", description: "Saved in this browser. It is still not approved for sending." });
     } catch (e) {
@@ -158,7 +163,7 @@ function DraftEditor({ draft, onDiscarded }: { draft: DemoCampaignDraft; onDisca
   }
 
   return (
-    <div className="space-y-5" data-testid="draft-editor">
+    <div className="space-y-5 scroll-mt-24" id="draft-top" data-testid="draft-editor">
       {/* H. Actions */}
       <Card className="p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -268,6 +273,19 @@ function DraftEditor({ draft, onDiscarded }: { draft: DemoCampaignDraft; onDisca
           </ul>
         )}
       </Section>
+
+      <BrevoPreparation
+        draft={draft}
+        editing={editing}
+        dirty={dirty}
+        flagCount={flags.length}
+        segments={segments}
+        database={database}
+        onBackToEditing={() => {
+          setEditing(true);
+          document.getElementById("draft-top")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+        }}
+      />
 
       <p className="text-xs text-muted">
         Created by NRR 02 in {Math.round(draft.source.nrr02DurationMs / 1000)}s · test mode · fictional data. AI output was not changed automatically.

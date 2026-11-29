@@ -1,0 +1,85 @@
+import "server-only";
+/**
+ * NRR 03 INPUT ADAPTER (Brevo Campaign Manager, TEST MODE), demo only.
+ *
+ * PROVISIONAL contract. Confirm it against the live scenario: its validation
+ * response lists the fields it requires. Change only this file if it differs.
+ *
+ * Truthfulness rules (never overridable by the browser):
+ *  - human_approved is always false: this app has no approval step yet, and
+ *    editing or reviewing a draft is NOT approval.
+ *  - marketing_eligibility_verified is computed from the fictional database
+ *    (0 verified eligible contacts → false).
+ *  - test_mode is always true.
+ * Aggregate counts only: no names, emails, phone numbers, IDs or dates.
+ */
+
+import { DEMO_BUSINESS, DEMO_SEGMENTS, demoDatabaseStats, eligibilityIndicator, getDemoContacts } from "./customer-database";
+import { matchSegment } from "./nrr02-payload";
+
+export interface Nrr03DraftInput {
+  campaign_name: string;
+  subject_line: string;
+  email_body: string;
+  follow_up_email: string | null;
+  call_to_action: string;
+  target_segment: string;
+}
+
+export interface Nrr03WebhookBody extends Nrr03DraftInput {
+  business_name: string;
+  segment_contact_count: number | null;
+  verified_eligible_contacts: number;
+  human_approved: false;
+  marketing_eligibility_verified: boolean;
+  test_mode: true;
+}
+
+export interface EligibilityFacts {
+  total: number;
+  verifiedEligible: number;
+  unverified: number;
+  ineligible: number;
+  segmentKey: string | null;
+  segmentLabel: string | null;
+  segmentCount: number | null;
+  segmentVerifiedEligible: number;
+}
+
+/** Truthful eligibility figures from the fictional database (server-side). */
+export function eligibilityFacts(targetSegment: string): EligibilityFacts {
+  const contacts = getDemoContacts(DEMO_BUSINESS.clientId);
+  const stats = demoDatabaseStats(contacts);
+  const seg = matchSegment(targetSegment);
+  const members = seg ? contacts.filter((c) => c.segment === seg) : [];
+  return {
+    total: stats.total,
+    verifiedEligible: stats.byIndicator.eligible,
+    unverified: stats.byIndicator.unverified,
+    ineligible: stats.byIndicator.ineligible,
+    segmentKey: seg,
+    segmentLabel: seg ? DEMO_SEGMENTS[seg].label : null,
+    segmentCount: seg ? members.length : null,
+    segmentVerifiedEligible: members.filter((c) => eligibilityIndicator(c) === "eligible").length,
+  };
+}
+
+export function buildNrr03DemoBody(draft: Nrr03DraftInput): Nrr03WebhookBody {
+  const facts = eligibilityFacts(draft.target_segment);
+  return {
+    business_name: DEMO_BUSINESS.businessName,
+    campaign_name: draft.campaign_name,
+    subject_line: draft.subject_line,
+    email_body: draft.email_body,
+    follow_up_email: draft.follow_up_email,
+    call_to_action: draft.call_to_action,
+    target_segment: draft.target_segment,
+    segment_contact_count: facts.segmentCount,
+    verified_eligible_contacts: facts.segmentKey ? facts.segmentVerifiedEligible : facts.verifiedEligible,
+    // There is no approval step in this app. Never true here.
+    human_approved: false,
+    // Only true if every targeted contact had verified eligibility; today none do.
+    marketing_eligibility_verified: facts.segmentCount !== null && facts.segmentCount > 0 && facts.segmentVerifiedEligible === facts.segmentCount,
+    test_mode: true,
+  };
+}

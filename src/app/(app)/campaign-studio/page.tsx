@@ -8,6 +8,8 @@ import { Suspense } from "react";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { DemoCampaignStudio } from "@/components/campaigns/demo-campaign-studio";
 import { IS_DEMO_MODE } from "@/lib/config";
+import { DEMO_SEGMENTS, DEMO_SEGMENT_KEYS, demoDatabaseStats, eligibilityIndicator, getDemoContacts } from "@/lib/demo/customer-database";
+import type { DatabaseFacts, SegmentFacts } from "@/lib/campaigns/preparation";
 
 export const metadata: Metadata = { title: "Campaign Studio" };
 
@@ -26,7 +28,7 @@ export default function CampaignStudioPage() {
           description="Review and edit AI-generated campaign drafts for the fictional demo client. Nothing here can send email."
         />
         <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
-          <DemoCampaignStudio scenarios={statuses} />
+          <DemoCampaignStudio scenarios={statuses} {...demoFacts()} />
         </Suspense>
       </>
     );
@@ -97,4 +99,18 @@ export default function CampaignStudioPage() {
       </Card>
     </FutureSection>
   );
+}
+
+/** Aggregate, truthful eligibility figures from the fictional database (no contact details). */
+function demoFacts(): { segments: SegmentFacts[]; database: DatabaseFacts } {
+  const contacts = getDemoContacts();
+  const stats = demoDatabaseStats(contacts);
+  return {
+    database: { total: stats.total, verifiedEligible: stats.byIndicator.eligible, unverified: stats.byIndicator.unverified, ineligible: stats.byIndicator.ineligible },
+    segments: DEMO_SEGMENT_KEYS.map((k) => {
+      const m = contacts.filter((c) => c.segment === k);
+      const count = (i: string) => m.filter((c) => eligibilityIndicator(c) === i).length;
+      return { key: k, label: DEMO_SEGMENTS[k].label, category: DEMO_SEGMENTS[k].category, count: m.length, verifiedEligible: count("eligible"), unverified: count("unverified"), ineligible: count("ineligible") };
+    }),
+  };
 }
