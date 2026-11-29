@@ -54,7 +54,29 @@ In demo mode, Customer Databases shows a fictional, **read-only** database for
 - Marketing eligibility is **NOT VERIFIED** for everyone. Suppressed contacts show as ineligible, everyone else as unverified.
 - The page has client selection, totals, a segment breakdown, search (name, email, ID or service), filters (segment, eligibility, status, recency), pagination and contact details. It works on phones and desktops.
 - Data is generated deterministically on the server (`src/lib/demo/customer-database.ts`, server-only). It never touches Supabase or browser storage and is **identical on every device**. Nothing can be edited, so nothing needs to persist.
-- `src/lib/demo/nrr01-payload.ts` builds the aggregate NRR 01 payload: business details, services, target customer, campaign goal, optional approved offer, segment counts, recency buckets, and `test_mode: true`. It has no names, emails, IDs or individual dates, and counts under 5 are withheld. The **Analyse Customer Database** button is shown but disabled until Make.com is connected (Milestone 3). A preview shows exactly what would be sent.
+- `src/lib/demo/nrr01-payload.ts` builds the aggregate NRR 01 payload: business details, services, target customer, campaign goal, optional approved offer, segment counts, recency buckets, and `test_mode: true`. It has no names, emails, IDs or individual dates, and counts under 5 are withheld. A preview on the page shows exactly what is sent.
+
+### NRR 01 – AI Customer & Campaign Analyser (Milestone 3, demo only)
+
+**Analyse Customer Database** (Customer Databases page) runs the Make.com
+scenario *NRR 01* on the fictional database:
+
+```
+Browser ──POST /api/nrr01/analyse {client_id, approved_offer?}──▶ Next.js server
+  1. demo mode + valid demo session cookie + same-origin check
+  2. rate limits (5 per session / 10 per IP per 10 min, 30 per hour overall) and one run at a time
+  3. builds the aggregate body from the fictional database (8 fields, test_mode: true)
+  4. POST to MAKE_NRR01_WEBHOOK_URL (server only, https://*.make.com only, 50 s timeout, no redirects)
+  5. parses and validates the AI JSON ◀── Make.com ◀── GPT-5 nano
+Browser ◀── validated analysis, or a friendly error (no URLs or internal details)
+```
+
+- Body sent: `business_name`, `business_description`, `services[]`, `target_customer`, `campaign_goal`, `customer_segments[]` (aggregate counts, recency and verified-eligible count only), `approved_offer` (optional, max 200 chars) and `test_mode: true`.
+- Expected AI JSON: `recommended_segment`, `reasoning`, `campaign_strategy`, `subject_lines[]`, `email_draft`, `follow_up_draft` (optional), `call_to_action`, `warnings[]`. JSON text, double-encoded JSON or ```json fences are accepted. Anything else, or missing fields, shows an error with a retry button.
+- Results are labelled **"AI-generated recommendations — human review required"** and state that sending is not authorised (no contact is verified eligible). Nothing is sent, scheduled or approved, eligibility can't change, and results aren't saved.
+- Errors handled: missing configuration, Make.com 400/429/5xx, network failure, timeout, invalid JSON, missing fields, our own rate limit, a duplicate run.
+- Environment: `MAKE_NRR01_WEBHOOK_URL` (server only). The route allows 60 s (`maxDuration`). No webhook API key yet. **Add webhook authentication before any real customer data.**
+- Limits and duplicate locks are in memory per server instance (basic safeguards).
 - CSV import, saved segments and eligibility editing still need live mode (individual Supabase sign-in), so they stay disabled in demo mode. Live email sign-in is kept unchanged for
 production (set `NRR_DEMO_MODE` to anything other than `true`).
 
@@ -161,6 +183,7 @@ Sample fictional files are in `samples/`: `customers-clean.csv`, `customers-mess
 | `node scripts/e2e-live.cjs` | Browser end-to-end test of the live app with test accounts (see the file header) |
 | `node scripts/live-security-test-contacts.mjs` | Direct-API attack test of customer-database isolation, eligibility and suppression rules |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-login.cjs` | Browser test of the password-only demo login (gate, cookie, expiry, logout, rate limit) |
+| `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr01.cjs` | Browser test of NRR 01 against a local mock webhook (start the app with `MAKE_NRR01_WEBHOOK_URL=http://127.0.0.1:4010/hook NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-customer-database.cjs` | Browser test of the fictional customer database (counts, search, filters, details, payload, mobile) |
 | `node scripts/e2e-contacts.cjs` | Browser end-to-end test of uploads, re-imports, 5,000-row import, eligibility, suppression, segments, isolation and mobile |
 | `node scripts/generate-sample-contacts.mjs` | Regenerates the fictional sample CSVs in `samples/` |

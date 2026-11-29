@@ -80,7 +80,7 @@ export async function createDemoSessionToken(secret: string, nowMs = Date.now(),
   return `${body}.${toB64Url(sig)}`;
 }
 
-export type DemoSessionCheck = { valid: true; expiresAt: number } | { valid: false; reason: "missing" | "invalid" | "expired" | "not_configured" };
+export type DemoSessionCheck = { valid: true; expiresAt: number; sessionId: string } | { valid: false; reason: "missing" | "invalid" | "expired" | "not_configured" };
 
 export async function verifyDemoSessionToken(token: string | undefined | null, secret: string | null, nowMs = Date.now()): Promise<DemoSessionCheck> {
   if (!secret) return { valid: false, reason: "not_configured" };
@@ -98,11 +98,11 @@ export async function verifyDemoSessionToken(token: string | undefined | null, s
   } catch {
     return { valid: false, reason: "invalid" };
   }
-  if (payload.v !== 1 || typeof payload.exp !== "number" || typeof payload.iat !== "number") return { valid: false, reason: "invalid" };
+  if (payload.v !== 1 || typeof payload.exp !== "number" || typeof payload.iat !== "number" || typeof payload.sid !== "string") return { valid: false, reason: "invalid" };
   const now = Math.floor(nowMs / 1000);
   if (payload.iat > now + 60) return { valid: false, reason: "invalid" };
   if (payload.exp <= now) return { valid: false, reason: "expired" };
-  return { valid: true, expiresAt: payload.exp * 1000 };
+  return { valid: true, expiresAt: payload.exp * 1000, sessionId: payload.sid.slice(0, 64) };
 }
 
 /** Cookie attributes for the demo session (HttpOnly, SameSite, Secure in production). */

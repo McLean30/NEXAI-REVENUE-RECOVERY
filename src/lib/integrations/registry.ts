@@ -1,9 +1,9 @@
 /**
  * Planned external integrations.
  *
- * This file is DESCRIPTIVE ONLY. Milestone 1 contains no code that calls
- * Make.com, Brevo, OpenAI, Gmail, Outlook or any other external service, and
- * no API keys. When integrations are built (Milestones 3–5) they will:
+ * This file is DESCRIPTIVE ONLY. The only live integration is NRR 01 in demo
+ * mode (Milestone 3: src/lib/integrations/nrr01-*.ts, aggregate fictional data
+ * only). Nothing calls Brevo, OpenAI, Gmail or Outlook. Integrations:
  *
  *  - run exclusively on the server (Route Handlers / Server Actions);
  *  - read secrets from server-only environment variables, never NEXT_PUBLIC_*;
@@ -11,7 +11,7 @@
  *  - require explicit human approval before any email can be sent.
  */
 
-export type IntegrationStatus = "not_connected";
+export type IntegrationStatus = "not_connected" | "connected_demo";
 
 export interface PlannedIntegration {
   id: string;
@@ -30,7 +30,8 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     provider: "Make.com",
     purpose: "Analyses business information and aggregated customer segments to recommend campaign opportunities.",
     milestone: 3,
-    status: "not_connected",
+    status: "connected_demo",
+    notes: "Connected for the fictional demo database only (Customer Databases → Analyse Customer Database).",
   },
   {
     id: "nrr-02",

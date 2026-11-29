@@ -1,8 +1,8 @@
 import "server-only";
 import Link from "next/link";
-import { BadgeCheck, Ban, Bot, ChevronRight, CircleHelp, Database, FlaskConical, PieChart, Users } from "lucide-react";
+import { BadgeCheck, Ban, ChevronRight, CircleHelp, Database, PieChart, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button, ButtonLink } from "@/components/ui/button";
+import { ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/misc";
 import { StatCard } from "@/components/dashboard/stat-card";
@@ -15,7 +15,8 @@ import {
   CUSTOMER_STATUSES, DEMO_AS_OF, DEMO_BUSINESS, DEMO_SEGMENTS, DEMO_SEGMENT_KEYS, ELIGIBILITY_INDICATOR_LABELS,
   RECENCY_BUCKETS, demoDatabaseStats, eligibilityIndicator, getDemoContacts, queryDemoContacts,
 } from "@/lib/demo/customer-database";
-import { buildNrr01DemoPayload } from "@/lib/demo/nrr01-payload";
+import { buildNrr01DemoPayload, toNrr01WebhookBody } from "@/lib/demo/nrr01-payload";
+import { Nrr01AnalysisPanel } from "./nrr01-analysis-panel";
 import { formatDate, formatNumber } from "@/lib/format";
 
 export const DEMO_PAGE_SIZE = 25;
@@ -216,32 +217,12 @@ export function DemoCustomerDatabase({ params }: { params: Params }) {
         )}
       </Card>
 
-      <Card>
-        <CardHeader
-          title="Analyse Customer Database"
-          description="NRR 01 – AI Customer & Campaign Analyser (Milestone 3)"
-          icon={<Bot className="size-[18px]" />}
-          action={<Badge tone="amber">test_mode: true</Badge>}
-        />
-        <CardBody className="space-y-4">
-          <p className="text-sm text-muted">
-            When NRR 01 is connected, this sends <strong className="text-navy">only the aggregate summary below</strong>: segment counts and
-            recency, with no names, email addresses or individual records. Counts under 5 are withheld. It isn&rsquo;t connected yet, so nothing is sent.
-          </p>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <Button disabled icon={<FlaskConical className="size-4" aria-hidden />} aria-describedby="analyse-hint">
-              Analyse Customer Database
-            </Button>
-            <span id="analyse-hint" className="text-xs text-muted">Available once Make.com NRR 01 is connected (Milestone 3).</span>
-          </div>
-          <details className="rounded-xl border border-line bg-canvas/50">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-navy">Preview the aggregate payload</summary>
-            <pre className="max-h-96 overflow-auto border-t border-line px-4 py-3 text-xs leading-relaxed text-ink" data-testid="nrr01-payload">
-              {JSON.stringify(payload, null, 2)}
-            </pre>
-          </details>
-        </CardBody>
-      </Card>
+      <Nrr01AnalysisPanel
+        clientId={clientId}
+        totalContacts={stats.total}
+        verifiedEligible={stats.byIndicator.eligible}
+        payloadPreview={JSON.stringify(toNrr01WebhookBody(payload), null, 2)}
+      />
     </div>
   );
 }

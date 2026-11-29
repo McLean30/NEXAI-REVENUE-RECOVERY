@@ -52,14 +52,14 @@ export default function CampaignStudioPage() {
       <Card>
         <CardHeader
           title="Existing Make.com scenarios"
-          description="Built by Nexai and ready to be connected in later milestones"
+          description="NRR 01 runs from Customer Databases on fictional data; the others are connected in later milestones"
           icon={<Workflow className="size-[18px]" />}
         />
         <ul className="grid divide-y divide-line md:grid-cols-3 md:divide-x md:divide-y-0">
           {scenarios.map((s) => (
             <li key={s.id} className="p-5 sm:p-6">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="slate">Not connected</Badge>
+                {s.status === "connected_demo" ? <Badge tone="teal">Connected · demo data</Badge> : <Badge tone="slate">Not connected</Badge>}
                 <Badge tone="blue" dot={false}>Milestone {s.milestone}</Badge>
               </div>
               <h3 className="mt-3 text-[15px] font-semibold text-navy">{s.name}</h3>

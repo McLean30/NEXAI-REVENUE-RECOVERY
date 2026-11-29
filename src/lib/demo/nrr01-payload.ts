@@ -42,11 +42,19 @@ export interface Nrr01DemoPayload {
     segment_name: string;
     previous_service_category: string;
     customer_count: number;
+    verified_eligible_count: number;
     median_months_since_last_service: number;
     recency: { period: string; customer_count: number }[];
     recency_withheld_small_groups: number;
   }[];
   privacy: { contains_personal_data: false; minimum_group_size: number; note: string };
+}
+
+/** Single line, no control characters, at most 200 characters; empty → null. */
+export function cleanOffer(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  return t ? t : null;
 }
 
 const safeCount = (n: number) => (n >= MIN_GROUP_SIZE ? n : 0);
@@ -77,6 +85,7 @@ export function buildNrr01DemoPayload(contacts: readonly DemoContact[], opts: { 
       segment_name: DEMO_SEGMENTS[segment].label,
       previous_service_category: DEMO_SEGMENTS[segment].category,
       customer_count: members.length,
+      verified_eligible_count: safeCount(members.filter((c) => eligibilityIndicator(c) === "eligible").length),
       median_months_since_last_service: Math.round(median(months)),
       recency,
       recency_withheld_small_groups: members.length - shown,
@@ -94,7 +103,7 @@ export function buildNrr01DemoPayload(contacts: readonly DemoContact[], opts: { 
     services: [...DEMO_BUSINESS.services],
     target_customer: DEMO_BUSINESS.targetCustomer,
     campaign_goal: DEMO_BUSINESS.campaignGoal,
-    approved_offer: opts.approvedOffer?.trim() ? opts.approvedOffer.trim().slice(0, 300) : null,
+    approved_offer: cleanOffer(opts.approvedOffer),
     recency_as_of: DEMO_AS_OF,
     database_summary: {
       total_contacts: contacts.length,
@@ -112,5 +121,30 @@ export function buildNrr01DemoPayload(contacts: readonly DemoContact[], opts: { 
       minimum_group_size: MIN_GROUP_SIZE,
       note: "Aggregated counts from fictional demo data only. Counts under the minimum group size are withheld.",
     },
+  };
+}
+
+/** The exact body the Make.com NRR 01 webhook expects (a projection of the payload above). */
+export interface Nrr01WebhookBody {
+  business_name: string;
+  business_description: string;
+  services: string[];
+  target_customer: string;
+  campaign_goal: string;
+  customer_segments: Nrr01DemoPayload["customer_segments"];
+  approved_offer: string | null;
+  test_mode: true;
+}
+
+export function toNrr01WebhookBody(p: Nrr01DemoPayload): Nrr01WebhookBody {
+  return {
+    business_name: p.business_name,
+    business_description: p.business_description,
+    services: [...p.services],
+    target_customer: p.target_customer,
+    campaign_goal: p.campaign_goal,
+    customer_segments: p.customer_segments.map((s) => ({ ...s, recency: s.recency.map((r) => ({ ...r })) })),
+    approved_offer: p.approved_offer,
+    test_mode: true,
   };
 }

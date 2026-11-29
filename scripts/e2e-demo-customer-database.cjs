@@ -116,7 +116,7 @@ const DB = "/customer-databases";
   await page.goto(BASE + DB);
   const analyse = page.getByRole("main").getByRole("button", { name: "Analyse Customer Database" });
   await analyse.waitFor();
-  check("Analyse Customer Database button present but disabled", (await analyse.isVisible()) && (await analyse.isDisabled()));
+  check("Analyse Customer Database button present (not clicked here)", await analyse.isVisible());
   await page.getByRole("main").getByText("Preview the aggregate payload").click();
   const payload = JSON.parse(await page.getByRole("main").getByTestId("nrr01-payload").innerText());
   check("payload test_mode true", payload.test_mode === true);
