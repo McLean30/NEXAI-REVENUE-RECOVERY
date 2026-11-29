@@ -3,11 +3,34 @@ import { CheckCheck, ClipboardList, Lightbulb, MousePointerClick, PenLine, Send,
 import { FutureSection } from "@/components/placeholders/future-section";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { MAKE_SCENARIOS } from "@/lib/integrations/registry";
+import { INTEGRATION_STATUS_LABELS, MAKE_SCENARIOS } from "@/lib/integrations/registry";
+import { Suspense } from "react";
+import { PageHeader, Skeleton } from "@/components/ui/misc";
+import { DemoCampaignStudio } from "@/components/campaigns/demo-campaign-studio";
+import { IS_DEMO_MODE } from "@/lib/config";
 
 export const metadata: Metadata = { title: "Campaign Studio" };
 
 export default function CampaignStudioPage() {
+  if (IS_DEMO_MODE) {
+    const statuses = MAKE_SCENARIOS.map((s) => ({
+      id: s.id,
+      name: s.name,
+      label: INTEGRATION_STATUS_LABELS[s.status],
+      tone: s.status === "connected_tested" ? ("teal" as const) : s.status === "connected_untested" ? ("sky" as const) : ("slate" as const),
+    }));
+    return (
+      <>
+        <PageHeader
+          title="Campaign Studio"
+          description="Review and edit AI-generated campaign drafts for the fictional demo client. Nothing here can send email."
+        />
+        <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
+          <DemoCampaignStudio scenarios={statuses} />
+        </Suspense>
+      </>
+    );
+  }
   const scenarios = MAKE_SCENARIOS.filter((s) => s.id !== "nrr-04");
   return (
     <FutureSection
@@ -59,7 +82,7 @@ export default function CampaignStudioPage() {
           {scenarios.map((s) => (
             <li key={s.id} className="p-5 sm:p-6">
               <div className="flex flex-wrap items-center gap-2">
-                {s.status === "connected_demo" ? <Badge tone="teal">Connected · demo data</Badge> : <Badge tone="slate">Not connected</Badge>}
+                <Badge tone={s.status === "not_connected" ? "slate" : "teal"}>{INTEGRATION_STATUS_LABELS[s.status]}</Badge>
                 <Badge tone="blue" dot={false}>Milestone {s.milestone}</Badge>
               </div>
               <h3 className="mt-3 text-[15px] font-semibold text-navy">{s.name}</h3>

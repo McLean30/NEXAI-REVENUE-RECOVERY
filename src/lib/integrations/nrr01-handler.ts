@@ -2,143 +2,93 @@ import "server-only";
 /**
  * POST /api/nrr01/analyse — the only way the dashboard reaches NRR 01.
  *
- * 1. Demo mode only; valid demo session cookie required (checked here, in
- *    addition to the proxy). Same-origin requests only.
+ * 1. Demo mode, valid demo session, same origin (endpoint-guards).
  * 2. Cost control: per-session/IP/global limits; one analysis at a time.
- * 3. Builds the AGGREGATE payload on the server from the fictional database
- *    (the browser only sends the client id and an optional offer).
- * 4. Calls Make.com server-side, validates the AI JSON, and returns only the
- *    validated analysis or a friendly error. Webhook URL, raw responses and
- *    internal details are never returned or logged.
+ * 3. Builds the AGGREGATE payload on the server from the fictional database.
+ * 4. Calls Make.com server-side, validates the AI JSON, and returns the
+ *    validated analysis plus a signed hand-off token for NRR 02.
  *
  * Nothing here can send, schedule or approve email, or change eligibility.
  */
 
-import { IS_DEMO_MODE } from "@/lib/config";
-import { DEMO_SESSION_COOKIE, getDemoAccessPassword, verifyDemoSessionToken } from "@/lib/auth/demo-session";
 import { DEMO_BUSINESS, getDemoContacts } from "@/lib/demo/customer-database";
 import { buildNrr01DemoPayload, cleanOffer, toNrr01WebhookBody } from "@/lib/demo/nrr01-payload";
 import { analysisGuard as defaultGuard, createAnalysisGuard } from "./analysis-guard";
+import { signAnalysis } from "./analysis-token";
+import { authoriseDemoRequest, clientIp, jsonError, readJsonObject, type EndpointDeps, type ErrorBody, type ErrorTable } from "./endpoint-guards";
 import { callNrr01Webhook, getNrr01WebhookUrl, NRR01_TIMEOUT_MS, type Nrr01ErrorCode } from "./nrr01-client";
-import type { Nrr01Analysis } from "./nrr01-response";
+import { canonicalAnalysis, type Nrr01Analysis } from "./nrr01-response";
 
 export type AnalyseErrorCode =
   | Nrr01ErrorCode | "unauthenticated" | "forbidden" | "demo_only" | "bad_request" | "unknown_client" | "in_progress" | "busy"
   | "too_many_requests";
 
 export type AnalyseResponse =
-  | { ok: true; analysis: Nrr01Analysis; meta: { test_mode: true; segments_sent: number; contacts_summarised: number; verified_eligible_contacts: number; duration_ms: number; completed_at: string } }
-  | { ok: false; code: AnalyseErrorCode; message: string; retryable: boolean; retry_after_seconds?: number };
+  | {
+      ok: true;
+      analysis: Nrr01Analysis;
+      analysis_token: string;
+      meta: { test_mode: true; segments_sent: number; contacts_summarised: number; verified_eligible_contacts: number; duration_ms: number; completed_at: string };
+    }
+  | ErrorBody<AnalyseErrorCode>;
 
-const MESSAGES: Record<AnalyseErrorCode, [status: number, message: string, retryable: boolean]> = {
+export const COMMON_ERRORS = {
   unauthenticated: [401, "Your demo session has ended. Please sign in again.", false],
-  forbidden: [403, "This request was blocked. Please use the dashboard to run the analysis.", false],
-  demo_only: [403, "AI analysis is only available for the fictional demo database.", false],
-  bad_request: [400, "The analysis request was not valid. Please refresh the page and try again.", false],
-  unknown_client: [404, "Only ABC Plumbing & Heating has a fictional database to analyse.", false],
-  in_progress: [409, "An analysis is already running. Please wait for it to finish.", false],
-  busy: [503, "The analyser is busy with other requests. Please try again shortly.", true],
-  too_many_requests: [429, "Analysis limit reached for now. Please wait before trying again.", true],
-  not_configured: [503, "The AI analyser isn't configured on the server yet. Ask an administrator to set it up.", false],
-  rejected: [502, "The AI analyser rejected the request. Please try again; if it keeps happening, the scenario needs checking.", true],
+  forbidden: [403, "This request was blocked. Please use the dashboard to run it.", false],
+  demo_only: [403, "AI features are only available for the fictional demo database.", false],
+  bad_request: [400, "The request was not valid. Please refresh the page and try again.", false],
+  unknown_client: [404, "Only ABC Plumbing & Heating has fictional demo data to use.", false],
+  busy: [503, "The AI service is busy with other requests. Please try again shortly.", true],
+  not_configured: [503, "This AI scenario isn't configured on the server yet. Ask an administrator to set it up.", false],
   rate_limited: [503, "The AI service is rate limiting requests. Please wait a minute and try again.", true],
-  unavailable: [502, "The AI analyser couldn't be reached or had an error. Please try again.", true],
-  timeout: [504, "The AI analysis took too long and was stopped. Please try again.", true],
+  unavailable: [502, "The AI service couldn't be reached or had an error. Please try again.", true],
+  timeout: [504, "The AI took too long and the request was stopped. Please try again.", true],
   invalid_response: [502, "The AI returned a response that couldn't be read. Please try again.", true],
   incomplete_response: [502, "The AI response was missing required sections. Please try again.", true],
+  no_ai_response: [502, "The scenario accepted the request but returned no AI result. Please try again.", true],
+} as const satisfies Record<string, [number, string, boolean]>;
+
+const ERRORS: ErrorTable<AnalyseErrorCode> = {
+  ...COMMON_ERRORS,
+  in_progress: [409, "An analysis is already running. Please wait for it to finish.", false],
+  too_many_requests: [429, "Analysis limit reached for now. Please wait before trying again.", true],
+  rejected: [502, "The AI analyser rejected the request. Please try again; if it keeps happening, the scenario needs checking.", true],
+  unavailable: [502, "The AI analyser couldn't be reached or had an error. Please try again.", true],
+  timeout: [504, "The AI analysis took too long and was stopped. Please try again.", true],
+  not_configured: [503, "The AI analyser isn't configured on the server yet. Ask an administrator to set it up.", false],
   no_ai_response: [502, "The analyser accepted the request but returned no AI result. Please try again.", true],
 };
 
-function errorResponse(code: AnalyseErrorCode, retryAfterMs?: number): Response {
-  const [status, message, retryable] = MESSAGES[code];
-  const body: AnalyseResponse = { ok: false, code, message, retryable };
-  const headers: Record<string, string> = { "cache-control": "no-store" };
-  if (retryAfterMs) {
-    body.retry_after_seconds = Math.ceil(retryAfterMs / 1000);
-    headers["retry-after"] = String(body.retry_after_seconds);
-  }
-  return Response.json(body, { status, headers });
-}
+export async function handleAnalyseRequest(req: Request, deps: EndpointDeps & { guard?: ReturnType<typeof createAnalysisGuard> } = {}): Promise<Response> {
+  const auth = await authoriseDemoRequest(req, deps);
+  if (!auth.ok) return jsonError(ERRORS, auth.reason);
 
-function readCookie(header: string | null, name: string): string | null {
-  for (const part of (header ?? "").split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
-  }
-  return null;
-}
+  const input = await readJsonObject(req, 2_000);
+  if (!input) return jsonError(ERRORS, "bad_request");
+  const { client_id: clientId, approved_offer: offer } = input;
+  if (typeof clientId !== "string" || (offer !== undefined && offer !== null && typeof offer !== "string")) return jsonError(ERRORS, "bad_request");
+  if (clientId !== DEMO_BUSINESS.clientId) return jsonError(ERRORS, "unknown_client");
 
-function sameOrigin(req: Request): boolean {
-  const origin = req.headers.get("origin");
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  if (!origin || !host) return false;
-  try {
-    if (new URL(origin).host !== host.split(",")[0].trim()) return false;
-  } catch {
-    return false;
-  }
-  const site = req.headers.get("sec-fetch-site");
-  return !site || site === "same-origin";
-}
+  const url = getNrr01WebhookUrl(auth.env);
+  if (!url) return jsonError(ERRORS, "not_configured");
 
-export interface AnalyseDeps {
-  fetchImpl?: typeof fetch;
-  env?: Record<string, string | undefined>;
-  guard?: ReturnType<typeof createAnalysisGuard>;
-  demoMode?: boolean;
-  timeoutMs?: number;
-}
-
-export async function handleAnalyseRequest(req: Request, deps: AnalyseDeps = {}): Promise<Response> {
-  if (!(deps.demoMode ?? IS_DEMO_MODE)) return errorResponse("demo_only");
-
-  // 1. Session (independently of the proxy).
-  const env = deps.env ?? process.env;
-  const secret = env === process.env ? getDemoAccessPassword() : env.NRR_DEMO_ACCESS_PASSWORD || null;
-  const session = await verifyDemoSessionToken(readCookie(req.headers.get("cookie"), DEMO_SESSION_COOKIE), secret);
-  if (!session.valid) return errorResponse("unauthenticated");
-  if (!sameOrigin(req)) return errorResponse("forbidden");
-
-  // 2. Input: only a client id and an optional offer.
-  if (!(req.headers.get("content-type") ?? "").includes("application/json")) return errorResponse("bad_request");
-  const raw = await req.text().catch(() => "");
-  if (raw.length > 2_000) return errorResponse("bad_request");
-  let input: unknown;
-  try {
-    input = JSON.parse(raw);
-  } catch {
-    return errorResponse("bad_request");
-  }
-  if (typeof input !== "object" || input === null || Array.isArray(input)) return errorResponse("bad_request");
-  const { client_id: clientId, approved_offer: offer } = input as Record<string, unknown>;
-  if (typeof clientId !== "string" || (offer !== undefined && offer !== null && typeof offer !== "string")) return errorResponse("bad_request");
-  if (clientId !== DEMO_BUSINESS.clientId) return errorResponse("unknown_client");
-
-  const url = getNrr01WebhookUrl(env);
-  if (!url) return errorResponse("not_configured");
-
-  // 3. Cost control and duplicate prevention.
-  const ip = (req.headers.get("x-forwarded-for")?.split(",")[0] ?? req.headers.get("x-real-ip") ?? "unknown").trim().slice(0, 64);
-  const decision = (deps.guard ?? defaultGuard).acquire(session.sessionId, ip);
-  if (!decision.allowed) {
-    return errorResponse(decision.reason === "rate_limited" ? "too_many_requests" : decision.reason, decision.retryAfterMs);
-  }
+  const decision = (deps.guard ?? defaultGuard).acquire(auth.sessionId, clientIp(req));
+  if (!decision.allowed) return jsonError(ERRORS, decision.reason === "rate_limited" ? "too_many_requests" : decision.reason, { retryAfterMs: decision.retryAfterMs });
 
   try {
-    // 4. Aggregate payload from the fictional database (existing 2B builder).
     const contacts = getDemoContacts(clientId);
     const payload = buildNrr01DemoPayload(contacts, { approvedOffer: cleanOffer(offer) });
     const body = toNrr01WebhookBody(payload);
-
     const result = await callNrr01Webhook(body, { url, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs ?? NRR01_TIMEOUT_MS });
     if (!result.ok) {
       console.warn("[nrr01] analysis failed", { code: result.code, status: result.status ?? null, missing: result.missing ?? null, ms: result.durationMs });
-      return errorResponse(result.code);
+      return jsonError(ERRORS, result.code);
     }
     console.info("[nrr01] analysis completed", { ms: result.durationMs, segments: body.customer_segments.length });
     const ok: AnalyseResponse = {
       ok: true,
       analysis: result.analysis,
+      analysis_token: await signAnalysis(auth.secret, auth.sessionId, canonicalAnalysis(result.analysis)),
       meta: {
         test_mode: true,
         segments_sent: body.customer_segments.length,

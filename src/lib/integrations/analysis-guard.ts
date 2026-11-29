@@ -75,3 +75,6 @@ export function createAnalysisGuard(o: AnalysisGuardOptions = {}) {
 }
 
 export const analysisGuard = createAnalysisGuard();
+
+/** Separate limits for NRR 02 campaign creation (same defaults). */
+export const campaignGuard = createAnalysisGuard();

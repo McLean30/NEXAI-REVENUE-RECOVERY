@@ -77,6 +77,32 @@ Browser ◀── validated analysis, or a friendly error (no URLs or internal d
 - Errors handled: missing configuration, Make.com 400/429/5xx, network failure, timeout, invalid JSON, missing fields, our own rate limit, a duplicate run.
 - Environment: `MAKE_NRR01_WEBHOOK_URL` (server only). The route allows 60 s (`maxDuration`). No webhook API key yet. **Add webhook authentication before any real customer data.**
 - Limits and duplicate locks are in memory per server instance (basic safeguards).
+
+### NRR 02 – AI Campaign Creator and Campaign Studio (Milestone 4, demo only)
+
+After a successful analysis, **Create Campaign Draft** (an explicit click; never
+automatic) sends the analysis to NRR 02 and opens the result in **Campaign Studio**.
+
+```
+Browser ──POST /api/nrr02/campaign {client_id, analysis, analysis_token, approved_offer?, cta_url?}──▶ server
+  1. demo mode + session + same origin; rate limits and one run at a time (as NRR 01)
+  2. analysis_token: an HMAC the server issued with the NRR 01 result (same session, unchanged, < 2 h)
+     so NRR 01 is not run again and the browser can't substitute its own "analysis"
+  3. builds the aggregate NRR 02 body (docs/nrr02-contract.md) → MAKE_NRR02_WEBHOOK_URL
+  4. validates the AI JSON (required: campaign_name, subject_lines, email_body, call_to_action)
+Browser ◀── campaign → saved as a demo draft in this browser → /campaign-studio?draft=…
+```
+
+- **Campaign Studio (demo mode):**
+  - a draft list
+  - Overview (name, client, segment, goal, status, dates)
+  - subject lines (choose and edit)
+  - main email, follow-up and CTA (editable)
+  - warnings as separate items, plus automatic copy checks
+  - actions: Edit draft, Save demo draft, Cancel edits, Discard draft, Return to analysis
+- Every draft shows **"DEMO DRAFT — NOT APPROVED FOR SENDING"** and **"AI-generated campaign — human review required"**. There is no send, schedule, recipient import, approval or Brevo control.
+- **Storage:** drafts and the latest analysis are kept in this browser's `localStorage` (`nexai-rr:demo-campaigns:v1`, `nexai-rr:demo-nrr01-analysis:v1`). They survive a refresh but **are not shared between devices or people**, and never go to Supabase. Up to 20 drafts are kept.
+- **Contract:** see [docs/nrr02-contract.md](docs/nrr02-contract.md). It is provisional until a real Make.com run confirms it.
 - CSV import, saved segments and eligibility editing still need live mode (individual Supabase sign-in), so they stay disabled in demo mode. Live email sign-in is kept unchanged for
 production (set `NRR_DEMO_MODE` to anything other than `true`).
 
@@ -184,6 +210,7 @@ Sample fictional files are in `samples/`: `customers-clean.csv`, `customers-mess
 | `node scripts/live-security-test-contacts.mjs` | Direct-API attack test of customer-database isolation, eligibility and suppression rules |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-login.cjs` | Browser test of the password-only demo login (gate, cookie, expiry, logout, rate limit) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr01.cjs` | Browser test of NRR 01 against a local mock webhook (start the app with `MAKE_NRR01_WEBHOOK_URL=http://127.0.0.1:4010/hook NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
+| `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr02.cjs` | Browser test of NRR 01 → NRR 02 → Campaign Studio against local mocks (start the app with `MAKE_NRR01_WEBHOOK_URL=http://127.0.0.1:4011/nrr01 MAKE_NRR02_WEBHOOK_URL=http://127.0.0.1:4011/nrr02 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-customer-database.cjs` | Browser test of the fictional customer database (counts, search, filters, details, payload, mobile) |
 | `node scripts/e2e-contacts.cjs` | Browser end-to-end test of uploads, re-imports, 5,000-row import, eligibility, suppression, segments, isolation and mobile |
 | `node scripts/generate-sample-contacts.mjs` | Regenerates the fictional sample CSVs in `samples/` |

@@ -26,6 +26,7 @@ const GOOD = {
 };
 
 const textResponse = (body: string, init: ResponseInit = { status: 200 }) => new Response(body, init);
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const mockFetch = (impl: () => Response | Promise<Response>) => vi.fn(async (..._args: Parameters<typeof fetch>) => impl());
 
 // --- Payload ---------------------------------------------------------------
@@ -103,7 +104,8 @@ describe("parseNrr01Response", () => {
     expect(r.ok && r.analysis.subject_lines).toEqual(["One", "Two", "Three"]);
   });
   it("allows a missing follow-up and empty warnings", () => {
-    const { follow_up_draft: _f, ...noFollowUp } = GOOD;
+    const noFollowUp: Partial<typeof GOOD> = { ...GOOD };
+    delete noFollowUp.follow_up_draft;
     const r = parseNrr01Response(JSON.stringify({ ...noFollowUp, warnings: [] }));
     expect(r.ok && r.analysis.follow_up_draft).toBeNull();
   });
@@ -115,11 +117,14 @@ describe("parseNrr01Response", () => {
     expect(parseNrr01Response("Accepted")).toMatchObject({ ok: false, code: "no_ai_response" });
   });
   it("reports missing required fields", () => {
-    const { reasoning: _r, call_to_action: _c, ...partial } = GOOD;
+    const partial: Partial<typeof GOOD> = { ...GOOD };
+    delete partial.reasoning;
+    delete partial.call_to_action;
     expect(parseNrr01Response(JSON.stringify({ ...partial, subject_lines: [] }))).toMatchObject({
       ok: false, code: "missing_fields", missing: ["reasoning", "subject_lines", "call_to_action"],
     });
-    const { warnings: _w, ...noWarnings } = GOOD;
+    const noWarnings: Partial<typeof GOOD> = { ...GOOD };
+    delete noWarnings.warnings;
     expect(parseNrr01Response(JSON.stringify(noWarnings))).toMatchObject({ ok: false, missing: ["warnings"] });
   });
   it("ignores prototype tricks and returns plain text only", () => {

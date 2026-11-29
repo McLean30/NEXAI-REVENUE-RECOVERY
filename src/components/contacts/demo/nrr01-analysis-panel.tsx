@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  AlertTriangle, Bot, Clock, FileText, Lightbulb, Loader2, Mail, MailPlus, MousePointerClick, RotateCcw, ShieldAlert,
+  AlertTriangle, Bot, Clock, FileText, Lightbulb, Loader2, Mail, MailPlus, MousePointerClick, PenLine, RotateCcw, ShieldAlert,
   Sparkles, Target, Type,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +11,8 @@ import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/form-controls";
 import type { AnalyseResponse } from "@/lib/integrations/nrr01-handler";
+import type { CampaignResponse } from "@/lib/integrations/nrr02-handler";
+import { loadAnalysis, newDraftId, saveAnalysis, saveDraft, subscribe, type DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
 import type { Nrr01Analysis } from "@/lib/integrations/nrr01-response";
 
 type Success = Extract<AnalyseResponse, { ok: true }>;
@@ -17,7 +20,7 @@ type Failure = Extract<AnalyseResponse, { ok: false }>;
 type State =
   | { kind: "idle" }
   | { kind: "loading"; startedAt: number }
-  | { kind: "success"; result: Success }
+  | { kind: "success"; result: Success; offer: string | null }
   | { kind: "error"; error: Pick<Failure, "code" | "message" | "retryable" | "retry_after_seconds"> };
 
 /** Slightly longer than the server's limit so the server's own timeout message wins. */
@@ -38,6 +41,15 @@ export function Nrr01AnalysisPanel({
   const offerId = useId();
   const loading = state.kind === "loading";
 
+  // The latest analysis saved in this browser (e.g. after "Return to analysis").
+  const saved = useSyncExternalStore(subscribe, loadAnalysis, () => null);
+  const shown =
+    state.kind === "success"
+      ? { result: state.result, offer: state.offer, restored: false }
+      : state.kind === "idle" && saved
+        ? { result: { ok: true as const, analysis: saved.analysis, analysis_token: saved.token, meta: saved.meta }, offer: saved.approvedOffer, restored: true }
+        : null;
+
   async function analyse() {
     if (inFlight.current) return; // ignore repeated clicks
     inFlight.current = true;
@@ -56,7 +68,11 @@ export function Nrr01AnalysisPanel({
       } catch {
         data = null;
       }
-      if (data && data.ok && res.ok) setState({ kind: "success", result: data });
+      if (data && data.ok && res.ok) {
+        const used = offer.trim() || null;
+        setState({ kind: "success", result: data, offer: used });
+        saveAnalysis({ analysis: data.analysis, token: data.analysis_token, meta: data.meta, approvedOffer: used });
+      }
       else if (data && !data.ok) setState({ kind: "error", error: data });
       else setState({ kind: "error", error: FALLBACK[res.status] ?? { code: "unavailable", message: "The analysis couldn't be completed. Please try again.", retryable: true } });
     } catch (e) {
@@ -73,7 +89,7 @@ export function Nrr01AnalysisPanel({
   }
 
   return (
-    <Card>
+    <Card id="analysis" className="scroll-mt-24">
       <CardHeader
         title="Analyse Customer Database"
         description="NRR 01 – AI Customer & Campaign Analyser (Make.com)"
@@ -99,7 +115,7 @@ export function Nrr01AnalysisPanel({
             />
           </Field>
           <Button onClick={analyse} disabled={loading} loading={loading} icon={<Sparkles className="size-4" aria-hidden />} aria-describedby="analyse-hint">
-            {loading ? "Analysing…" : state.kind === "success" ? "Analyse again" : "Analyse Customer Database"}
+            {loading ? "Analysing…" : shown ? "Analyse again" : "Analyse Customer Database"}
           </Button>
         </div>
         <p id="analyse-hint" className="text-xs text-muted">
@@ -126,8 +142,14 @@ export function Nrr01AnalysisPanel({
             )}
           </div>
         )}
-        {state.kind === "success" && (
-          <AnalysisResults analysis={state.result.analysis} meta={state.result.meta} totalContacts={totalContacts} verifiedEligible={verifiedEligible} />
+        {shown && (
+          <>
+            {shown.restored && (
+              <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted">Showing your latest analysis from this browser. Run it again for a fresh one.</p>
+            )}
+            <AnalysisResults analysis={shown.result.analysis} meta={shown.result.meta} totalContacts={totalContacts} verifiedEligible={verifiedEligible} />
+            <CreateCampaignDraft clientId={clientId} result={shown.result} approvedOffer={shown.offer} />
+          </>
         )}
 
         <details className="rounded-xl border border-line bg-canvas/50">
@@ -139,7 +161,7 @@ export function Nrr01AnalysisPanel({
   );
 }
 
-function LoadingNotice({ startedAt }: { startedAt: number }) {
+function LoadingNotice({ startedAt, text = "AI is analysing customer segments..." }: { startedAt: number; text?: string }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -148,7 +170,7 @@ function LoadingNotice({ startedAt }: { startedAt: number }) {
   return (
     <div role="status" aria-live="polite" className="flex items-center gap-3 rounded-xl border border-[#c4dcf7] bg-ice px-4 py-3.5 text-sm text-navy">
       <Loader2 className="size-5 shrink-0 animate-spin text-brand" aria-hidden />
-      <span className="font-semibold">AI is analysing customer segments...</span>
+      <span className="font-semibold">{text}</span>
       <span className="ml-auto flex items-center gap-1 text-xs text-muted tabular-nums">
         <Clock className="size-3.5" aria-hidden />
         {Math.max(0, Math.floor((now - startedAt) / 1000))}s
@@ -228,8 +250,149 @@ function AnalysisResults({
       </div>
       <p className="text-xs text-muted">
         Generated {new Date(meta.completed_at).toLocaleString("en-GB")} in {Math.round(meta.duration_ms / 1000)}s from {meta.segments_sent} aggregate segments
-        ({meta.contacts_summarised} fictional contacts) · test mode. Results aren&rsquo;t saved; they disappear when you leave this page.
+        ({meta.contacts_summarised} fictional contacts) · test mode. The latest analysis is kept in this browser only.
       </p>
     </div>
+  );
+}
+
+// --- NRR 02: explicit "Create Campaign Draft" -------------------------------
+
+type CreateState =
+  | { kind: "idle" }
+  | { kind: "loading"; startedAt: number }
+  | { kind: "error"; message: string; missing?: string[]; code: string };
+
+const CREATE_FALLBACK: Record<number, { code: string; message: string }> = {
+  401: { code: "unauthenticated", message: "Your demo session has ended. Please sign in again." },
+  429: { code: "too_many_requests", message: "Too many requests. Please wait before trying again." },
+  504: { code: "timeout", message: "The AI took too long and the request was stopped. Please try again." },
+};
+
+function CreateCampaignDraft({ clientId, result, approvedOffer }: { clientId: string; result: Success; approvedOffer: string | null }) {
+  const router = useRouter();
+  const [state, setState] = useState<CreateState>({ kind: "idle" });
+  const [ctaUrl, setCtaUrl] = useState("");
+  const inFlight = useRef(false);
+  const urlId = useId();
+  const loading = state.kind === "loading";
+  const urlProblem = ctaUrl.trim() && !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(ctaUrl.trim()) ? "Use a full https:// address, or leave it empty." : "";
+
+  async function create() {
+    if (inFlight.current || urlProblem) return; // explicit click only; no duplicates
+    inFlight.current = true;
+    setState({ kind: "loading", startedAt: Date.now() });
+    try {
+      const res = await fetch("/api/nrr02/campaign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_id: clientId,
+          analysis: result.analysis,
+          analysis_token: result.analysis_token,
+          approved_offer: approvedOffer,
+          cta_url: ctaUrl.trim() || null,
+        }),
+        signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS),
+        cache: "no-store",
+      });
+      let data: CampaignResponse | null = null;
+      try {
+        data = (await res.json()) as CampaignResponse;
+      } catch {
+        data = null;
+      }
+      if (data && data.ok && res.ok) {
+        const c = data.campaign;
+        const now = new Date().toISOString();
+        const draft: DemoCampaignDraft = {
+          id: newDraftId(),
+          status: "demo_draft",
+          clientId: data.context.client_id,
+          clientName: data.context.client_name,
+          campaignGoal: data.context.campaign_goal,
+          campaignName: c.campaign_name,
+          targetSegment: c.target_segment ?? data.context.recommended_segment,
+          targetSegmentSource: c.target_segment ? "nrr02" : "nrr01",
+          subjectLines: c.subject_lines,
+          subject: c.subject_lines[0] ?? "",
+          emailBody: c.email_body,
+          followUpEmail: c.follow_up_email ?? "",
+          callToAction: c.call_to_action,
+          warnings: c.warnings,
+          approvedOffer: data.context.approved_offer,
+          ctaUrl: data.context.cta_url,
+          createdAt: now,
+          updatedAt: now,
+          source: { nrr02CompletedAt: data.meta.completed_at, nrr02DurationMs: data.meta.duration_ms, responseFields: data.meta.response_fields },
+        };
+        try {
+          saveDraft(draft);
+        } catch (e) {
+          setState({ kind: "error", code: "storage", message: (e as Error).message });
+          return;
+        }
+        router.push(`/campaign-studio?draft=${encodeURIComponent(draft.id)}`);
+        return;
+      }
+      if (data && !data.ok) setState({ kind: "error", code: data.code, message: data.message, missing: data.missing_fields });
+      else setState({ kind: "error", ...(CREATE_FALLBACK[res.status] ?? { code: "unavailable", message: "The campaign couldn't be created. Please try again." }) });
+    } catch (e) {
+      const name = (e as { name?: string })?.name;
+      setState({
+        kind: "error",
+        ...(name === "TimeoutError" || name === "AbortError"
+          ? CREATE_FALLBACK[504]
+          : { code: "unavailable", message: "Network problem: the dashboard couldn't reach the server. Check your connection and try again." }),
+      });
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
+  return (
+    <section className="rounded-xl border border-brand/30 bg-ice/40 p-4 sm:p-5" aria-labelledby="create-draft-title" data-testid="create-draft">
+      <h4 id="create-draft-title" className="flex items-center gap-2 font-bold text-navy">
+        <PenLine className="size-4 text-brand" aria-hidden /> Next step: create a campaign draft
+      </h4>
+      <p className="mt-1 text-sm text-muted">
+        NRR 02 turns this analysis into polished campaign copy you can review and edit in Campaign Studio. It reuses this analysis (NRR 01 won&rsquo;t run
+        again) and sends aggregate information only. The draft is not approved for sending.
+      </p>
+      <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+        <Field id={urlId} label="Booking page URL (optional)" hint="Only add a real page the business uses. Without one, the AI won't add a link." error={urlProblem || undefined}>
+          <Input id={urlId} type="url" inputMode="url" value={ctaUrl} maxLength={300} onChange={(e) => setCtaUrl(e.target.value)} placeholder="https://" disabled={loading} autoComplete="off" />
+        </Field>
+        <Button onClick={create} disabled={loading || Boolean(urlProblem)} loading={loading} icon={<PenLine className="size-4" aria-hidden />}>
+          {loading ? "Creating…" : "Create Campaign Draft"}
+        </Button>
+      </div>
+      {approvedOffer && <p className="mt-2 text-xs text-muted">Approved offer included: &ldquo;{approvedOffer}&rdquo;</p>}
+      {state.kind === "loading" && (
+        <div className="mt-4">
+          <LoadingNotice startedAt={state.startedAt} text="AI is creating your campaign..." />
+        </div>
+      )}
+      {state.kind === "error" && (
+        <div role="alert" className="mt-4 flex flex-col gap-3 rounded-xl border border-[#f6cbc7] bg-[#fdeeee] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex gap-3">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-[#a3261d]" aria-hidden />
+            <div>
+              <p className="font-semibold text-[#7f1d16]">Campaign draft not created</p>
+              <p className="text-sm text-[#7f1d16]" data-testid="create-error">{state.message}</p>
+              {state.missing?.length ? (
+                <p className="mt-1 text-sm text-[#7f1d16]" data-testid="create-missing">Fields reported: {state.missing.join(", ")}</p>
+              ) : null}
+              <p className="mt-1 text-xs text-[#7f1d16]">Your analysis above is unchanged.</p>
+            </div>
+          </div>
+          {state.code === "unauthenticated" ? (
+            <ButtonLink href="/sign-in?reason=expired&next=%2Fcustomer-databases" variant="secondary" size="sm">Sign in again</ButtonLink>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={create} icon={<RotateCcw className="size-4" aria-hidden />}>Try again</Button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

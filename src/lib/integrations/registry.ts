@@ -1,9 +1,11 @@
 /**
  * Planned external integrations.
  *
- * This file is DESCRIPTIVE ONLY. The only live integration is NRR 01 in demo
- * mode (Milestone 3: src/lib/integrations/nrr01-*.ts, aggregate fictional data
- * only). Nothing calls Brevo, OpenAI, Gmail or Outlook. Integrations:
+ * This file is DESCRIPTIVE ONLY. Live integrations, demo mode only, aggregate
+ * fictional data only: NRR 01 (Milestone 3, nrr01-*.ts) and NRR 02
+ * (Milestone 4, nrr02-*.ts). Nothing calls Brevo, OpenAI, Gmail or Outlook.
+ * Mark NRR 02 "connected_tested" only after a successful real Make.com run.
+ * Integrations:
  *
  *  - run exclusively on the server (Route Handlers / Server Actions);
  *  - read secrets from server-only environment variables, never NEXT_PUBLIC_*;
@@ -11,7 +13,13 @@
  *  - require explicit human approval before any email can be sent.
  */
 
-export type IntegrationStatus = "not_connected" | "connected_demo";
+export type IntegrationStatus = "not_connected" | "connected_untested" | "connected_tested";
+
+export const INTEGRATION_STATUS_LABELS: Record<IntegrationStatus, string> = {
+  connected_tested: "Connected · tested",
+  connected_untested: "Connected · awaiting live test",
+  not_connected: "Not connected",
+};
 
 export interface PlannedIntegration {
   id: string;
@@ -30,16 +38,17 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     provider: "Make.com",
     purpose: "Analyses business information and aggregated customer segments to recommend campaign opportunities.",
     milestone: 3,
-    status: "connected_demo",
-    notes: "Connected for the fictional demo database only (Customer Databases → Analyse Customer Database).",
+    status: "connected_tested",
+    notes: "Fictional demo data only: Customer Databases → Analyse Customer Database. Real Make.com run verified.",
   },
   {
     id: "nrr-02",
     name: "NRR 02 – AI Campaign Creator",
     provider: "Make.com",
     purpose: "Generates professional campaign email content from approved business information and strategy.",
-    milestone: 3,
-    status: "not_connected",
+    milestone: 4,
+    status: "connected_untested",
+    notes: "Fictional demo data only: after an analysis, Create Campaign Draft. Not yet verified with a real Make.com run.",
   },
   {
     id: "nrr-03",
