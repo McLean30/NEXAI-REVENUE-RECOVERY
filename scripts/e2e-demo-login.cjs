@@ -4,6 +4,8 @@
 const { chromium } = require("playwright");
 const crypto = require("node:crypto");
 
+// Route test HTTP requests through the outbound proxy when one is configured.
+const PROXY_OPT = process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
 const BASE = process.env.BASE_URL || "http://localhost:3000";
 const PW = process.env.E2E_DEMO_PASSWORD;
 if (!PW) { console.error("Set E2E_DEMO_PASSWORD"); process.exit(2); }
@@ -12,7 +14,7 @@ const check = (name, ok, extra = "") => { if (ok) pass++; else fail++; console.l
 
 (async () => {
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": "198.51.100.10" } });
+  const ctx = await browser.newContext({ ...PROXY_OPT, extraHTTPHeaders: { "x-forwarded-for": "198.51.100.10" } });
   const page = await ctx.newPage();
   const external = [];
   page.on("request", (r) => { if (/supabase\.co|make\.com|brevo|openai/.test(r.url())) external.push(r.url()); });
@@ -59,6 +61,7 @@ const check = (name, ok, extra = "") => { if (ok) pass++; else fail++; console.l
   const cookie = (await ctx.cookies()).find((c) => c.name === "nrr_demo_session");
   check("session cookie HttpOnly", cookie?.httpOnly === true);
   check("session cookie SameSite=Lax", cookie?.sameSite === "Lax");
+  if (BASE.startsWith("https://")) check("session cookie Secure on HTTPS", cookie?.secure === true);
   check("cookie expires in ~8h", cookie && Math.abs(cookie.expires - (Date.now() / 1000 + 8 * 3600)) < 120);
   check("cookie does not contain password", cookie && !cookie.value.includes(PW));
   check("cookie not readable by page JS", !(await page.evaluate(() => document.cookie)).includes("nrr_demo_session"));
@@ -121,8 +124,10 @@ const check = (name, ok, extra = "") => { if (ok) pass++; else fail++; console.l
   await page.goto(BASE + "/clients");
   check("after logout dashboard is blocked", new URL(page.url()).pathname === "/sign-in");
 
-  // 8. Rate limiting (separate IP).
-  const ctx2 = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": "198.51.100.77" } });
+  // 8. Rate limiting (separate IP). Skip on deployed sites, where the real IP is used
+  // and a lockout would block the tester for 15 minutes.
+  if (!process.env.E2E_SKIP_RATE_LIMIT) {
+  const ctx2 = await browser.newContext({ ...PROXY_OPT, extraHTTPHeaders: { "x-forwarded-for": "198.51.100.77" } });
   const p2 = await ctx2.newPage();
   await p2.goto(BASE + "/sign-in");
   let lastMsg = "";
@@ -137,6 +142,7 @@ const check = (name, ok, extra = "") => { if (ok) pass++; else fail++; console.l
   await p2.getByRole("button", { name: /sign in/i }).click();
   await p2.waitForTimeout(1200);
   check("correct password also blocked while locked", new URL(p2.url()).pathname === "/sign-in" && /too many/i.test(await p2.locator("form [role=alert]").last().innerText()));
+  }
 
   check("no requests to Supabase/Make/Brevo/OpenAI from browser", external.length === 0, external.slice(0, 2).join());
   check("password never in console", !consoleText.some((t) => t.includes(PW)));

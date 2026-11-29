@@ -2,6 +2,8 @@
  * Usage: E2E_DEMO_PASSWORD=<password> BASE_URL=http://localhost:3000 node scripts/e2e-demo-customer-database.cjs */
 const { chromium } = require("playwright");
 
+// Route test HTTP requests through the outbound proxy when one is configured.
+const PROXY_OPT = process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
 const BASE = process.env.BASE_URL || "http://localhost:3000";
 const PW = process.env.E2E_DEMO_PASSWORD;
 if (!PW) { console.error("Set E2E_DEMO_PASSWORD"); process.exit(2); }
@@ -11,7 +13,7 @@ const DB = "/customer-databases";
 
 (async () => {
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": "198.51.100.20" } });
+  const ctx = await browser.newContext({ ...PROXY_OPT, extraHTTPHeaders: { "x-forwarded-for": "198.51.100.20" } });
   const page = await ctx.newPage();
   const external = [];
   page.on("request", (r) => { if (/supabase\.co|make\.com|hook\.|brevo|sendinblue|openai/i.test(r.url())) external.push(r.url()); });
@@ -147,7 +149,7 @@ const DB = "/customer-databases";
   check("ABC Plumbing & Heating listed in Clients", true);
 
   // Server Action / POST without a session is refused.
-  const anonCtx = await browser.newContext();
+  const anonCtx = await browser.newContext({ ...PROXY_OPT });
   const post = await anonCtx.request.post(BASE + DB, { headers: { "next-action": "deadbeef" }, data: "x", maxRedirects: 0 });
   check("POST to database without session → 401", post.status() === 401, post.status());
 
