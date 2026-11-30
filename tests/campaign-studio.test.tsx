@@ -7,7 +7,7 @@ import { CAMPAIGNS_KEY, listDrafts, MAX_DRAFTS, saveDraft, type DemoCampaignDraf
 const SCENARIOS = [
   { id: "nrr-01", name: "NRR 01 – AI Customer & Campaign Analyser", label: "Connected · tested", tone: "teal" as const },
   { id: "nrr-02", name: "NRR 02 – AI Campaign Creator", label: "Connected · awaiting live test", tone: "sky" as const },
-  { id: "nrr-03", name: "NRR 03 – Brevo Campaign Manager", label: "Not connected", tone: "slate" as const },
+  { id: "nrr-03", name: "NRR 03 – Brevo Campaign Manager", label: "Connected · safety block tested", tone: "teal" as const },
   { id: "nrr-04", name: "NRR 04 – AI Reply Analyser", label: "Not connected", tone: "slate" as const },
 ];
 
@@ -61,7 +61,8 @@ describe("Campaign Studio (demo)", () => {
     expect(screen.getAllByText("ABC Plumbing & Heating", { selector: "dd" }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Marketing eligibility is unverified.")).toBeInTheDocument();
     expect(within(screen.getByTestId("scenario-status")).getByText("Connected · awaiting live test")).toBeInTheDocument();
-    expect(within(screen.getByTestId("scenario-status")).getAllByText("Not connected")).toHaveLength(2);
+    expect(within(screen.getByTestId("scenario-status")).getByText("Connected · safety block tested")).toBeInTheDocument();
+    expect(within(screen.getByTestId("scenario-status")).getAllByText("Not connected")).toHaveLength(1);
     // No sending-related controls exist.
     expect(screen.queryByRole("button", { name: /send|schedule|approve|import|activate/i })).toBeNull();
   });
@@ -238,5 +239,54 @@ describe("Brevo Campaign Preparation (NRR 03, test mode)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save demo draft" }));
     expect(screen.queryByTestId("preparation-blocked")).toBeNull();
     expect(listDrafts()[0].preparation).toBeNull();
+  });
+});
+
+describe("Brevo first-name placeholder in Campaign Studio", () => {
+  const T = '{{ contact.FIRSTNAME|default:"there" }}';
+  const withToken = () => draft({ emailBody: `Hello ${T},\n\nIt has been a while since your last boiler service.`, followUpEmail: `Hello ${T},\n\nJust a gentle reminder.` });
+
+  it("shows the stored placeholder, a fictional preview for Sarah and for no first name, and no placeholder warning", () => {
+    saveDraft(withToken());
+    renderStudio();
+    expect(screen.getByTestId("section-email").textContent).toContain(`Hello ${T},`);
+    const preview = screen.getByTestId("section-personalised-preview");
+    expect(preview.textContent).toContain("fictional");
+    expect(screen.getByTestId("preview-email").textContent!.startsWith("Hello Sarah,")).toBe(true);
+    expect(screen.getByTestId("preview-followup").textContent!.startsWith("Hello Sarah,")).toBe(true);
+    fireEvent.click(within(preview).getByRole("radio", { name: "Customer with no first name" }));
+    expect(screen.getByTestId("preview-email").textContent!.startsWith("Hello there,")).toBe(true);
+    expect(screen.getByTestId("review-flags-none")).toBeInTheDocument();
+    expect(listDrafts()[0].emailBody).toBe(`Hello ${T},\n\nIt has been a while since your last boiler service.`);
+  });
+
+  it("keeps the exact placeholder through edit, save and reopen", () => {
+    saveDraft(withToken());
+    const { unmount } = renderStudio();
+    fireEvent.click(screen.getByRole("button", { name: "Edit draft" }));
+    expect((screen.getByLabelText("Main email") as HTMLTextAreaElement).value.startsWith(`Hello ${T},`)).toBe(true);
+    fireEvent.change(screen.getByLabelText("Call to action"), { target: { value: "Reply to arrange a time" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save demo draft" }));
+    const stored = JSON.parse(localStorage.getItem(CAMPAIGNS_KEY)!)[0];
+    expect(stored.emailBody.startsWith(`Hello ${T},`)).toBe(true);
+    expect(stored.followUpEmail.startsWith(`Hello ${T},`)).toBe(true);
+    expect(stored.emailBody).not.toContain("Sarah");
+    unmount();
+    renderStudio();
+    expect(screen.getByTestId("section-email").textContent).toContain(`Hello ${T},`);
+  });
+
+  it("still flags an unknown placeholder typed by a person", () => {
+    saveDraft(withToken());
+    renderStudio();
+    fireEvent.click(screen.getByRole("button", { name: "Edit draft" }));
+    fireEvent.change(screen.getByLabelText("Main email"), { target: { value: `Hello ${T}, about {{ contact.LASTNAME }}` } });
+    expect(screen.getByTestId("review-flags").textContent).toMatch(/placeholder/);
+  });
+
+  it("older drafts without the placeholder still load", () => {
+    saveDraft(draft());
+    renderStudio();
+    expect(screen.getByTestId("section-personalised-preview").textContent).toContain("doesn’t use the first-name placeholder");
   });
 });

@@ -29,8 +29,8 @@ const CAMPAIGN = {
   campaign_name: "Winter boiler service reminder",
   target_segment: "Past boiler service customers",
   subject_lines: ["Is your boiler ready for winter?", "A quick reminder about your boiler service", "Keeping your home warm this winter"],
-  email_body: "Hello,\n\nIt has been a while since we last serviced your boiler. A routine service helps keep it running safely and efficiently through the colder months.\n\nKind regards,\nABC Plumbing & Heating",
-  follow_up_email: "Hello again,\n\nJust a gentle reminder about your boiler service.\n\nKind regards,\nABC Plumbing & Heating",
+  email_body: "Hello {{ contact.FIRSTNAME|default:\"there\" }},\n\nIt has been a while since we last serviced your boiler. A routine service helps keep it running safely and efficiently through the colder months.\n\nKind regards,\nABC Plumbing & Heating",
+  follow_up_email: "Hello {{ contact.FIRSTNAME|default:\"there\" }},\n\nJust a gentle reminder about your boiler service.\n\nKind regards,\nABC Plumbing & Heating",
   call_to_action: "Reply to this email to arrange a convenient time",
   warnings: ["Marketing eligibility is unverified for every contact.", "Check consent before any contact."],
 };
@@ -131,8 +131,18 @@ const mock = http.createServer((req, res) => {
   check("no send/schedule/approve/import/activate controls", (await main.getByRole("button", { name: /send|schedule|approve|import|activate/i }).count()) === 0);
   const scen = (await main.getByTestId("scenario-status").innerText()).split("\n").filter(Boolean);
   const statusOf = (id) => scen[scen.findIndex((l) => l.startsWith(id)) - 1];
-  check("scenario statuses: NRR 01/02 tested, NRR 03 awaiting live test, NRR 04 not connected",
-    statusOf("NRR 01") === "Connected · tested" && statusOf("NRR 02") === "Connected · tested" && statusOf("NRR 03") === "Connected · awaiting live test" && statusOf("NRR 04") === "Not connected", scen.join(" | "));
+  check("scenario statuses: NRR 01/02 tested, NRR 03 safety block tested, NRR 04 not connected",
+    statusOf("NRR 01") === "Connected · tested" && statusOf("NRR 02") === "Connected · tested" && statusOf("NRR 03") === "Connected · safety block tested" && statusOf("NRR 04") === "Not connected", scen.join(" | "));
+
+  // Brevo first-name placeholder: stored exactly, previewed only.
+  const TOKEN = '{{ contact.FIRSTNAME|default:"there" }}';
+  const stored0 = await page.evaluate(() => JSON.parse(localStorage.getItem("nexai-rr:demo-campaigns:v1"))[0]);
+  check("placeholder stored exactly from NRR 02", stored0.emailBody.startsWith(`Hello ${TOKEN},`) && stored0.followUpEmail.startsWith(`Hello ${TOKEN},`));
+  check("placeholder shown in the email", (await main.getByTestId("section-email").innerText()).includes(`Hello ${TOKEN},`));
+  check("fictional preview: Hello Sarah,", (await main.getByTestId("preview-email").innerText()).startsWith("Hello Sarah,"));
+  await main.getByTestId("section-personalised-preview").getByRole("radio", { name: "Customer with no first name" }).click();
+  check("fictional preview: Hello there,", (await main.getByTestId("preview-email").innerText()).startsWith("Hello there,"));
+  check("placeholder not flagged by copy checks", (await main.getByTestId("review-flags-none").count()) === 1);
 
   // Edit + save + refresh.
   await main.getByRole("button", { name: "Edit draft" }).click();
@@ -142,6 +152,8 @@ const mock = http.createServer((req, res) => {
   await page.reload();
   await main.getByTestId("draft-editor").waitFor();
   check("edits survive a refresh", (await main.getByTestId("chosen-subject").innerText()) === CAMPAIGN.subject_lines[1] && (await main.innerText()).includes("Edited by the Nexai operator."));
+  const stored1 = await page.evaluate(() => JSON.parse(localStorage.getItem("nexai-rr:demo-campaigns:v1")).find((d) => d.emailBody.includes("Edited by the Nexai operator.")));
+  check("follow-up placeholder preserved after editing and saving", stored1.followUpEmail.startsWith(`Hello ${TOKEN},`) && !stored1.followUpEmail.includes("Sarah"));
 
   // Mobile layout (view and edit).
   await page.setViewportSize({ width: 375, height: 812 });

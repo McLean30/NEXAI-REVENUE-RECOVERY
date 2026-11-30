@@ -19,7 +19,7 @@ export default function CampaignStudioPage() {
       id: s.id,
       name: s.name,
       label: INTEGRATION_STATUS_LABELS[s.status],
-      tone: s.status === "connected_tested" ? ("teal" as const) : s.status === "connected_untested" ? ("sky" as const) : ("slate" as const),
+      tone: s.status === "connected_tested" || s.status === "connected_safety_tested" ? ("teal" as const) : s.status === "connected_untested" ? ("sky" as const) : ("slate" as const),
     }));
     return (
       <>

@@ -6,9 +6,9 @@ describe("integration statuses", () => {
   it("reflects what has been verified", () => {
     expect(status("nrr-01")).toBe("connected_tested");
     expect(status("nrr-02")).toBe("connected_tested");
-    expect(status("nrr-03")).toBe("connected_untested");
+    expect(status("nrr-03")).toBe("connected_safety_tested");
     expect(status("nrr-04")).toBe("not_connected");
-    expect(INTEGRATION_STATUS_LABELS.connected_untested).toBe("Connected · awaiting live test");
+    expect(INTEGRATION_STATUS_LABELS.connected_safety_tested).toBe("Connected · safety block tested");
   });
   it("keeps Brevo itself not connected", () => {
     expect(PLATFORM_INTEGRATIONS.find((i) => i.id === "brevo")?.status).toBe("not_connected");

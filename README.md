@@ -105,6 +105,12 @@ Browser ◀── campaign → saved as a demo draft in this browser → /campai
 - **Storage:** drafts and the latest analysis are kept in this browser's `localStorage` (`nexai-rr:demo-campaigns:v1`, `nexai-rr:demo-nrr01-analysis:v1`). They survive a refresh but **are not shared between devices or people**, and never go to Supabase. Up to 20 drafts are kept.
 - **Contract:** see [docs/nrr02-contract.md](docs/nrr02-contract.md). The input fields come from the live scenario's 400 response; the output contract is confirmed once a live run succeeds.
 
+- **Brevo first-name personalisation:**
+  - NRR 02 starts emails with Brevo's placeholder `{{ contact.FIRSTNAME|default:"there" }}`.
+  - The dashboard keeps it exactly as written when receiving, editing, saving, reopening and preparing with NRR 03.
+  - The copy checks allow that exact placeholder but still flag any other `{{…}}` or `[…]` placeholder.
+  - A **Personalised preview (fictional)** shows "Hello Sarah," and "Hello there," for display only. No real names are used or sent.
+
 ### NRR 03 – Brevo Campaign Preparation (Milestone 5, TEST MODE, demo only)
 
 Campaign Studio has a **Brevo Campaign Preparation** section for each saved demo draft:

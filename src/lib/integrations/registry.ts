@@ -15,10 +15,11 @@
  *  - require explicit human approval before any email can be sent.
  */
 
-export type IntegrationStatus = "not_connected" | "connected_untested" | "connected_tested";
+export type IntegrationStatus = "not_connected" | "connected_untested" | "connected_tested" | "connected_safety_tested";
 
 export const INTEGRATION_STATUS_LABELS: Record<IntegrationStatus, string> = {
   connected_tested: "Connected · tested",
+  connected_safety_tested: "Connected · safety block tested",
   connected_untested: "Connected · awaiting live test",
   not_connected: "Not connected",
 };
@@ -58,8 +59,8 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     provider: "Make.com",
     purpose: "Prepares approved email campaign drafts for Brevo.",
     milestone: 4,
-    status: "connected_untested",
-    notes: "TEST MODE only: Campaign Studio → Prepare Campaign. Returns a safety block or a simulated draft; never creates a real Brevo campaign. Awaiting a live test.",
+    status: "connected_safety_tested",
+    notes: "TEST MODE only: Campaign Studio → Prepare Campaign. Live run verified the expected safety block (no approval, eligibility unverified). Never creates a real Brevo campaign.",
   },
   {
     id: "nrr-04",

@@ -4,9 +4,13 @@
  * They never change the text; they flag things a reviewer must look at:
  * offers or prices that weren't approved, links or phone numbers that weren't
  * supplied, guarantees, internal notes leaking into customer copy, and
- * leftover placeholders. Customer-facing copy and internal warnings stay
- * separate.
+ * leftover placeholders. Brevo's approved first-name placeholder
+ * {{ contact.FIRSTNAME|default:"there" }} is allowed; any other {{…}} or
+ * [..] placeholder is still flagged. Customer-facing copy and internal
+ * warnings stay separate.
  */
+
+import { withoutApprovedTokens } from "./personalisation";
 
 export interface CopyFields {
   subject: string;
@@ -36,8 +40,9 @@ export function reviewFlags(f: CopyFields, ctx: { approvedOffer: string | null; 
   const c: Ctx = { offer: Boolean(ctx.approvedOffer), url: ctx.ctaUrl };
   const parts: [ReviewFlag["part"], string][] = [["Subject line", f.subject], ["Main email", f.emailBody], ["Follow-up email", f.followUpEmail], ["Call to action", f.callToAction]];
   const flags: ReviewFlag[] = [];
-  for (const [part, text] of parts) {
-    if (!text) continue;
+  for (const [part, original] of parts) {
+    if (!original) continue;
+    const text = withoutApprovedTokens(original);
     for (const check of CHECKS) if ((!check.when || check.when(c)) && check.re.test(text)) flags.push({ part, message: check.message });
     if (c.url) {
       const allowed = new URL(c.url).host;

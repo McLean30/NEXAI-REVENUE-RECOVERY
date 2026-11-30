@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   AlertTriangle, ArrowLeft, CalendarDays, ClipboardCheck, FileText, HardDrive, Mail, MailPlus, MousePointerClick, PenLine,
-  Save, ShieldAlert, Sparkles, Trash2, Type, Workflow, X,
+  Save, ShieldAlert, Sparkles, Trash2, Type, UserRound, Workflow, X,
 } from "lucide-react";
 import { Badge, type Tone } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import { EmptyState } from "@/components/ui/misc";
 import { useToast } from "@/components/ui/toast";
 import { deleteDraft, listDrafts, saveDraft, subscribe, type DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
 import { reviewFlags } from "@/lib/campaigns/review-checks";
+import { BREVO_FIRSTNAME_TOKEN, containsBrevoToken, previewPersonalisation } from "@/lib/campaigns/personalisation";
 import { formatDateTime } from "@/lib/format";
 import type { DatabaseFacts, SegmentFacts } from "@/lib/campaigns/preparation";
 import { BrevoPreparation } from "./brevo-preparation";
@@ -243,6 +244,8 @@ function DraftEditor({ draft, segments, database, onDiscarded }: { draft: DemoCa
         </Section>
       </div>
 
+      <PersonalisedPreview emailBody={w.emailBody} followUpEmail={w.followUpEmail} />
+
       {/* E. CTA */}
       <Section title="Call to action" icon={<MousePointerClick className="size-4" />} testId="section-cta">
         {editing ? (
@@ -338,5 +341,60 @@ function EditableText({ id, label, editing, value, onChange, rows }: { id: strin
     <Textarea id={id} aria-label={label} value={value} onChange={onChange} rows={rows} maxLength={10_000} className="font-[inherit] leading-relaxed" />
   ) : (
     <div className="rounded-lg bg-canvas/70 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]">{value}</div>
+  );
+}
+
+const PREVIEW_PEOPLE = [
+  { id: "sarah", label: "Fictional customer: Sarah", firstName: "Sarah" },
+  { id: "none", label: "Customer with no first name", firstName: null },
+] as const;
+
+/** Display-only personalisation preview. The stored draft keeps the Brevo placeholder unchanged. */
+function PersonalisedPreview({ emailBody, followUpEmail }: { emailBody: string; followUpEmail: string }) {
+  const [who, setWho] = useState<(typeof PREVIEW_PEOPLE)[number]["id"]>("sarah");
+  const person = PREVIEW_PEOPLE.find((p) => p.id === who)!;
+  const hasToken = containsBrevoToken(emailBody) || containsBrevoToken(followUpEmail);
+  return (
+    <Section title="Personalised preview (fictional)" icon={<UserRound className="size-4" />} testId="section-personalised-preview">
+      <p className="text-sm text-muted">
+        Brevo replaces <code className="rounded bg-canvas px-1 py-0.5 text-xs text-navy [overflow-wrap:anywhere]">{BREVO_FIRSTNAME_TOKEN}</code> with each
+        contact&rsquo;s first name when a campaign is sent, or &ldquo;there&rdquo; if none is recorded. This preview uses fictional examples only; the saved
+        draft keeps the placeholder unchanged.
+      </p>
+      <div role="radiogroup" aria-label="Preview as" className="mt-3 flex flex-wrap gap-2">
+        {PREVIEW_PEOPLE.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            role="radio"
+            aria-checked={who === p.id}
+            onClick={() => setWho(p.id)}
+            className={cn(
+              "rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors",
+              who === p.id ? "border-brand bg-ice text-brand" : "border-line text-muted hover:bg-canvas",
+            )}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+      {!hasToken && <p className="mt-3 text-sm text-[#8a4b00]">This draft doesn&rsquo;t use the first-name placeholder, so every contact would see the same greeting.</p>}
+      <div className="mt-3 grid gap-3 xl:grid-cols-2">
+        <div>
+          <p className="text-xs font-semibold tracking-wide text-muted uppercase">Main email · fictional preview</p>
+          <div className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="preview-email">
+            {previewPersonalisation(emailBody, person.firstName)}
+          </div>
+        </div>
+        {followUpEmail && (
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-muted uppercase">Follow-up · fictional preview</p>
+            <div className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="preview-followup">
+              {previewPersonalisation(followUpEmail, person.firstName)}
+            </div>
+          </div>
+        )}
+      </div>
+    </Section>
   );
 }

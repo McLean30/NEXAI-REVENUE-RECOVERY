@@ -19,8 +19,8 @@ const DRAFT = {
   campaignGoal: "Reactivate past customers who are due or overdue a boiler service or heating check",
   campaignName: "Winter boiler service reminder", targetSegment: "Past boiler service customers", targetSegmentSource: "nrr02",
   subjectLines: ["Is your boiler ready for winter?", "A quick reminder about your boiler service"], subject: "Is your boiler ready for winter?",
-  emailBody: "Hello,\n\nIt has been a while since we last serviced your boiler. A routine service helps keep it running safely.\n\nKind regards,\nABC Plumbing & Heating",
-  followUpEmail: "Hello again,\n\nJust a gentle reminder about your boiler service.", callToAction: "Reply to this email to arrange a convenient time",
+  emailBody: "Hello {{ contact.FIRSTNAME|default:\"there\" }},\n\nIt has been a while since we last serviced your boiler. A routine service helps keep it running safely.\n\nKind regards,\nABC Plumbing & Heating",
+  followUpEmail: "Hello {{ contact.FIRSTNAME|default:\"there\" }},\n\nJust a gentle reminder about your boiler service.", callToAction: "Reply to this email to arrange a convenient time",
   warnings: ["Marketing eligibility is unverified for every contact."], approvedOffer: null, ctaUrl: null,
   createdAt: "2026-11-29T10:00:00.000Z", updatedAt: "2026-11-29T10:00:00.000Z",
   source: { nrr02CompletedAt: "2026-11-29T10:00:00.000Z", nrr02DurationMs: 21000, responseFields: ["campaign_name"] },
@@ -98,6 +98,7 @@ const mock = http.createServer((req, res) => {
   check("truthful values sent", sent.human_approved === false && sent.marketing_eligibility_verified === false && sent.verified_eligible_contacts === 0 && sent.test_mode === true, JSON.stringify({ a: sent.human_approved, e: sent.marketing_eligibility_verified, v: sent.verified_eligible_contacts, t: sent.test_mode }));
   check("aggregate count only, no personal data", sent.segment_contact_count === 30 && !JSON.stringify(sent).includes("@") && !/abc-demo-\d/.test(JSON.stringify(sent)));
   check("sent the campaign content", sent.campaign_name === DRAFT.campaignName && sent.subject_line === DRAFT.subject && sent.email_body === DRAFT.emailBody);
+  check("Brevo placeholder reaches NRR 03 unchanged", sent.email_body.startsWith('Hello {{ contact.FIRSTNAME|default:"there" }},') && sent.follow_up_email === DRAFT.followUpEmail && !hits[0].includes("Sarah"));
   await page.reload();
   await section.getByTestId("preparation-blocked").waitFor();
   check("result persists after refresh", true);
