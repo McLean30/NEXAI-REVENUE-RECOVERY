@@ -84,3 +84,6 @@ export const preparationGuard = createAnalysisGuard();
 
 /** Separate limits for NRR 04 reply analysis (same defaults). */
 export const replyGuard = createAnalysisGuard();
+
+/** Stricter limits for creating Brevo drafts: 3 per session and 5 per IP per 10 minutes, 10 per hour overall. */
+export const draftGuard = createAnalysisGuard({ perSession: 3, perIp: 5, global: 10 });

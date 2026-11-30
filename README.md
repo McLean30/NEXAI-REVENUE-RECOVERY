@@ -224,6 +224,17 @@ Sample fictional files are in `samples/`: `customers-clean.csv`, `customers-mess
 
 **NRR 01 payload:** the Segments page shows the aggregated analysis payload prepared on the server: business name, industry, description, services, campaign goal, totals and segment counts by service category and purchase period. **It contains no personal data, groups under 5 customers are merged or dropped, and it is not sent anywhere.** The webhook connects in Milestone 3.
 
+### Create Brevo Draft (Milestone 7, NRR 03, TEST MODE, demo only)
+
+- **Where:** Campaign Studio has a separate **Create Brevo Draft** card for each saved demo draft, next to Brevo Campaign Preparation, which is unchanged.
+- **Confirmation:** a screen shows the name, subject, email (with the Brevo placeholder), sender/reply-to `info@nexai-digital.com`, segment, eligibility and approval status, plus the warning **"TEST MODE — Creates an unsent draft in Brevo. No recipients will be attached and no emails will be sent."** Only **Confirm — Create Unsent Brevo Draft** calls `POST /api/nrr03/create-draft`.
+- **What's sent:** the server adds `draft_only: true` and `human_draft_approved: true`, with `human_approved: false`, truthful eligibility and `test_mode: true`.
+- **Success:** a draft counts as created only if the response confirms a Brevo campaign ID, `campaign_status: "draft"`, `test_mode: true`, and that nothing was sent, scheduled or given recipients. The ID is saved on the local demo draft. Creating another draft then needs a deliberate tick-box, and later edits never create a new one automatically.
+- **Uncertain outcomes:** timeouts, server errors and unreadable responses are recorded as *uncertain: a draft may already exist in Brevo*. Retrying needs a tick-box confirming you've checked Brevo.
+- **Statuses:** preparation (*Demo draft saved locally*, *Brevo draft created*, *Human review pending*) is shown separately from sending (*Marketing eligibility unverified*, *Not approved for sending*, *Sending not available*).
+- **No sending path:** there are no send, schedule, recipient or contact-list controls, and `BREVO_API_KEY` is never read.
+- ⚠️ **NRR 03 webhook authentication is deferred** for controlled fictional tests only. It is required before routine or real-client use. See [docs/nrr03-contract.md](docs/nrr03-contract.md).
+
 ### NRR 04 – AI Reply Analyser and manual lead management (Milestone 6, demo only)
 
 **Replies & Leads** lets you analyse a fictional customer reply and record what *you* decide:
@@ -258,6 +269,7 @@ Sample fictional files are in `samples/`: `customers-clean.csv`, `customers-mess
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr02.cjs` | Browser test of NRR 01 → NRR 02 → Campaign Studio against local mocks (start the app with `MAKE_NRR01_WEBHOOK_URL=http://127.0.0.1:4011/nrr01 MAKE_NRR02_WEBHOOK_URL=http://127.0.0.1:4011/nrr02 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr03.cjs` | Browser test of Brevo Campaign Preparation (NRR 03, test mode) against a local mock (start the app with `MAKE_NRR03_WEBHOOK_URL=http://127.0.0.1:4012/nrr03 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr04.cjs` | Browser test of Replies & Leads (NRR 04) against a local mock (start the app with `MAKE_NRR04_WEBHOOK_URL=http://127.0.0.1:4013/nrr04 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
+| `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr03-draft.cjs` | Browser test of Create Brevo Draft (NRR 03 draft route, test mode) against a local mock (start the app with `MAKE_NRR03_WEBHOOK_URL=http://127.0.0.1:4014/nrr03 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-customer-database.cjs` | Browser test of the fictional customer database (counts, search, filters, details, payload, mobile) |
 | `node scripts/e2e-contacts.cjs` | Browser end-to-end test of uploads, re-imports, 5,000-row import, eligibility, suppression, segments, isolation and mobile |
 | `node scripts/generate-sample-contacts.mjs` | Regenerates the fictional sample CSVs in `samples/` |

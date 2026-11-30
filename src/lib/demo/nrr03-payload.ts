@@ -83,3 +83,18 @@ export function buildNrr03DemoBody(draft: Nrr03DraftInput): Nrr03WebhookBody {
     test_mode: true,
   };
 }
+
+/**
+ * Milestone 7: the same body plus the draft-route flags, used ONLY by the
+ * explicit, authenticated, confirmed "Create Unsent Brevo Draft" action.
+ * human_approved stays false and eligibility stays truthful: a Brevo draft is
+ * not approval to send.
+ */
+export interface Nrr03DraftCreationBody extends Nrr03WebhookBody {
+  draft_only: true;
+  human_draft_approved: true;
+}
+
+export function buildNrr03DraftCreationBody(draft: Nrr03DraftInput): Nrr03DraftCreationBody {
+  return { ...buildNrr03DemoBody(draft), draft_only: true, human_draft_approved: true };
+}

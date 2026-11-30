@@ -37,3 +37,19 @@ export interface DatabaseFacts {
 export function contentStatus(opts: { dirty: boolean; flagCount: number }): PreparationStatus {
   return opts.dirty || opts.flagCount > 0 ? "draft" : "ready_for_review";
 }
+
+/** Sender and reply-to configured in the NRR 03 Brevo module (display only; not sent by the dashboard). */
+export const BREVO_DRAFT_SENDER = "info@nexai-digital.com";
+export const DRAFT_TEST_MODE_WARNING =
+  "TEST MODE — Creates an unsent draft in Brevo. No recipients will be attached and no emails will be sent.";
+export const DRAFT_CONFIRM_LABEL = "Confirm — Create Unsent Brevo Draft";
+/** The literal the browser must send to prove the confirmation screen was used. */
+export const DRAFT_CONFIRMATION_TOKEN = "create-unsent-brevo-draft";
+
+/** Stable fingerprint of the content sent to Brevo, to notice later edits (not security-sensitive). */
+export function contentFingerprint(f: { campaignName: string; subject: string; emailBody: string; followUpEmail: string; callToAction: string; targetSegment: string }): string {
+  const text = [f.campaignName, f.subject, f.emailBody, f.followUpEmail, f.callToAction, f.targetSegment].join("\u0000");
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+  return `${text.length}-${h.toString(36)}`;
+}

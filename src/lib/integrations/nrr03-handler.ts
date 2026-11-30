@@ -73,7 +73,7 @@ const LIMITS: Record<keyof Nrr03DraftInput, [max: number, required: boolean]> = 
   target_segment: [300, true],
 };
 
-function readDraft(v: unknown): Nrr03DraftInput | "invalid" | "contact_details" {
+export function readDraft(v: unknown): Nrr03DraftInput | "invalid" | "contact_details" {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return "invalid";
   const o = v as Record<string, unknown>;
   const out: Record<string, string | null> = {};

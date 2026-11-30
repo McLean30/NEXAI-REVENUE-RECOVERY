@@ -20,6 +20,7 @@ import { BREVO_FIRSTNAME_TOKEN, containsBrevoToken, previewPersonalisation } fro
 import { formatDateTime } from "@/lib/format";
 import type { DatabaseFacts, SegmentFacts } from "@/lib/campaigns/preparation";
 import { BrevoPreparation } from "./brevo-preparation";
+import { BrevoDraftCreation } from "./brevo-draft";
 import { cn } from "@/lib/utils";
 
 export interface ScenarioStatus {
@@ -289,6 +290,8 @@ function DraftEditor({ draft, segments, database, onDiscarded }: { draft: DemoCa
           document.getElementById("draft-top")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
         }}
       />
+
+      <BrevoDraftCreation draft={draft} editing={editing} dirty={dirty} segments={segments} database={database} />
 
       <p className="text-xs text-muted">
         Created by NRR 02 in {Math.round(draft.source.nrr02DurationMs / 1000)}s · test mode · fictional data. AI output was not changed automatically.

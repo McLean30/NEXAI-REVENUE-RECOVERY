@@ -36,6 +36,30 @@ export interface DemoCampaignDraft {
   source: { nrr02CompletedAt: string; nrr02DurationMs: number; responseFields: string[] };
   /** Latest NRR 03 TEST-MODE preparation result for this exact content (cleared when the content changes). */
   preparation?: PreparationRecord | null;
+  /** Milestone 7: the unsent Brevo draft created from this demo draft (kept even if the content later changes). */
+  brevoDraft?: BrevoDraftRecord | null;
+  /** Milestone 7: an attempt whose outcome is uncertain (a draft may exist in Brevo). Blocks retries until acknowledged. */
+  brevoDraftAttempt?: BrevoDraftAttempt | null;
+}
+
+export interface BrevoDraftRecord {
+  campaignId: string;
+  campaignName: string;
+  status: "draft";
+  sender: string;
+  createdAt: string;
+  contentFingerprint: string;
+  testMode: true;
+  recipientsAttached: false;
+  sent: false;
+  scheduled: false;
+}
+
+export interface BrevoDraftAttempt {
+  state: "uncertain" | "critical";
+  at: string;
+  message: string;
+  possibleCampaignId: string | null;
 }
 
 export interface PreparationRecord {

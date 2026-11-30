@@ -290,3 +290,113 @@ describe("Brevo first-name placeholder in Campaign Studio", () => {
     expect(screen.getByTestId("section-personalised-preview").textContent).toContain("doesn’t use the first-name placeholder");
   });
 });
+
+describe("Create Brevo Draft (Milestone 7, test mode)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const T = '{{ contact.FIRSTNAME|default:"there" }}';
+  const tokenDraft = () => draft({ emailBody: `Hello ${T},\n\nIt has been a while since your last boiler service.` });
+  const created = { ok: true, outcome: "created", draft: { campaign_id: "123456", campaign_name: "Winter boiler service reminder", campaign_status: "draft", provider: "brevo", test_mode: true, sent: false, scheduled: false, recipients_attached: false }, meta: { test_mode: true, http_status: 200, duration_ms: 3000, completed_at: "2026-11-30T12:00:00.000Z", sent_fields: [], response_fields: [] } };
+  const stub = (body: unknown, status = 200) => { const f = vi.fn(async () => new Response(JSON.stringify(body), { status })); vi.stubGlobal("fetch", f); return f; };
+  const openConfirm = () => fireEvent.click(within(screen.getByTestId("brevo-draft")).getByRole("button", { name: "Create Brevo Draft" }));
+
+  it("shows separate preparation and sending statuses and runs nothing on open", () => {
+    const f = stub({});
+    saveDraft(tokenDraft());
+    renderStudio();
+    const s = screen.getByTestId("draft-statuses").textContent!;
+    for (const t of ["Demo draft saved locally", "No Brevo draft yet", "Human review pending", "Marketing eligibility unverified", "Not approved for sending"]) expect(s).toContain(t);
+    expect(f).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /send|schedule|recipient|contact list|import/i })).toBeNull();
+  });
+
+  it("requires the confirmation screen before any request, which preserves the placeholder", () => {
+    const f = stub({});
+    saveDraft(tokenDraft());
+    renderStudio();
+    openConfirm();
+    const c = screen.getByTestId("draft-confirm");
+    expect(c.textContent).toContain("TEST MODE — Creates an unsent draft in Brevo. No recipients will be attached and no emails will be sent.");
+    for (const t of ["Winter boiler service reminder", "Is your boiler ready for winter?", "info@nexai-digital.com", "Past boiler service customers (30 fictional customers)", "Unverified: 0 verified eligible", "Not approved for sending (human_approved: false)"]) expect(c.textContent).toContain(t);
+    expect(within(c).getByTestId("draft-confirm-email").textContent).toContain(`Hello ${T},`);
+    expect(f).not.toHaveBeenCalled();
+    fireEvent.click(within(c).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("draft-confirm")).toBeNull();
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("creates the draft once, stores the ID, survives refresh and blocks accidental duplicates", async () => {
+    const f = stub(created);
+    saveDraft(tokenDraft());
+    const { unmount } = renderStudio();
+    openConfirm();
+    const confirm = screen.getByRole("button", { name: "Confirm — Create Unsent Brevo Draft" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    const ok = await screen.findByTestId("draft-created");
+    expect(f).toHaveBeenCalledTimes(1);
+    const sent = JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(sent).toMatchObject({ confirmation: "create-unsent-brevo-draft", draft: { email_body: `Hello ${T},\n\nIt has been a while since your last boiler service.` } });
+    expect(JSON.stringify(sent)).not.toMatch(/human_approved|draft_only|human_draft_approved|test_mode|recipient/);
+    for (const t of ["Brevo draft created successfully", "123456", "Draft", "info@nexai-digital.com", "Test mode", "No recipients were attached.", "No emails were sent or scheduled."]) expect(ok.textContent).toContain(t);
+    expect(listDrafts()[0].brevoDraft).toMatchObject({ campaignId: "123456", status: "draft", sent: false });
+    unmount();
+    renderStudio();
+    expect(screen.getByTestId("brevo-campaign-id").textContent).toBe("123456");
+    expect(screen.getByTestId("draft-statuses").textContent).toContain("Brevo draft created");
+    expect(screen.getByTestId("draft-statuses").textContent).toContain("Not approved for sending");
+    expect(within(screen.getByTestId("brevo-draft")).getByRole("button", { name: "Create Brevo Draft" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /deliberately create another/ }));
+    expect(within(screen.getByTestId("brevo-draft")).getByRole("button", { name: "Create Brevo Draft" })).toBeEnabled();
+  });
+
+  it("editing content later does not create another draft; it only notes the change", () => {
+    const f = stub({});
+    saveDraft({ ...tokenDraft(), brevoDraft: { campaignId: "777", campaignName: "x", status: "draft", sender: "info@nexai-digital.com", createdAt: "2026-11-30T12:00:00.000Z", contentFingerprint: "stale", testMode: true, recipientsAttached: false, sent: false, scheduled: false } });
+    renderStudio();
+    fireEvent.click(screen.getByRole("button", { name: "Edit draft" }));
+    fireEvent.change(screen.getByLabelText("Call to action"), { target: { value: "Reply to arrange a time" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save demo draft" }));
+    expect(screen.getByTestId("draft-content-changed")).toBeInTheDocument();
+    expect(listDrafts()[0].brevoDraft?.campaignId).toBe("777");
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("an uncertain outcome is saved and requires acknowledgement before any retry", async () => {
+    stub({ ok: false, code: "timeout", message: "NRR 03 took too long. The outcome is uncertain: a draft may already exist in Brevo. Check Brevo before trying again.", retryable: false, draft_may_exist: true }, 504);
+    saveDraft(tokenDraft());
+    const { unmount } = renderStudio();
+    openConfirm();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm — Create Unsent Brevo Draft" }));
+    const u = await screen.findByTestId("draft-uncertain");
+    expect(u.textContent).toContain("a draft may already exist in Brevo");
+    unmount();
+    renderStudio();
+    expect(screen.getByTestId("draft-uncertain")).toBeInTheDocument();
+    expect(within(screen.getByTestId("brevo-draft")).getByRole("button", { name: "Create Brevo Draft" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /I have checked Brevo/ }));
+    expect(within(screen.getByTestId("brevo-draft")).getByRole("button", { name: "Create Brevo Draft" })).toBeEnabled();
+  });
+
+  it("a definite rejection says no draft was created and allows a manual retry", async () => {
+    stub({ ok: false, code: "rejected", message: "NRR 03 rejected the request as invalid. No Brevo draft was created.", retryable: false, draft_may_exist: false, detail: "subject_line is required" }, 502);
+    saveDraft(tokenDraft());
+    renderStudio();
+    openConfirm();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm — Create Unsent Brevo Draft" }));
+    const e = await screen.findByTestId("draft-error");
+    expect(e.textContent).toContain("No Brevo draft was created");
+    expect(e.textContent).toContain("subject_line is required");
+    expect(listDrafts()[0].brevoDraftAttempt ?? null).toBeNull();
+    expect(within(screen.getByTestId("brevo-draft")).getByRole("button", { name: "Create Brevo Draft" })).toBeEnabled();
+  });
+
+  it("a browser network failure is treated as uncertain", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    saveDraft(tokenDraft());
+    renderStudio();
+    openConfirm();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm — Create Unsent Brevo Draft" }));
+    expect((await screen.findByTestId("draft-uncertain")).textContent).toContain("didn't complete");
+    expect(listDrafts()[0].brevoDraftAttempt?.state).toBe("uncertain");
+  });
+});
