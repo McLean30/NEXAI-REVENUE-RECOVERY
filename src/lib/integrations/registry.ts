@@ -4,7 +4,8 @@
  * This file is DESCRIPTIVE ONLY. Live integrations, demo mode only, aggregate
  * fictional data only: NRR 01 (Milestone 3, nrr01-*.ts) and NRR 02
  * (Milestone 4, nrr02-*.ts), NRR 03 in TEST MODE (Milestone 5, nrr03-*.ts:
- * safety block or simulated draft only). Nothing calls Brevo directly, and
+ * safety block or simulated draft only), NRR 04 (Milestone 6, nrr04-*.ts:
+ * reply analysis only, no outbound action). Nothing calls Brevo directly, and
  * BREVO_API_KEY is never read. Nothing calls OpenAI, Gmail or Outlook.
  * Mark a scenario "connected_tested" only after a successful real Make.com run.
  * Integrations:
@@ -67,8 +68,9 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     name: "NRR 04 – AI Reply Analyser",
     provider: "Make.com",
     purpose: "Classifies incoming replies so interested customers can be handed to the business owner.",
-    milestone: 5,
-    status: "not_connected",
+    milestone: 6,
+    status: "connected_untested",
+    notes: "Fictional demo replies only: Replies & Leads → Analyse Customer Reply. Analysis only; never replies to customers. Awaiting a live dashboard test.",
   },
 ];
 

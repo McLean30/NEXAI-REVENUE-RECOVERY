@@ -47,6 +47,7 @@ export const COMMON_ERRORS = {
   incomplete_response: [502, "The AI response was missing required sections. Please try again.", true],
   no_ai_response: [502, "The scenario accepted the request but returned no AI result. Please try again.", true],
   invalid_personalisation: [502, "The AI response used placeholders incorrectly. Please try again.", true],
+  unsafe_response: [502, "The AI response didn't confirm the required safety settings, so it wasn't used. Please try again.", true],
 } as const satisfies Record<string, [number, string, boolean]>;
 
 const ERRORS: ErrorTable<AnalyseErrorCode> = {

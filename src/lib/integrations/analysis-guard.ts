@@ -81,3 +81,6 @@ export const campaignGuard = createAnalysisGuard();
 
 /** Separate limits for NRR 03 campaign preparation (same defaults). */
 export const preparationGuard = createAnalysisGuard();
+
+/** Separate limits for NRR 04 reply analysis (same defaults). */
+export const replyGuard = createAnalysisGuard();

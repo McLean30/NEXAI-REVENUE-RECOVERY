@@ -7,7 +7,7 @@ describe("integration statuses", () => {
     expect(status("nrr-01")).toBe("connected_tested");
     expect(status("nrr-02")).toBe("connected_tested");
     expect(status("nrr-03")).toBe("connected_safety_tested");
-    expect(status("nrr-04")).toBe("not_connected");
+    expect(status("nrr-04")).toBe("connected_untested");
     expect(INTEGRATION_STATUS_LABELS.connected_safety_tested).toBe("Connected · safety block tested");
   });
   it("keeps Brevo itself not connected", () => {

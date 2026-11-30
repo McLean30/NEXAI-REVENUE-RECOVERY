@@ -224,6 +224,22 @@ Sample fictional files are in `samples/`: `customers-clean.csv`, `customers-mess
 
 **NRR 01 payload:** the Segments page shows the aggregated analysis payload prepared on the server: business name, industry, description, services, campaign goal, totals and segment counts by service category and purchase period. **It contains no personal data, groups under 5 customers are merged or dropped, and it is not sent anywhere.** The webhook connects in Milestone 3.
 
+### NRR 04 – AI Reply Analyser and manual lead management (Milestone 6, demo only)
+
+**Replies & Leads** lets you analyse a fictional customer reply and record what *you* decide:
+
+- **Analyse Customer Reply** opens a form: client (ABC Plumbing & Heating), campaign name, optional target segment, the reply and a "this is fictional" confirmation. Email addresses and phone numbers are refused. Nothing runs until you click **Analyse Reply**.
+- **The server** (`POST /api/nrr04/analyse-reply`) adds the trusted business name and `test_mode: true`. It has the same protections as NRR 01–03: session, same origin, limits, one run at a time, 50 s timeout and no automatic retry. It validates the AI response, including that `requires_human` and `stop_followups` are both true. See [docs/nrr04-contract.md](docs/nrr04-contract.md).
+- **Results** are labelled **"AI-generated analysis — human decision required"** and show:
+  - classification, summary and recommended action
+  - **Human review required**
+  - **Automated follow-ups stopped**: the required safety state, not proof that any email platform was updated
+  - warnings
+- **Flags:** unsubscribe requests show that suppression must be recorded before any future contact, and complaints need personal escalation.
+- **Manual lead statuses:** *Awaiting review* (always the starting status, whatever the AI says), *Contact required*, *Customer contacted*, *Appointment booked (recorded manually)*, *Not interested* and *Closed*. You can add a private note, and a history is kept. Changing a status sends nothing and updates nothing outside this browser.
+- **Storage:** records are kept in this browser's `localStorage` (`nexai-rr:demo-replies:v1`, up to 100). They survive a refresh but aren't shared between devices or people, and never go to Supabase. Deleting a record asks for confirmation.
+- Commission tracking from bookings is a later milestone. No commission is calculated from AI classifications.
+
 ## Scripts
 
 | Command | What it does |
@@ -241,6 +257,7 @@ Sample fictional files are in `samples/`: `customers-clean.csv`, `customers-mess
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr01.cjs` | Browser test of NRR 01 against a local mock webhook (start the app with `MAKE_NRR01_WEBHOOK_URL=http://127.0.0.1:4010/hook NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr02.cjs` | Browser test of NRR 01 → NRR 02 → Campaign Studio against local mocks (start the app with `MAKE_NRR01_WEBHOOK_URL=http://127.0.0.1:4011/nrr01 MAKE_NRR02_WEBHOOK_URL=http://127.0.0.1:4011/nrr02 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr03.cjs` | Browser test of Brevo Campaign Preparation (NRR 03, test mode) against a local mock (start the app with `MAKE_NRR03_WEBHOOK_URL=http://127.0.0.1:4012/nrr03 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
+| `E2E_DEMO_PASSWORD=… node scripts/e2e-nrr04.cjs` | Browser test of Replies & Leads (NRR 04) against a local mock (start the app with `MAKE_NRR04_WEBHOOK_URL=http://127.0.0.1:4013/nrr04 NRR_TEST_ALLOW_LOCAL_WEBHOOK=1`) |
 | `E2E_DEMO_PASSWORD=… node scripts/e2e-demo-customer-database.cjs` | Browser test of the fictional customer database (counts, search, filters, details, payload, mobile) |
 | `node scripts/e2e-contacts.cjs` | Browser end-to-end test of uploads, re-imports, 5,000-row import, eligibility, suppression, segments, isolation and mobile |
 | `node scripts/generate-sample-contacts.mjs` | Regenerates the fictional sample CSVs in `samples/` |

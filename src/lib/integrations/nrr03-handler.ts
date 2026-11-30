@@ -21,6 +21,7 @@ import { preparationGuard as defaultGuard, type createAnalysisGuard } from "./an
 import { authoriseDemoRequest, clientIp, jsonError, readJsonObject, type EndpointDeps, type ErrorBody, type ErrorTable } from "./endpoint-guards";
 import { callMakeWebhook, getMakeWebhookUrl, MAKE_TIMEOUT_MS, type MakeErrorCode } from "./make-webhook";
 import { COMMON_ERRORS } from "./nrr01-handler";
+import { containsContactDetails } from "./contact-details";
 import { classifyNrr03Body, classifyNrr03ClientError, type PreparedField } from "./nrr03-response";
 
 import { BLOCKED_MESSAGE } from "@/lib/campaigns/preparation";
@@ -71,8 +72,6 @@ const LIMITS: Record<keyof Nrr03DraftInput, [max: number, required: boolean]> = 
   call_to_action: [500, true],
   target_segment: [300, true],
 };
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-const PHONE = /(?:\+44\s?\(?0?\)?|\b0)\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b/;
 
 function readDraft(v: unknown): Nrr03DraftInput | "invalid" | "contact_details" {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return "invalid";
@@ -88,7 +87,7 @@ function readDraft(v: unknown): Nrr03DraftInput | "invalid" | "contact_details" 
     if (typeof raw !== "string" || raw.length > max) return "invalid";
     const clean = raw.replace(/\r\n/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim();
     if (required && !clean) return "invalid";
-    if (EMAIL.test(clean) || PHONE.test(clean)) return "contact_details";
+    if (containsContactDetails(clean)) return "contact_details";
     out[k] = clean || null;
   }
   return out as unknown as Nrr03DraftInput;

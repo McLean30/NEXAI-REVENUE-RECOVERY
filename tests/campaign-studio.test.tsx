@@ -6,9 +6,9 @@ import { CAMPAIGNS_KEY, listDrafts, MAX_DRAFTS, saveDraft, type DemoCampaignDraf
 
 const SCENARIOS = [
   { id: "nrr-01", name: "NRR 01 – AI Customer & Campaign Analyser", label: "Connected · tested", tone: "teal" as const },
-  { id: "nrr-02", name: "NRR 02 – AI Campaign Creator", label: "Connected · awaiting live test", tone: "sky" as const },
+  { id: "nrr-02", name: "NRR 02 – AI Campaign Creator", label: "Connected · tested", tone: "teal" as const },
   { id: "nrr-03", name: "NRR 03 – Brevo Campaign Manager", label: "Connected · safety block tested", tone: "teal" as const },
-  { id: "nrr-04", name: "NRR 04 – AI Reply Analyser", label: "Not connected", tone: "slate" as const },
+  { id: "nrr-04", name: "NRR 04 – AI Reply Analyser", label: "Connected · awaiting live test", tone: "sky" as const },
 ];
 
 function draft(over: Partial<DemoCampaignDraft> = {}): DemoCampaignDraft {
@@ -62,7 +62,7 @@ describe("Campaign Studio (demo)", () => {
     expect(screen.getByText("Marketing eligibility is unverified.")).toBeInTheDocument();
     expect(within(screen.getByTestId("scenario-status")).getByText("Connected · awaiting live test")).toBeInTheDocument();
     expect(within(screen.getByTestId("scenario-status")).getByText("Connected · safety block tested")).toBeInTheDocument();
-    expect(within(screen.getByTestId("scenario-status")).getAllByText("Not connected")).toHaveLength(1);
+    expect(within(screen.getByTestId("scenario-status")).queryAllByText("Not connected")).toHaveLength(0);
     // No sending-related controls exist.
     expect(screen.queryByRole("button", { name: /send|schedule|approve|import|activate/i })).toBeNull();
   });

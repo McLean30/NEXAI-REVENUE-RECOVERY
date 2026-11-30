@@ -4,6 +4,10 @@ import { FutureSection } from "@/components/placeholders/future-section";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Badge, type Tone } from "@/components/ui/badge";
 import { REPLY_CATEGORIES } from "@/lib/integrations/registry";
+import { PageHeader } from "@/components/ui/misc";
+import { DemoRepliesLeads } from "@/components/replies/demo-replies-leads";
+import { IS_DEMO_MODE } from "@/lib/config";
+import { DEMO_SEGMENTS, DEMO_SEGMENT_KEYS } from "@/lib/demo/customer-database";
 
 export const metadata: Metadata = { title: "Replies & Leads" };
 
@@ -20,6 +24,17 @@ const CATEGORY_TONES: Record<(typeof REPLY_CATEGORIES)[number], Tone> = {
 };
 
 export default function RepliesLeadsPage() {
+  if (IS_DEMO_MODE) {
+    return (
+      <>
+        <PageHeader
+          title="Replies & Leads"
+          description="Analyse fictional customer replies with NRR 04, then decide and record what happens. You make every customer contact personally."
+        />
+        <DemoRepliesLeads segments={DEMO_SEGMENT_KEYS.map((k) => DEMO_SEGMENTS[k].label)} />
+      </>
+    );
+  }
   return (
     <FutureSection
       title="Replies & Leads"
