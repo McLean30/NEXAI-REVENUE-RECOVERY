@@ -32,8 +32,8 @@ const CAMPAIGN = {
   campaign_name: "Winter boiler service reminder",
   target_segment: "Past boiler service customers",
   subject_lines: ["Is your boiler ready for winter?", "A quick reminder about your boiler service", "Keeping your home warm this winter"],
-  email_body: "Hello,\n\nIt has been a while since we last serviced your boiler…\n\nKind regards,\nABC Plumbing & Heating",
-  follow_up_email: "Hello again,\n\nJust a gentle reminder…",
+  email_body: "Hello [[NRR_FIRSTNAME]],\n\nIt has been a while since we last serviced your boiler…\n\nKind regards,\nABC Plumbing & Heating",
+  follow_up_email: "Hello [[NRR_FIRSTNAME]],\n\nJust a gentle reminder…",
   call_to_action: "Reply to this email to arrange a convenient time",
   warnings: ["Marketing eligibility is unverified.", "Check consent before any contact."],
 };
@@ -139,11 +139,11 @@ describe("NRR 02 output adapter", () => {
     }
   });
   it("maps documented alternative field names explicitly", () => {
-    const r = parseNrr02Response(JSON.stringify({ name: "X", subjects: ["A"], main_email: "Body", cta: "Reply", considerations: "One. Two." }));
+    const r = parseNrr02Response(JSON.stringify({ name: "X", subjects: ["A"], main_email: "Hello [[NRR_FIRSTNAME]], body", cta: "Reply", considerations: "One. Two." }));
     expect(r).toMatchObject({ ok: true, fields_used: { campaign_name: "name", subject_lines: "subjects", email_body: "main_email", call_to_action: "cta", warnings: "considerations" } });
   });
   it("keeps optional fields empty rather than inventing them", () => {
-    const r = parseNrr02Response(JSON.stringify({ campaign_name: "X", subject_lines: ["A"], email_body: "B", call_to_action: "C" }));
+    const r = parseNrr02Response(JSON.stringify({ campaign_name: "X", subject_lines: ["A"], email_body: "Hello [[NRR_FIRSTNAME]], B", call_to_action: "C" }));
     expect(r).toMatchObject({ ok: true, campaign: { target_segment: null, follow_up_email: null, warnings: [] } });
   });
   it("rejects malformed JSON and reports missing required fields", () => {

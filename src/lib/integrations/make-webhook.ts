@@ -20,7 +20,7 @@ export const MAKE_TIMEOUT_MS = 50_000;
 
 export type MakeErrorCode =
   | "not_configured" | "rejected" | "rate_limited" | "unavailable" | "timeout"
-  | "invalid_response" | "incomplete_response" | "no_ai_response";
+  | "invalid_response" | "incomplete_response" | "no_ai_response" | "invalid_personalisation";
 
 export type MakeCallResult<T> =
   | { ok: true; data: T; status: number; durationMs: number }
@@ -29,7 +29,7 @@ export type MakeCallResult<T> =
 /** What a response parser may return. */
 export type ParseOutcome<T> =
   | { ok: true; value: T }
-  | { ok: false; code: "empty_response" | "no_ai_response" | "invalid_json" | "missing_fields"; missing?: string[] };
+  | { ok: false; code: "empty_response" | "no_ai_response" | "invalid_json" | "missing_fields" | "invalid_personalisation"; missing?: string[] };
 
 export function getMakeWebhookUrl(name: string, env: Record<string, string | undefined> = process.env): URL | null {
   const raw = env[name]?.trim();
@@ -111,5 +111,6 @@ export async function callMakeWebhook<T>(
   if (parsed.ok) return done({ ok: true as const, data: parsed.value, status: res.status });
   if (parsed.code === "missing_fields") return done({ ok: false as const, code: "incomplete_response" as const, status: res.status, missing: parsed.missing });
   if (parsed.code === "no_ai_response") return done({ ok: false as const, code: "no_ai_response" as const, status: res.status });
+  if (parsed.code === "invalid_personalisation") return done({ ok: false as const, code: "invalid_personalisation" as const, status: res.status, missing: parsed.missing });
   return done({ ok: false as const, code: "invalid_response" as const, status: res.status });
 }

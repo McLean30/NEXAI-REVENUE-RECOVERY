@@ -47,6 +47,7 @@ const ERRORS: ErrorTable<CampaignErrorCode> = {
   not_configured: [503, "The campaign creator isn't configured on the server yet. Ask an administrator to set it up.", false],
   incomplete_response: [502, "The AI campaign was missing required sections. Please try again.", true],
   no_ai_response: [502, "The campaign creator accepted the request but returned no AI result. Please try again.", true],
+  invalid_personalisation: [502, "The AI draft wasn't personalised correctly: each email must include the [[NRR_FIRSTNAME]] first-name marker and no other placeholders. No draft was saved. Please try again.", true],
 };
 
 export async function handleCampaignRequest(req: Request, deps: EndpointDeps & { guard?: ReturnType<typeof createAnalysisGuard> } = {}): Promise<Response> {

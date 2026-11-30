@@ -46,6 +46,7 @@ export const COMMON_ERRORS = {
   invalid_response: [502, "The AI returned a response that couldn't be read. Please try again.", true],
   incomplete_response: [502, "The AI response was missing required sections. Please try again.", true],
   no_ai_response: [502, "The scenario accepted the request but returned no AI result. Please try again.", true],
+  invalid_personalisation: [502, "The AI response used placeholders incorrectly. Please try again.", true],
 } as const satisfies Record<string, [number, string, boolean]>;
 
 const ERRORS: ErrorTable<AnalyseErrorCode> = {

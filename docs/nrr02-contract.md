@@ -41,6 +41,16 @@ HTTP 200 with a JSON object, JSON text, or ```json fenced JSON:
 | `warnings` | no (array preferred) | `campaign_warnings`, `considerations`, `risks` |
 
 A missing required field shows an error with the field names; nothing is invented.
+
+**First-name personalisation.** Make.com interprets `{{…}}`, so the AI writes the
+temporary marker `[[NRR_FIRSTNAME]]` (e.g. `Hello [[NRR_FIRSTNAME]],`). After the
+JSON is validated, the server converts every exact marker in `email_body` and
+`follow_up_email` to Brevo's placeholder `{{ contact.FIRSTNAME|default:"there" }}`.
+Drafts only ever store the Brevo placeholder.
+
+- `email_body`, and `follow_up_email` when present, must contain the marker. The exact Brevo placeholder is also accepted. Otherwise the request fails with a clear "not personalised correctly" error and no draft is created.
+- The marker anywhere else (subject lines, CTA, name, segment), marker variants such as `[[ NRR_FIRSTNAME ]]`, and any other `[[…]]` or `{{…}}` placeholder are rejected.
+- Existing saved drafts are not modified.
 HTTP 400 responses are shown with any field names they list
 (`{"missing_fields": [...]}` or "Missing required field: x").
 

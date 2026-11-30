@@ -106,7 +106,9 @@ Browser ◀── campaign → saved as a demo draft in this browser → /campai
 - **Contract:** see [docs/nrr02-contract.md](docs/nrr02-contract.md). The input fields come from the live scenario's 400 response; the output contract is confirmed once a live run succeeds.
 
 - **Brevo first-name personalisation:**
-  - NRR 02 starts emails with Brevo's placeholder `{{ contact.FIRSTNAME|default:"there" }}`.
+  - NRR 02's AI writes the marker `[[NRR_FIRSTNAME]]`, because Make.com interprets `{{…}}`.
+  - The server converts it to Brevo's placeholder `{{ contact.FIRSTNAME|default:"there" }}`.
+  - A missing marker, or any unknown placeholder, is rejected with a clear error. See [docs/nrr02-contract.md](docs/nrr02-contract.md).
   - The dashboard keeps it exactly as written when receiving, editing, saving, reopening and preparing with NRR 03.
   - The copy checks allow that exact placeholder but still flag any other `{{…}}` or `[…]` placeholder.
   - A **Personalised preview (fictional)** shows "Hello Sarah," and "Hello there," for display only. No real names are used or sent.

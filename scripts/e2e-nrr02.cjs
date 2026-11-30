@@ -29,8 +29,8 @@ const CAMPAIGN = {
   campaign_name: "Winter boiler service reminder",
   target_segment: "Past boiler service customers",
   subject_lines: ["Is your boiler ready for winter?", "A quick reminder about your boiler service", "Keeping your home warm this winter"],
-  email_body: "Hello {{ contact.FIRSTNAME|default:\"there\" }},\n\nIt has been a while since we last serviced your boiler. A routine service helps keep it running safely and efficiently through the colder months.\n\nKind regards,\nABC Plumbing & Heating",
-  follow_up_email: "Hello {{ contact.FIRSTNAME|default:\"there\" }},\n\nJust a gentle reminder about your boiler service.\n\nKind regards,\nABC Plumbing & Heating",
+  email_body: "Hello [[NRR_FIRSTNAME]],\n\nIt has been a while since we last serviced your boiler. A routine service helps keep it running safely and efficiently through the colder months.\n\nKind regards,\nABC Plumbing & Heating",
+  follow_up_email: "Hello [[NRR_FIRSTNAME]],\n\nJust a gentle reminder about your boiler service.\n\nKind regards,\nABC Plumbing & Heating",
   call_to_action: "Reply to this email to arrange a convenient time",
   warnings: ["Marketing eligibility is unverified for every contact.", "Check consent before any contact."],
 };
@@ -48,6 +48,7 @@ const mock = http.createServer((req, res) => {
     if (mode02 === "500") return send(500, "Scenario failed");
     if (mode02 === "400") return send(400, JSON.stringify({ error: "Validation failed", missing_fields: ["business_tone"] }));
     if (mode02 === "badjson") return send(200, "Sure! Here is a campaign for you.");
+    if (mode02 === "nomarker") return send(200, JSON.stringify({ ...CAMPAIGN, email_body: "Hello,\n\nIt has been a while since your last boiler service." }));
   });
 });
 
@@ -96,10 +97,11 @@ const mock = http.createServer((req, res) => {
   await main.getByTestId("create-draft").getByRole("button", { name: "Try again" }).click();
   await main.getByTestId("create-missing").waitFor({ timeout: 20000 });
   check("HTTP 400 reports the exact missing fields", (await main.getByTestId("create-missing").innerText()).includes("business_tone"));
-  mode02 = "badjson";
+  mode02 = "nomarker";
   await main.getByTestId("create-draft").getByRole("button", { name: "Try again" }).click();
-  await page.waitForFunction(() => /couldn't be read/.test(document.querySelector("[data-testid=create-error]")?.textContent || ""), null, { timeout: 20000 });
-  check("invalid JSON → friendly error", true);
+  await page.waitForFunction(() => /wasn't personalised correctly/.test(document.querySelector("[data-testid=create-error]")?.textContent || ""), null, { timeout: 20000 });
+  check("missing [[NRR_FIRSTNAME]] marker → clear validation error", (await main.getByTestId("create-missing").innerText()).includes("email_body: [[NRR_FIRSTNAME]] marker missing"));
+  check("no draft saved after the marker error", await page.evaluate(() => !localStorage.getItem("nexai-rr:demo-campaigns:v1") || JSON.parse(localStorage.getItem("nexai-rr:demo-campaigns:v1")).length === 0));
 
   // Success, with duplicate-click protection.
   mode02 = "good";
@@ -137,7 +139,8 @@ const mock = http.createServer((req, res) => {
   // Brevo first-name placeholder: stored exactly, previewed only.
   const TOKEN = '{{ contact.FIRSTNAME|default:"there" }}';
   const stored0 = await page.evaluate(() => JSON.parse(localStorage.getItem("nexai-rr:demo-campaigns:v1"))[0]);
-  check("placeholder stored exactly from NRR 02", stored0.emailBody.startsWith(`Hello ${TOKEN},`) && stored0.followUpEmail.startsWith(`Hello ${TOKEN},`));
+  check("marker converted: stored drafts contain the exact Brevo placeholder", stored0.emailBody.startsWith(`Hello ${TOKEN},`) && stored0.followUpEmail.startsWith(`Hello ${TOKEN},`));
+  check("temporary marker never stored", !JSON.stringify(stored0).includes("[[NRR_FIRSTNAME]]"));
   check("placeholder shown in the email", (await main.getByTestId("section-email").innerText()).includes(`Hello ${TOKEN},`));
   check("fictional preview: Hello Sarah,", (await main.getByTestId("preview-email").innerText()).startsWith("Hello Sarah,"));
   await main.getByTestId("section-personalised-preview").getByRole("radio", { name: "Customer with no first name" }).click();

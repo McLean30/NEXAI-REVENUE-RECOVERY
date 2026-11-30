@@ -8,6 +8,23 @@
 
 export const BREVO_FIRSTNAME_TOKEN = '{{ contact.FIRSTNAME|default:"there" }}';
 
+/**
+ * Temporary marker NRR 02's AI writes instead of the Brevo token (Make.com
+ * interprets {{…}} itself). Converted server-side; never stored.
+ */
+export const NRR_FIRSTNAME_MARKER = "[[NRR_FIRSTNAME]]";
+
+/** Replace every exact marker with the Brevo token. Nothing else is changed. */
+export function finaliseFirstNameMarker(text: string): string {
+  return text.split(NRR_FIRSTNAME_MARKER).join(BREVO_FIRSTNAME_TOKEN);
+}
+
+/** Any [[…]] or {{…}} placeholder other than the exact Brevo token (unknown, not permitted). */
+export function unknownPlaceholders(text: string): string[] {
+  const rest = text.split(BREVO_FIRSTNAME_TOKEN).join("");
+  return [...new Set(rest.match(/\[\[[^\]\n]{0,60}\]\]|\{\{[^}\n]{0,80}\}\}/g) ?? [])].slice(0, 5);
+}
+
 /** Text with the approved Brevo token removed, so checks don't flag it. Other placeholders remain. */
 export function withoutApprovedTokens(text: string): string {
   return text.split(BREVO_FIRSTNAME_TOKEN).join("");
