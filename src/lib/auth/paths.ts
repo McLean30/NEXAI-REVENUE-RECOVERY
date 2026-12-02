@@ -3,9 +3,13 @@ export const SIGN_IN_PATH = "/sign-in";
 export const ACCESS_DENIED_PATH = "/access-denied";
 
 const PUBLIC_PATHS = [SIGN_IN_PATH, ACCESS_DENIED_PATH];
+/** Static PWA files with no private content: they must load before sign-in (install, offline page, service worker). */
+const PUBLIC_FILES = ["/sw.js", "/manifest.webmanifest", "/offline.html"];
+const PUBLIC_PREFIXES = ["/icons/", "/brand/"];
 
 export function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+    || PUBLIC_FILES.includes(pathname) || PUBLIC_PREFIXES.some((p) => pathname.startsWith(p));
 }
 
 /**

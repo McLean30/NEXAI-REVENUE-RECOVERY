@@ -1,4 +1,6 @@
 import "server-only";
+import { after } from "next/server";
+import { notifyCampaignError, notifyReplyAnalysed } from "@/lib/push/events";
 /**
  * LIVE-mode NRR 01–04 handlers (database-backed).
  *
@@ -43,6 +45,18 @@ export interface LiveDeps {
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
   guard?: ReturnType<typeof createAnalysisGuard>;
+  /** Push notification events (injectable for tests). */
+  notify?: { replyAnalysed?: typeof notifyReplyAnalysed; campaignError?: typeof notifyCampaignError };
+}
+
+/** Run after the response is sent (Next.js `after`); outside a request (tests) run straight away. Never throws. */
+function later(task: () => Promise<unknown>) {
+  const safe = () => task().catch(() => undefined);
+  try {
+    after(safe);
+  } catch {
+    void safe();
+  }
 }
 
 type LiveErrorCode =
@@ -308,6 +322,8 @@ export async function handleLiveCreateDraft(req: Request, deps: LiveDeps = {}): 
       await ctx.db.from("nrr_campaigns").update({
         brevo_attempt: { state: r.critical ? "critical" : "uncertain", at: new Date().toISOString(), message: r.message, possibleCampaignId: r.possibleCampaignId },
       }).eq("id", found.row.id);
+      const attemptAt = new Date().toISOString();
+      later(() => (deps.notify?.campaignError ?? notifyCampaignError)(ctx.db, { campaignId: found.row.id, clientId: found.row.client_id, attemptAt }, env));
     }
     return Response.json(r.payload, { status: r.status, headers: NO_STORE });
   });
@@ -352,6 +368,8 @@ export async function handleLiveReply(req: Request, deps: LiveDeps = {}): Promis
     }).select("*").single();
     if (error || !saved) return jsonError(ERRORS, "not_saved");
     const res: LiveReplyResponse = { ok: true, analysis: a, record: replyFromRow(saved as ReplyRow, client.business_name), meta: { test_mode: true, duration_ms: result.durationMs, completed_at: now } };
+    // Pasted in by the owner ("manual"): the event pipeline records no alert for it. Inbox-captured replies will use "inbox".
+    later(() => (deps.notify?.replyAnalysed ?? notifyReplyAnalysed)(ctx.db, { id: res.record.id, clientId: client.id, category: a.category, replyText }, "manual", env));
     return ok(res);
   });
 }

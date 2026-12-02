@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Montserrat, Plus_Jakarta_Sans } from "next/font/google";
 import { ToastProvider } from "@/components/ui/toast";
+import { ServiceWorkerRegistration } from "@/components/pwa/service-worker-registration";
 import "./globals.css";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"], display: "swap" });
@@ -14,6 +15,11 @@ export const metadata: Metadata = {
     template: "%s · Nexai Revenue Recovery",
   },
   description: "Internal revenue recovery operations platform for Nexai Digital.",
+  applicationName: "Nexai Revenue Recovery",
+  // iPhone "Add to Home Screen": full-screen app with the Nexai name; the
+  // apple-touch-icon comes from app/apple-icon.png.
+  appleWebApp: { capable: true, title: "Nexai NRR", statusBarStyle: "black" },
+  formatDetection: { telephone: false, email: false, address: false },
   // Internal tool: keep it out of search engines.
   robots: { index: false, follow: false },
 };
@@ -30,6 +36,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en-GB" className={`${inter.variable} ${jakarta.variable} ${montserrat.variable}`}>
       <body>
         <ToastProvider>{children}</ToastProvider>
+        <ServiceWorkerRegistration />
       </body>
     </html>
   );

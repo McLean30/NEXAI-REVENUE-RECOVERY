@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import {
-  Bell,
   Building,
   Database,
   FlaskConical,
@@ -18,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/misc";
 import { ResetDemoDataButton } from "@/components/layout/reset-demo-data";
+import { PushNotificationsSettings } from "@/components/settings/push-notifications";
 import { IS_LIVE_MODE, SUPABASE_URL, getServerConfigStatus } from "@/lib/config";
 import { getStaffAccess } from "@/lib/auth/staff";
 import { Suspense } from "react";
@@ -37,7 +37,6 @@ const AREAS: SettingsArea[] = [
   { icon: Workflow, title: "Make.com connections", description: "Server-side webhooks for NRR 01–04, configured per environment.", milestone: 3 },
   { icon: Mail, title: "Brevo connections", description: "Per-client sender details, lists and campaign draft preparation.", milestone: 4 },
   { icon: Sparkles, title: "OpenAI configuration", description: "Model choice and usage limits for analysis, copywriting and reply classification.", milestone: 3 },
-  { icon: Bell, title: "Notification preferences", description: "Alerts for interested replies, approvals and commission due dates.", milestone: 5 },
   { icon: Lock, title: "Security settings", description: "Sign-in policy, multi-factor authentication, session length and audit log access.", milestone: 7 },
   { icon: Palette, title: "Branding", description: "Upload the official Nexai logo and adjust workspace branding.", milestone: 7 },
 ];
@@ -114,6 +113,9 @@ export default function SettingsPage() {
           </CardBody>
         </Card>
         )}
+
+        {/* Owner-only dashboard: anyone who can open Settings is the owner; the server re-checks every request. */}
+        <PushNotificationsSettings live={IS_LIVE_MODE} canEdit />
 
         <section aria-labelledby="areas-heading">
           <h2 id="areas-heading" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">

@@ -10,7 +10,7 @@ import { listCampaignChoices, listLiveReplies } from "@/lib/data/workflow";
 
 export const metadata: Metadata = { title: "Replies & Leads" };
 
-export default function RepliesLeadsPage() {
+export default function RepliesLeadsPage({ searchParams }: PageProps<"/replies-leads">) {
   if (IS_DEMO_MODE) {
     return (
       <>
@@ -29,14 +29,16 @@ export default function RepliesLeadsPage() {
         description="Analyse customer replies with NRR 04, then decide and record what happens. You make every customer contact personally."
       />
       <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
-        <LiveReplies />
+        <LiveReplies searchParams={searchParams} />
       </Suspense>
     </>
   );
 }
 
-async function LiveReplies() {
+async function LiveReplies({ searchParams }: { searchParams: PageProps<"/replies-leads">["searchParams"] }) {
   const staff = await requireStaff();
+  const requested = (await searchParams).reply;
+  const initialReplyId = typeof requested === "string" ? requested.slice(0, 64) : undefined;
   const [clients, campaigns, replies] = await Promise.all([listClientOptions(), listCampaignChoices(), listLiveReplies()]);
   return (
     <DemoRepliesLeads
@@ -46,6 +48,7 @@ async function LiveReplies() {
         clients: clients.filter((c) => !c.archived).map((c) => ({ id: c.id, businessName: c.businessName })),
         campaigns,
         canEdit: canEditClients(staff.role),
+        initialReplyId,
       }}
     />
   );

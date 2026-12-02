@@ -272,3 +272,30 @@ describe("live NRR 04 (reply analysis saved as a lead)", () => {
     expect(calls.some((c) => c.op === "insert")).toBe(false);
   });
 });
+
+describe("notification events from live handlers", () => {
+  it("an uncertain Brevo draft outcome raises a campaign-error event (generic, owner-only)", async () => {
+    const campaignError = vi.fn(async () => ({ status: "sent" }));
+    const { db } = fakeDb((c) => (c.op === "update" ? { data: null, error: null } : { data: campaignRow(), error: null }), () => ({ data: { marketing_eligible: 0 }, error: null }));
+    const r = await handleLiveCreateDraft(
+      req("/api/nrr03/create-draft", { campaign_id: CAMPAIGN_ID, confirmation: DRAFT_CONFIRMATION_TOKEN }),
+      deps(db, vi.fn(async () => { throw new TypeError("network down"); }), { notify: { campaignError } as unknown as LiveDeps["notify"] }),
+    );
+    expect(r.ok).toBe(false);
+    await vi.waitFor(() => expect(campaignError).toHaveBeenCalledWith(db, expect.objectContaining({ campaignId: CAMPAIGN_ID, clientId: CLIENT }), ENV));
+  });
+
+  it("a reply pasted in by the owner is passed on as 'manual' (no alert is sent for it)", async () => {
+    const replyAnalysed = vi.fn(async () => ({ status: "skipped_manual" }));
+    const saved = {
+      id: REPLY_ID, client_id: CLIENT, campaign_id: null, campaign_name: "Winter service reminder", target_segment: null, reply_text: "Yes please.",
+      category: "interested", summary: "s", recommended_action: "a", warnings: [], lead_status: "awaiting_review", note: "",
+      status_history: [], created_at: "2026-12-02T10:00:00Z", updated_at: "2026-12-02T10:00:00Z",
+    };
+    const { db } = fakeDb((c) => (c.table === "nrr_clients" ? { data: clientRow(), error: null } : { data: saved, error: null }));
+    const AI = { category: "interested", summary: "s", recommended_action: "a", requires_human: true, stop_followups: true, warnings: [] };
+    await handleLiveReply(req("/api/nrr04/analyse-reply", { client_id: CLIENT, campaign_name: "Winter service reminder", reply_text: "Yes please.", confirmed: true }),
+      deps(db, vi.fn(async () => res(AI)), { notify: { replyAnalysed } as unknown as LiveDeps["notify"] }));
+    await vi.waitFor(() => expect(replyAnalysed).toHaveBeenCalledWith(db, expect.objectContaining({ id: REPLY_ID, category: "interested" }), "manual", ENV));
+  });
+});

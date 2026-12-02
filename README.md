@@ -207,6 +207,71 @@ Overview, client list and client pages calculate their figures from these
 records. Only verified, invoiced and paid sales count towards revenue and
 commission.
 
+## Mobile app (PWA) and push notifications (Milestone 9)
+
+**Install it:**
+- **iPhone (iOS 16.4+):** open the dashboard in Safari → Share → Add to Home Screen.
+- **Android:** open it in Chrome → Install app.
+
+It opens full screen as **Nexai NRR**, with the official scorpion icon. The installed
+app keeps its own sign-in (one password field, as on the web).
+
+**What it caches (privacy):** only public static files: the offline page, icons and
+hashed build assets. Pages, API responses, Server Action/RSC data and auth tokens
+are never cached or intercepted by the service worker (`public/sw.js`). Pages are
+`Cache-Control: private, no-store`, so nothing private is shown after sign-out.
+Offline, a static "You're offline" page appears; it contains no data.
+
+**Push notifications** use the standard Web Push protocol, our own server and
+Supabase. There is no third-party push platform.
+- Settings → **Push Notifications**. Permission is requested only when you press
+  **Enable Push Notifications**.
+- From there you can:
+  - see this device's permission and subscription status;
+  - disable notifications on this device;
+  - turn devices on or off, or remove them;
+  - **Send Test Notification** to a chosen device;
+  - switch the five alert types on or off (stored in Supabase).
+- The server encrypts each message for the device and signs it with the VAPID
+  private key (the `web-push` library). Push endpoints are restricted to the
+  Apple, Google, Mozilla and Microsoft push services.
+- The test is limited to 5 every 10 minutes, counted in the database.
+- Expired subscriptions (404/410) are removed automatically, and the same event
+  never alerts twice (a unique `event_key` per owner).
+- Alerts show generic text only, e.g. "New interested lead — tap to review."
+  Tapping opens the relevant dashboard page, which still requires sign-in.
+- **Customer-reply alerts are prepared, not active:** there is no inbox
+  integration yet, so replies are pasted in by you and don't trigger alerts. The
+  event pipeline (`src/lib/push/events.ts`) is ready for an inbox source. An
+  uncertain Brevo draft outcome already raises an "important campaign error" alert.
+
+**VAPID keys (private setup):**
+
+```bash
+node scripts/generate-vapid-keys.mjs
+```
+
+This prints a new pair to your terminal only. In Vercel, set:
+- `NEXT_PUBLIC_VAPID_PUBLIC_KEY`
+- `VAPID_PRIVATE_KEY` (mark it **Sensitive**)
+- `VAPID_SUBJECT` (`mailto:` an address you control)
+
+Never commit the private key. Changing the pair later means each device must press
+Enable again. Without the keys, push is disabled and everything else works.
+
+**Database:** `20261202140000_nrr_push_notifications.sql` (not yet applied) adds:
+- `nrr_push_subscriptions` (device endpoint and public encryption keys);
+- `nrr_notification_preferences`;
+- `nrr_notification_events`.
+
+Access is owner-only under RLS (`user_id = auth.uid()` and the active owner). Device
+and preference changes are audited without endpoints or keys. Test:
+`scripts/db/nrr-push-rls-test.sql` (25 checks). Rollback:
+`supabase/rollbacks/20261202140000_nrr_push_notifications.rollback.sql`.
+
+**Icons** are generated from the official logo (`src/app/icon.png`,
+`public/brand/nexai-mark-large.png`) by `python3 scripts/generate-pwa-icons.py`.
+
 ## Signing in (live mode)
 
 Live mode has **one owner account and a password-only sign-in screen**. The

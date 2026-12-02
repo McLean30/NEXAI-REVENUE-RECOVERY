@@ -50,6 +50,8 @@ export interface LiveRepliesConfig {
   clients: { id: string; businessName: string }[];
   campaigns: { id: string; clientId: string; name: string; targetSegment: string }[];
   canEdit: boolean;
+  /** Open this reply first (e.g. from a notification). Ignored if it isn't one of the loaded replies. */
+  initialReplyId?: string;
 }
 
 const DEMO_CHOICES = DEMO_CLIENTS.map((c) => ({ id: c.id, businessName: c.businessName }));
@@ -59,9 +61,10 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
   const replies = useSyncExternalStore(backend.subscribe, backend.getSnapshot, backend.getServerSnapshot);
   const clients = live ? live.clients : DEMO_CHOICES;
   const canEdit = live ? live.canEdit : true;
-  const [clientId, setClientId] = useState<string>(live ? (live.clients[0]?.id ?? "") : DEMO_CLIENT_IDS.abc);
+  const linked = live?.initialReplyId ? live.initialReplies.find((r) => r.id === live.initialReplyId) : undefined;
+  const [clientId, setClientId] = useState<string>(live ? (linked?.clientId ?? live.clients[0]?.id ?? "") : DEMO_CLIENT_IDS.abc);
   const [formOpen, setFormOpen] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(linked?.id ?? null);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   const [status, setStatus] = useState("");
