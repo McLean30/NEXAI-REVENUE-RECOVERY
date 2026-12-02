@@ -26,7 +26,7 @@ export type LiveAuth = { ok: true; ctx: LiveContext } | { ok: false; reason: "un
 export async function authoriseLiveRequest(req: Request): Promise<LiveAuth> {
   if (!sameOrigin(req)) return { ok: false, reason: "forbidden" };
   const db = await createSupabaseServerClient();
-  const access = await resolveStaffAccess(db as unknown as StaffLookupClient, { ownerEmail: getOwnerEmail() });
+  const access = await resolveStaffAccess(db as unknown as StaffLookupClient, { ownerEmail: getOwnerEmail(), enforceSessionLimits: true });
   if (access.status === "unauthenticated") return { ok: false, reason: "unauthenticated" };
   if (access.status === "not_staff") return { ok: false, reason: "forbidden" };
   if (access.staff.role === "viewer") return { ok: false, reason: "read_only" };

@@ -220,13 +220,22 @@ work as before.
   the session belongs to `NRR_OWNER_EMAIL` **and** that this account is an active
   `owner` in `nrr_staff`. Any other Supabase account, including other staff, is
   refused. If `NRR_OWNER_EMAIL` is unset, nobody gets in.
-- **Staying signed in:** Supabase session cookies last 400 days and are
-  refreshed on each visit. They are `SameSite=Lax` and `Secure` in production.
-  They can't be `HttpOnly`, because Supabase's browser client reads them. Sign Out is at the bottom of
-  the sidebar. An installed PWA keeps its own cookies, so sign in once inside it.
-- **Rate limiting:** 5 wrong passwords per IP address in 15 minutes (50 across
-  all IPs), with a short delay after each one. Supabase Auth's own server-side
-  limits apply as well.
+- **Session lifetime:** at most **30 days** from sign-in, and ended after **7 days
+  without use**. Supabase's Free plan doesn't expire sessions, so the dashboard
+  enforces both limits on every page, Server Action and API request against
+  server-side records: `auth.sessions.created_at` (written by Supabase Auth) and
+  a last-seen time per session (`public.nrr_session_check`). Past a limit, the
+  session is revoked in Supabase and you're asked to sign in again. Cookies
+  last 30 days, matching the absolute limit, and are `SameSite=Lax` and `Secure`
+  in production. They can't be `HttpOnly`, because Supabase's browser client
+  reads them. Sign Out is at the bottom of the sidebar. An installed PWA keeps
+  its own cookies, so sign in once inside it.
+- **Rate limiting (shared by all server instances):** 5 wrong passwords per IP
+  address in 15 minutes, and 50 overall, counted in Postgres
+  (`public.nrr_login_throttle`). Only the dashboard's server can use the counter,
+  because it needs `NRR_LOGIN_THROTTLE_SECRET`. IPs are stored only as HMACs. If
+  the limiter is unavailable, sign-in is refused. Supabase Auth's own limits
+  apply as well.
 
 **One-time setup (by you, privately):**
 
@@ -239,8 +248,21 @@ work as before.
    select nrr_private.grant_staff('<your email>', 'owner', '<your name>');
    ```
 
-3. Vercel → Settings → Environment Variables: `NRR_OWNER_EMAIL` = the same email
-   (mark it Sensitive), then redeploy.
+3. Supabase **SQL Editor**, once (after the migrations are applied):
+
+   ```sql
+   select nrr_private.new_login_throttle_secret();
+   ```
+
+   It returns a 64-character secret, shown only this once; only its hash is stored.
+4. Vercel → Settings → Environment Variables (mark both Sensitive), then redeploy:
+   - `NRR_OWNER_EMAIL` = the same email as step 1
+   - `NRR_LOGIN_THROTTLE_SECRET` = the secret from step 3
+5. Recommended: Supabase → Authentication → Sign In / Providers → turn off **Allow
+   new users to sign up**. Nobody else can get in anyway, but this removes
+   strangers' accounts entirely. It's a project-wide setting: the project has no
+   Supabase Auth users today (Nexai HQ keeps its own `hq_sessions`), but confirm
+   HQ doesn't need sign-up before changing it.
 
 `grant_staff` / `deactivate_staff` can only be run by a database administrator
 (the SQL Editor); they cannot be called through the API. Further staff accounts
@@ -394,9 +416,10 @@ Applied migrations (all additive):
 - `20261125155735_nrr_customer_databases.sql` (2B): customer databases (below). Its only change to an existing object is to Revenue Recovery's own `nrr_audit_events`: the allowed entity types were extended and its read policy recreated.
 - `20261125160450_nrr_match_contacts.sql` (2B): pre-import duplicate/suppression check
 
-Written, verified locally, **not yet applied** (needs approval):
+Written, verified locally, **not yet applied** (needs approval). Apply in this order:
 
 - `20261202120000_nrr_campaign_workflow.sql`: `nrr_campaign_analyses`, `nrr_campaigns`, `nrr_replies`, `nrr_revenue_entries`. RLS on all four (view: `can_view_client`; insert/update: `can_manage_client`); no delete grants; `client_id` immutable; cross-client links refused by trigger; audit rows for every insert and update. RLS suite: `scripts/db/nrr-workflow-rls-test.sql` (40 checks).
+- `20261202130000_nrr_owner_access.sql`: three private tables (`nrr_private.login_throttle_config`, `login_attempts`, `session_activity`) and functions `public.nrr_login_throttle` (shared sign-in limiter; needs the server secret), `public.nrr_session_check` (current session's age and idle time; records activity) and `nrr_private.new_login_throttle_secret` (SQL Editor only). Test: `scripts/db/nrr-owner-access-test.sql` (33 checks, including `grant_staff`).
 
 2A objects:
 

@@ -54,10 +54,5 @@ export function createLoginRateLimiter(opts: { perClient?: number; global?: numb
   };
 }
 
-/** Shared limiters for the running server instance. */
+/** Demo mode only. Live sign-in uses the shared database limiter (login-throttle.ts). */
 export const demoLoginLimiter = createLoginRateLimiter();
-/**
- * Live owner sign-in. A first line of defence in front of Supabase Auth's own
- * server-side rate limits (which apply across all instances).
- */
-export const ownerLoginLimiter = createLoginRateLimiter();

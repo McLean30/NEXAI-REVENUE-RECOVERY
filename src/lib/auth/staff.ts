@@ -18,7 +18,7 @@ export type { StaffAccess, StaffMember };
 export const getStaffAccess = cache(async (): Promise<StaffAccess> => {
   const supabase = await createSupabaseServerClient();
   // Narrow structural type (keeps the check unit-testable with a fake client).
-  return resolveStaffAccess(supabase as unknown as StaffLookupClient, { ownerEmail: getOwnerEmail() });
+  return resolveStaffAccess(supabase as unknown as StaffLookupClient, { ownerEmail: getOwnerEmail(), enforceSessionLimits: true });
 });
 
 /** Use in every Server Component that loads Revenue Recovery data. */

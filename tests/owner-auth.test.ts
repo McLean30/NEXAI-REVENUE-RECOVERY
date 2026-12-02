@@ -14,11 +14,18 @@ const state = {
   signInCalls: [] as { email: string; password: string }[],
   signOuts: 0,
   ip: "203.0.113.1",
+  throttleSecret: "f".repeat(64) as string | null,
+  throttleDown: false,
+  throttleCalls: [] as { p_key: string; p_action: string }[],
+  /** Shared counters, as the database would keep them across server instances. */
+  failures: new Map<string, number>(),
 };
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": state.ip }) }));
 vi.mock("next/navigation", () => ({ redirect: (to: string) => { throw new Error(`REDIRECT:${to}`); } }));
-vi.mock("@/lib/config", () => ({ IS_LIVE_MODE: true, LIVE_CONFIGURATION_MISSING: false, getOwnerEmail: () => state.ownerEmail }));
+vi.mock("@/lib/config", () => ({
+  IS_LIVE_MODE: true, LIVE_CONFIGURATION_MISSING: false, getOwnerEmail: () => state.ownerEmail, getLoginThrottleSecret: () => state.throttleSecret,
+}));
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServerClient: async () => ({
     auth: {
@@ -36,12 +43,20 @@ vi.mock("@/lib/supabase/server", () => ({
       },
     },
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: state.staff, error: null }) }) }) }),
+    async rpc(_fn: string, args: { p_secret: string; p_key: string; p_action: string }) {
+      state.throttleCalls.push({ p_key: args.p_key, p_action: args.p_action });
+      if (state.throttleDown) return { data: null, error: { message: "unavailable" } };
+      const n = state.failures.get(args.p_key) ?? 0;
+      if (args.p_action === "fail") state.failures.set(args.p_key, n + 1);
+      if (args.p_action === "success") state.failures.delete(args.p_key);
+      return { data: (state.failures.get(args.p_key) ?? 0) >= 5 ? 900 : 0, error: null };
+    },
   }),
 }));
 
 const { signInAction } = await import("@/lib/actions/auth");
 const { resolveStaffAccess } = await import("@/lib/auth/resolve-access");
-const { ownerLoginLimiter } = await import("@/lib/auth/rate-limit");
+const { throttleKey } = await import("@/lib/auth/login-throttle");
 
 const form = (fields: Record<string, string>) => {
   const f = new FormData();
@@ -60,6 +75,7 @@ let ipCounter = 0;
 beforeEach(() => {
   Object.assign(state, {
     ownerEmail: OWNER, signInError: null, user: null, signInCalls: [], signOuts: 0, ip: `203.0.113.${++ipCounter}`,
+    throttleSecret: "f".repeat(64), throttleDown: false, throttleCalls: [],
     staff: { user_id: "u-owner", full_name: "Owner", email: OWNER, role: "owner", is_active: true },
   });
 });
@@ -105,15 +121,37 @@ describe("password-only owner sign-in", () => {
     }
   });
 
-  it("locks out an IP after 5 wrong passwords, before contacting Supabase again", async () => {
+  it("records failures in the shared limiter and locks the IP after 5, before contacting Supabase again", async () => {
     state.signInError = { status: 400, code: "invalid_credentials" };
     for (let i = 0; i < 5; i++) await signIn("wrong");
     const calls = state.signInCalls.length;
     state.signInError = null;
     expect(await signIn("right")).toEqual({ error: "Too many sign-in attempts. Please wait a few minutes and try again." });
     expect(state.signInCalls).toHaveLength(calls);
-    ownerLoginLimiter.recordSuccess(state.ip);
+    expect(state.throttleCalls.filter((c) => c.p_action === "fail")).toHaveLength(5);
   }, 10_000);
+
+  it("keys the limiter by an HMAC of the IP, never the raw address", async () => {
+    await signIn("pw");
+    const key = state.throttleCalls[0].p_key;
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(key).toBe(throttleKey("f".repeat(64), state.ip));
+    expect(key).not.toContain(state.ip);
+  });
+
+  it("clears the IP's failures after a successful sign-in", async () => {
+    await signIn("pw");
+    expect(state.throttleCalls.map((c) => c.p_action)).toEqual(["check", "success"]);
+  });
+
+  it("fails closed when the shared limiter is unreachable or not configured", async () => {
+    state.throttleDown = true;
+    expect(await signIn("pw")).toEqual({ error: "Sign-in is temporarily unavailable. Please try again shortly." });
+    state.throttleDown = false;
+    state.throttleSecret = null;
+    expect(await signIn("pw")).toMatchObject({ error: expect.stringContaining("isn't set up") });
+    expect(state.signInCalls).toHaveLength(0);
+  });
 
   it("passes on Supabase's own rate limit without counting it as a wrong password", async () => {
     state.signInError = { status: 429, code: "over_request_rate_limit" };
@@ -147,5 +185,60 @@ describe("single-owner access check (every page, action and API route)", () => {
 
   it("still treats no session as unauthenticated", async () => {
     expect(await resolveStaffAccess(client(null, null), { ownerEmail: OWNER })).toEqual({ status: "unauthenticated" });
+  });
+});
+
+describe("session limits (30 days absolute, 7 days inactive)", () => {
+  const owner = { user_id: "u1", full_name: "Owner", email: OWNER, role: "owner", is_active: true };
+  const withSession = (row: { age_seconds: number; idle_seconds: number } | null, error: unknown = null) => {
+    const signOut = vi.fn(async () => undefined);
+    const client = {
+      auth: { getUser: async () => ({ data: { user: { id: "u1", email: OWNER } }, error: null }), signOut },
+      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: owner, error: null }) }) }) }),
+      rpc: async () => ({ data: row ? [row] : [], error }),
+    } as unknown as Parameters<typeof resolveStaffAccess>[0];
+    return { client, signOut };
+  };
+  const DAY = 86_400;
+  const opts = { ownerEmail: OWNER, enforceSessionLimits: true };
+
+  it("allows a session within both limits", async () => {
+    const { client, signOut } = withSession({ age_seconds: 29 * DAY, idle_seconds: 6 * DAY });
+    expect(await resolveStaffAccess(client, opts)).toMatchObject({ status: "staff" });
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("revokes and refuses a session older than 30 days", async () => {
+    const { client, signOut } = withSession({ age_seconds: 30 * DAY + 1, idle_seconds: 60 });
+    expect(await resolveStaffAccess(client, opts)).toEqual({ status: "unauthenticated" });
+    expect(signOut).toHaveBeenCalledWith({ scope: "local" });
+  });
+
+  it("revokes and refuses a session unused for more than 7 days", async () => {
+    const { client, signOut } = withSession({ age_seconds: 10 * DAY, idle_seconds: 7 * DAY + 1 });
+    expect(await resolveStaffAccess(client, opts)).toEqual({ status: "unauthenticated" });
+    expect(signOut).toHaveBeenCalled();
+  });
+
+  it("refuses a session that no longer exists in Supabase", async () => {
+    expect(await resolveStaffAccess(withSession(null).client, opts)).toEqual({ status: "unauthenticated" });
+  });
+
+  it("fails closed (error, not access) when the check can't run", async () => {
+    await expect(resolveStaffAccess(withSession(null, { message: "down" }).client, opts)).rejects.toThrow();
+  });
+});
+
+describe("proxy's early absolute-age check (signed sign-in time)", async () => {
+  const { isSessionTooOld, passwordSignInTime } = await import("@/lib/auth/session-policy");
+  const now = 2_000_000_000;
+  it("uses the password sign-in time from the verified amr claim", () => {
+    expect(passwordSignInTime({ amr: [{ method: "password", timestamp: now - 5 }] })).toBe(now - 5);
+    expect(isSessionTooOld({ amr: [{ method: "password", timestamp: now - 29 * 86_400 }] }, now)).toBe(false);
+    expect(isSessionTooOld({ amr: [{ method: "password", timestamp: now - 31 * 86_400 }] }, now)).toBe(true);
+  });
+  it("defers to the server-side check when the sign-in time is missing", () => {
+    expect(isSessionTooOld({}, now)).toBe(false);
+    expect(isSessionTooOld({ amr: [{ method: "password" }] }, now)).toBe(false);
   });
 });

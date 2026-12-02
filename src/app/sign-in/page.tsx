@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { AuthLayout } from "@/components/auth/auth-layout";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { Skeleton } from "@/components/ui/misc";
-import { IS_DEMO_MODE, LIVE_CONFIGURATION_MISSING, getOwnerEmail } from "@/lib/config";
+import { IS_DEMO_MODE, LIVE_CONFIGURATION_MISSING, getLoginThrottleSecret, getOwnerEmail } from "@/lib/config";
 import { DemoSignInForm } from "@/components/auth/demo-sign-in-form";
 import { getDemoAccessPassword } from "@/lib/auth/demo-session";
 import { parseSignInReason, safeNextPath } from "@/lib/auth/paths";
@@ -38,7 +38,7 @@ async function SignInFormFromParams({ searchParams }: { searchParams: PageProps<
   if (LIVE_CONFIGURATION_MISSING) {
     return <p role="alert" className="rounded-xl border border-[#fbdca4] bg-[#fff6e5] p-4 text-sm text-[#6b3a00]">Sign-in is unavailable: the dashboard database isn&rsquo;t configured yet.</p>;
   }
-  return <SignInForm next={next} reason={reason} configured={getOwnerEmail() !== null} />;
+  return <SignInForm next={next} reason={reason} configured={getOwnerEmail() !== null && getLoginThrottleSecret() !== null} />;
 }
 
 function FormSkeleton() {

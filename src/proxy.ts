@@ -3,6 +3,7 @@ import { SESSION_COOKIE_OPTIONS } from "@/lib/supabase/cookie-options";
 import { NextResponse, type NextRequest } from "next/server";
 import { IS_DEMO_MODE, LIVE_CONFIGURATION_MISSING, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import { SIGN_IN_PATH, isPublicPath } from "@/lib/auth/paths";
+import { isSessionTooOld } from "@/lib/auth/session-policy";
 import { DEMO_SESSION_COOKIE, getDemoAccessPassword, verifyDemoSessionToken } from "@/lib/auth/demo-session";
 
 /**
@@ -85,7 +86,14 @@ export async function proxy(request: NextRequest) {
   // Validates the JWT (and refreshes it if needed). Don't add code between
   // client creation and this call.
   const { data } = await supabase.auth.getClaims();
-  const signedIn = Boolean(data?.claims?.sub);
+  let signedIn = Boolean(data?.claims?.sub);
+  let expired = false;
+  if (signedIn && isSessionTooOld(data!.claims)) {
+    // Past the 30-day absolute limit: revoke the session in Supabase and clear the cookies.
+    await supabase.auth.signOut({ scope: "local" });
+    signedIn = false;
+    expired = true;
+  }
   const { pathname, search } = request.nextUrl;
 
   // Server Actions verify the session themselves and return a clear error.
@@ -93,7 +101,10 @@ export async function proxy(request: NextRequest) {
 
   // API routes answer with JSON (they also verify staff access themselves).
   if (!signedIn && pathname.startsWith("/api/")) {
-    const res = NextResponse.json({ ok: false, code: "unauthenticated", message: "Please sign in.", retryable: false }, { status: 401 });
+    const res = NextResponse.json(
+      { ok: false, code: "unauthenticated", message: expired ? "Your session has expired. Please sign in again." : "Please sign in.", retryable: false },
+      { status: 401 },
+    );
     for (const cookie of response.cookies.getAll()) res.cookies.set(cookie);
     return res;
   }
@@ -103,7 +114,7 @@ export async function proxy(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = SIGN_IN_PATH;
     url.search = "";
-    url.searchParams.set("reason", hadSession ? "expired" : "required");
+    url.searchParams.set("reason", expired || hadSession ? "expired" : "required");
     if (pathname !== "/") url.searchParams.set("next", pathname + search);
     const redirect = NextResponse.redirect(url);
     for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);

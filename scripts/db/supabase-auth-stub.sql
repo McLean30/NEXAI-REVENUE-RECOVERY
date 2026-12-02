@@ -20,3 +20,11 @@ grant usage on schema public to anon, authenticated, service_role;
 -- Mirror Supabase's default privileges: API roles get table grants; RLS decides rows.
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+
+-- Sessions and JWT claims (used by the owner-access migration).
+create table if not exists auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz default now());
+grant select on auth.sessions to postgres;
+create or replace function auth.jwt() returns jsonb language sql stable as $$
+  select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb
+$$;
+grant execute on function auth.jwt() to anon, authenticated, service_role;

@@ -47,6 +47,12 @@ export function getOwnerEmail(): string | null {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.length <= 254 ? v : null;
 }
 
+/** Server-only secret for the shared sign-in rate limiter (64 hex characters). null = sign-in disabled. */
+export function getLoginThrottleSecret(): string | null {
+  const v = process.env.NRR_LOGIN_THROTTLE_SECRET?.trim() ?? "";
+  return /^[0-9a-f]{64}$/.test(v) ? v : null;
+}
+
 export interface ConfigStatus {
   key: string;
   label: string;
@@ -65,6 +71,7 @@ export function getServerConfigStatus(): ConfigStatus[] {
     { key: "NRR_DEMO_MODE", label: "Demo mode switch", configured: process.env.NRR_DEMO_MODE === "true", serverOnly: true, milestone: "Demo" },
     { key: "NRR_DEMO_ACCESS_PASSWORD", label: "Demo access password", configured: has("NRR_DEMO_ACCESS_PASSWORD"), serverOnly: true, milestone: "Demo" },
     { key: "NRR_OWNER_EMAIL", label: "Owner account (password-only sign-in)", configured: getOwnerEmail() !== null, serverOnly: true, milestone: "Live" },
+    { key: "NRR_LOGIN_THROTTLE_SECRET", label: "Sign-in rate limiter secret", configured: getLoginThrottleSecret() !== null, serverOnly: true, milestone: "Live" },
     { key: "NEXT_PUBLIC_SUPABASE_URL", label: "Supabase project URL", configured: has("NEXT_PUBLIC_SUPABASE_URL"), serverOnly: false, milestone: "2A" },
     { key: "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", label: "Supabase publishable key", configured: has("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") || has("NEXT_PUBLIC_SUPABASE_ANON_KEY"), serverOnly: false, milestone: "2A" },
     { key: "MAKE_NRR01_WEBHOOK_URL", label: "Make.com NRR 01 webhook", configured: has("MAKE_NRR01_WEBHOOK_URL"), serverOnly: true, milestone: "3" },
