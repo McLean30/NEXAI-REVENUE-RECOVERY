@@ -8,9 +8,10 @@ import { signInAction, type SignInState } from "@/lib/actions/auth";
 import { SIGN_IN_REASON_MESSAGES, type SignInReason } from "@/lib/auth/paths";
 import { cn } from "@/lib/utils";
 
-export function SignInForm({ next, reason }: { next: string; reason: SignInReason | null }) {
-  const [state, formAction, pending] = useActionState<SignInState, FormData>(signInAction, { error: null, email: "" });
-  const [showPassword, setShowPassword] = useState(false);
+/** Live, single-owner sign-in: one password field. The account's email is supplied by the server. */
+export function SignInForm({ next, reason, configured }: { next: string; reason: SignInReason | null; configured: boolean }) {
+  const [state, formAction, pending] = useActionState<SignInState, FormData>(signInAction, { error: null });
+  const [show, setShow] = useState(false);
   const id = useId();
   const notice = !state.error && reason ? SIGN_IN_REASON_MESSAGES[reason] : null;
 
@@ -18,6 +19,12 @@ export function SignInForm({ next, reason }: { next: string; reason: SignInReaso
     <form action={formAction} className="space-y-5" noValidate>
       <input type="hidden" name="next" value={next} />
 
+      {!configured && (
+        <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-[#f3c4bf] bg-[#fef3f2] p-3.5 text-sm text-[#912018]">
+          <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+          Sign-in isn&rsquo;t set up on the server yet, so it&rsquo;s disabled.
+        </div>
+      )}
       {state.error && (
         <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-[#f3c4bf] bg-[#fef3f2] p-3.5 text-sm text-[#912018]">
           <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -37,44 +44,33 @@ export function SignInForm({ next, reason }: { next: string; reason: SignInReaso
         </div>
       )}
 
-      <Field id={`${id}-email`} label="Email address" required>
-        <Input
-          id={`${id}-email`}
-          name="email"
-          type="email"
-          autoComplete="username"
-          inputMode="email"
-          autoCapitalize="none"
-          spellCheck={false}
-          required
-          defaultValue={state.email}
-          key={state.email}
-          autoFocus
-        />
-      </Field>
+      {/* Lets password managers file the password under this dashboard without an email field. */}
+      <input type="text" name="username" autoComplete="username" value="Nexai Revenue Recovery" readOnly hidden />
       <Field id={`${id}-password`} label="Password" required>
         <div className="relative">
           <Input
             id={`${id}-password`}
             name="password"
-            type={showPassword ? "text" : "password"}
+            type={show ? "text" : "password"}
             autoComplete="current-password"
             required
+            autoFocus
+            disabled={!configured}
             className="pr-12"
           />
           <button
             type="button"
-            onClick={() => setShowPassword((s) => !s)}
+            onClick={() => setShow((s) => !s)}
             className="absolute top-1/2 right-1 grid size-10 -translate-y-1/2 place-items-center rounded-lg text-muted transition-colors hover:bg-canvas hover:text-navy"
-            aria-label={showPassword ? "Hide password" : "Show password"}
-            aria-pressed={showPassword}
+            aria-label={show ? "Hide password" : "Show password"}
+            aria-pressed={show}
           >
-            {showPassword ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
+            {show ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
           </button>
         </div>
       </Field>
 
-      <Button type="submit" size="lg" className="w-full" loading={pending} icon={<LogIn className="size-4" aria-hidden />}>
+      <Button type="submit" size="lg" className="w-full" loading={pending} disabled={!configured} icon={<LogIn className="size-4" aria-hidden />}>
         {pending ? "Signing in…" : "Sign in"}
       </Button>
     </form>

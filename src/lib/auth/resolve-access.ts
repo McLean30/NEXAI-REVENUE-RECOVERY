@@ -27,13 +27,26 @@ export interface StaffLookupClient {
   };
 }
 
+export interface AccessOptions {
+  /**
+   * Single-owner mode: only this account (an active nrr_staff OWNER) gets in.
+   * null = not configured, so nobody gets in (fail closed). Omit to allow any active staff.
+   */
+  ownerEmail?: string | null;
+}
+
 /**
  * A Supabase Auth account alone grants nothing: the user must have an ACTIVE
  * row in nrr_staff. (RLS lets a user read only their own membership row.)
+ * In single-owner mode the account must also be the configured owner.
  */
-export async function resolveStaffAccess(client: StaffLookupClient): Promise<StaffAccess> {
+export async function resolveStaffAccess(client: StaffLookupClient, options: AccessOptions = {}): Promise<StaffAccess> {
   const { data, error } = await client.auth.getUser();
   if (error || !data.user) return { status: "unauthenticated" };
+  if (options.ownerEmail !== undefined) {
+    const email = data.user.email?.trim().toLowerCase() ?? "";
+    if (!options.ownerEmail || email !== options.ownerEmail) return { status: "not_staff", email: data.user.email ?? null };
+  }
 
   const { data: row, error: lookupError } = await client
     .from("nrr_staff")
@@ -42,6 +55,7 @@ export async function resolveStaffAccess(client: StaffLookupClient): Promise<Sta
     .maybeSingle();
   if (lookupError) throw new Error("Unable to verify Revenue Recovery access. Please try again.");
   if (!row || !row.is_active) return { status: "not_staff", email: data.user.email ?? null };
+  if (options.ownerEmail !== undefined && row.role !== "owner") return { status: "not_staff", email: data.user.email ?? null };
 
   return { status: "staff", staff: { userId: row.user_id, fullName: row.full_name, email: row.email, role: row.role } };
 }

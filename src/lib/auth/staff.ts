@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getOwnerEmail } from "@/lib/config";
 import type { NrrStaffRole } from "@/lib/types/database";
 import { ACCESS_DENIED_PATH, SIGN_IN_PATH } from "./paths";
 import { resolveStaffAccess, type StaffAccess, type StaffLookupClient, type StaffMember } from "./resolve-access";
@@ -17,7 +18,7 @@ export type { StaffAccess, StaffMember };
 export const getStaffAccess = cache(async (): Promise<StaffAccess> => {
   const supabase = await createSupabaseServerClient();
   // Narrow structural type (keeps the check unit-testable with a fake client).
-  return resolveStaffAccess(supabase as unknown as StaffLookupClient);
+  return resolveStaffAccess(supabase as unknown as StaffLookupClient, { ownerEmail: getOwnerEmail() });
 });
 
 /** Use in every Server Component that loads Revenue Recovery data. */

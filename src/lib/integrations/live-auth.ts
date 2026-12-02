@@ -11,6 +11,7 @@ import "server-only";
  */
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getOwnerEmail } from "@/lib/config";
 import { resolveStaffAccess, type StaffLookupClient } from "@/lib/auth/resolve-access";
 import type { NrrStaffRole } from "@/lib/types/database";
 import { sameOrigin } from "./endpoint-guards";
@@ -25,7 +26,7 @@ export type LiveAuth = { ok: true; ctx: LiveContext } | { ok: false; reason: "un
 export async function authoriseLiveRequest(req: Request): Promise<LiveAuth> {
   if (!sameOrigin(req)) return { ok: false, reason: "forbidden" };
   const db = await createSupabaseServerClient();
-  const access = await resolveStaffAccess(db as unknown as StaffLookupClient);
+  const access = await resolveStaffAccess(db as unknown as StaffLookupClient, { ownerEmail: getOwnerEmail() });
   if (access.status === "unauthenticated") return { ok: false, reason: "unauthenticated" };
   if (access.status === "not_staff") return { ok: false, reason: "forbidden" };
   if (access.staff.role === "viewer") return { ok: false, reason: "read_only" };

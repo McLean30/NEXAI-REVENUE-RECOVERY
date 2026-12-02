@@ -1,4 +1,5 @@
 import { createServerClient } from "@supabase/ssr";
+import { SESSION_COOKIE_OPTIONS } from "@/lib/supabase/cookie-options";
 import { NextResponse, type NextRequest } from "next/server";
 import { IS_DEMO_MODE, LIVE_CONFIGURATION_MISSING, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import { SIGN_IN_PATH, isPublicPath } from "@/lib/auth/paths";
@@ -68,6 +69,7 @@ export async function proxy(request: NextRequest) {
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    cookieOptions: SESSION_COOKIE_OPTIONS,
     cookies: {
       getAll() {
         return request.cookies.getAll();

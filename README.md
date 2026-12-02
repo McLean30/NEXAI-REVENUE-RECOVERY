@@ -22,7 +22,7 @@ commission.
 | | **Live mode** | **Demo mode** |
 | --- | --- | --- |
 | When | The default: `NRR_DEMO_MODE` is unset or anything other than `true` | Only when `NRR_DEMO_MODE=true` is set explicitly |
-| Sign-in | Required: Supabase email + password, **and** an active `nrr_staff` membership | One shared demo password (`NRR_DEMO_ACCESS_PASSWORD`), checked on the server |
+| Sign-in | Password only, for the single owner account (Supabase Auth underneath, plus an active `nrr_staff` owner row) | One shared demo password (`NRR_DEMO_ACCESS_PASSWORD`), checked on the server |
 | Data | Supabase `nrr_` tables, protected by RLS, available on any device | Fictional seed data in this browser's `localStorage` |
 | Figures | Calculated from saved records only; genuine empty states when there are none | Labelled fictional demo figures |
 | Safeguards | Server-side validation, RLS, audit log | Only fictional email domains accepted, plus a "these details are fictional" confirmation |
@@ -174,9 +174,8 @@ Vercel access; the app never does them itself.
    Revenue Recovery's own `nrr_audit_events`). Pages that read campaigns, replies or
    sales show an error until it is applied. Verify it locally first with
    `PGDATABASE_ADMIN_URL=postgresql:///postgres npm run db:verify`.
-2. **Create the owner account** (Supabase → Authentication → Users → Add user, with
-   Auto Confirm), then in the SQL Editor:
-   `select nrr_private.grant_staff('<email>', 'owner', '<name>');`
+2. **Create the owner account**: see [Signing in](#signing-in-live-mode) (Supabase
+   user with the dashboard password, `grant_staff`, and `NRR_OWNER_EMAIL` in Vercel).
 3. **Vercel environment:** remove `NRR_DEMO_MODE` (and `NRR_DEMO_ACCESS_PASSWORD`),
    and keep the two `NEXT_PUBLIC_SUPABASE_*` values and the four `MAKE_NRR0x_WEBHOOK_URL`
    values. Redeploy.
@@ -210,37 +209,42 @@ commission.
 
 ## Signing in (live mode)
 
-Only explicitly authorised Nexai staff can use Revenue Recovery. A Supabase Auth
-account on its own grants nothing — the project's Auth is shared with other
-Nexai apps, and public sign-up is currently enabled on it.
+Live mode has **one owner account and a password-only sign-in screen**. The
+password belongs to a Supabase Auth account, and Supabase stores it as a salted
+hash. It is never in this code, its settings or git. The server supplies that
+account's email from `NRR_OWNER_EMAIL`, so it is never typed. Sign-in creates a
+normal Supabase session, so Row Level Security, the audit trail and staff roles
+work as before.
 
-**To give someone access (including the first owner):**
+- **Only the owner gets in.** Every page, Server Action and API route checks that
+  the session belongs to `NRR_OWNER_EMAIL` **and** that this account is an active
+  `owner` in `nrr_staff`. Any other Supabase account, including other staff, is
+  refused. If `NRR_OWNER_EMAIL` is unset, nobody gets in.
+- **Staying signed in:** Supabase session cookies last 400 days and are
+  refreshed on each visit. They are `SameSite=Lax` and `Secure` in production.
+  They can't be `HttpOnly`, because Supabase's browser client reads them. Sign Out is at the bottom of
+  the sidebar. An installed PWA keeps its own cookies, so sign in once inside it.
+- **Rate limiting:** 5 wrong passwords per IP address in 15 minutes (50 across
+  all IPs), with a short delay after each one. Supabase Auth's own server-side
+  limits apply as well.
 
-1. Create their account: Supabase dashboard → **Authentication → Users → Add user →
-   Create new user**. Enter their email and a strong password, and tick
-   **Auto Confirm User**.
-2. Grant Revenue Recovery membership in the **SQL Editor**:
+**One-time setup (by you, privately):**
+
+1. Supabase → **Authentication → Users → Add user → Create new user**: your email
+   and the dashboard password; tick **Auto Confirm User**. To change the password
+   later: Authentication → Users → (your user) → reset or update password.
+2. Supabase **SQL Editor**:
 
    ```sql
-   select nrr_private.grant_staff('person@example.com', 'owner', 'Full Name');
+   select nrr_private.grant_staff('<your email>', 'owner', '<your name>');
    ```
 
-   Roles: `owner` / `admin` (all clients and the audit log), `operator` (clients
-   assigned to them or created by them), `viewer` (read-only, assigned clients).
-3. They sign in at `/sign-in`.
-
-To give an operator or viewer access to a specific client:
-
-```sql
-insert into public.nrr_client_access (client_id, user_id, access_level)
-select '<client uuid>', user_id, 'manage' from public.nrr_staff where email = 'person@example.com';
-```
-
-To revoke access: `select nrr_private.deactivate_staff('person@example.com');`.
-This takes effect on their next request.
+3. Vercel → Settings → Environment Variables: `NRR_OWNER_EMAIL` = the same email
+   (mark it Sensitive), then redeploy.
 
 `grant_staff` / `deactivate_staff` can only be run by a database administrator
-(the SQL Editor); they cannot be called through the API.
+(the SQL Editor); they cannot be called through the API. Further staff accounts
+can't use the dashboard while it is in single-owner mode.
 
 ## Customer databases (Milestone 2B)
 
