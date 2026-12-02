@@ -13,9 +13,11 @@ export const CAMPAIGNS_KEY = "nexai-rr:demo-campaigns:v1";
 export const ANALYSIS_KEY = "nexai-rr:demo-nrr01-analysis:v1";
 export const MAX_DRAFTS = 20;
 
+/** Campaign draft shape used by Campaign Studio (demo: browser storage; live: mapped from nrr_campaigns). */
 export interface DemoCampaignDraft {
   id: string;
-  status: "demo_draft";
+  /** "demo_draft" in browser storage; "draft" for live database campaigns. Never approved/sent. */
+  status: "demo_draft" | "draft";
   clientId: string;
   clientName: string;
   campaignGoal: string;

@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { saveDraft, type DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
+import { useCampaignBackendContext } from "@/lib/data/campaign-backend";
 import {
   BLOCKED_MESSAGE, BREVO_DRAFT_SENDER, DRAFT_CONFIRMATION_TOKEN, DRAFT_CONFIRM_LABEL, DRAFT_TEST_MODE_WARNING, contentFingerprint,
   type DatabaseFacts, type SegmentFacts,
@@ -38,7 +39,15 @@ export function BrevoDraftCreation({ draft, editing, dirty, segments, database }
   const blockedByHistory = Boolean(created || attempt) && !ack;
   const canStart = !editing && !dirty && !blockedByHistory && phase.kind !== "loading";
 
+  const backend = useCampaignBackendContext();
+  const live = backend?.mode === "live";
+
   function record(patch: Partial<DemoCampaignDraft>) {
+    if (backend) {
+      if (patch.brevoDraftAttempt && !patch.brevoDraft) void backend.recordUncertain(draft, patch.brevoDraftAttempt);
+      else backend.recordResult(draft, patch);
+      return;
+    }
     try {
       saveDraft({ ...draft, ...patch });
     } catch {
@@ -59,7 +68,7 @@ export function BrevoDraftCreation({ draft, editing, dirty, segments, database }
       const res = await fetch("/api/nrr03/create-draft", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(backend ? backend.createDraftBody(draft, ack) : {
           client_id: draft.clientId,
           confirmation: DRAFT_CONFIRMATION_TOKEN,
           draft: {
@@ -122,7 +131,7 @@ export function BrevoDraftCreation({ draft, editing, dirty, segments, database }
           <div>
             <p className="text-xs font-semibold tracking-wide text-muted uppercase">Brevo preparation status</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
-              <Badge tone="sky">Demo draft saved locally</Badge>
+              <Badge tone="sky">{live ? "Draft saved in database" : "Demo draft saved locally"}</Badge>
               {created ? <Badge tone="teal">Brevo draft created</Badge> : attempt ? <Badge tone="rose">Brevo outcome uncertain</Badge> : <Badge tone="slate">No Brevo draft yet</Badge>}
               <Badge tone="amber">Human review pending</Badge>
             </div>
@@ -201,7 +210,7 @@ export function BrevoDraftCreation({ draft, editing, dirty, segments, database }
               <Row label="Campaign name">{draft.campaignName}</Row>
               <Row label="Selected subject line">{draft.subject}</Row>
               <Row label="Sender and reply-to"><span className="inline-flex items-center gap-1.5"><Mail className="size-3.5 text-muted" aria-hidden />{BREVO_DRAFT_SENDER}</span></Row>
-              <Row label="Target customer segment">{draft.targetSegment}{seg ? ` (${formatNumber(seg.count)} fictional customers)` : ""}</Row>
+              <Row label="Target customer segment">{draft.targetSegment}{!live && seg ? ` (${formatNumber(seg.count)} fictional customers)` : live ? " (no recipients attached)" : ""}</Row>
               <Row label="Marketing eligibility status">Unverified: {formatNumber(seg ? seg.verifiedEligible : database.verifiedEligible)} verified eligible</Row>
               <Row label="Human approval status">Not approved for sending (human_approved: false)</Row>
             </dl>

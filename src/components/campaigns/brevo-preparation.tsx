@@ -6,6 +6,7 @@ import { Badge, type Tone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { saveDraft, type DemoCampaignDraft, type PreparationRecord } from "@/lib/data/demo-campaign-store";
+import { useCampaignBackendContext } from "@/lib/data/campaign-backend";
 import {
   BLOCKED_MESSAGE, NO_EMAILS_LABEL, PREPARATION_STATUSES, SIMULATED_LABEL, contentStatus, type DatabaseFacts, type SegmentFacts,
 } from "@/lib/campaigns/preparation";
@@ -40,6 +41,9 @@ export function BrevoPreparation({
   onBackToEditing: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const backend = useCampaignBackendContext();
+  const live = backend?.mode === "live";
+  const noEmailsLabel = live ? "TEST MODE — NO EMAILS WILL BE SENT" : NO_EMAILS_LABEL;
   const inFlight = useRef(false);
   const seg = matchSegmentIn(segments, draft.targetSegment);
   const content = contentStatus({ dirty, flagCount });
@@ -54,7 +58,7 @@ export function BrevoPreparation({
       const res = await fetch("/api/nrr03/prepare", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(backend ? backend.prepareBody(draft) : {
           client_id: draft.clientId,
           draft: {
             campaign_name: draft.campaignName,
@@ -85,10 +89,13 @@ export function BrevoPreparation({
           markedSimulated: data.outcome === "simulated" ? data.marked_simulated : false,
           responseFields: data.meta.response_fields,
         };
-        try {
-          saveDraft({ ...draft, preparation: record });
-        } catch {
-          /* result still shown below via state */
+        if (backend) backend.recordResult(draft, { preparation: record });
+        else {
+          try {
+            saveDraft({ ...draft, preparation: record });
+          } catch {
+            /* result still shown below via state */
+          }
         }
         setPhase({ kind: "idle" });
         return;
@@ -99,7 +106,7 @@ export function BrevoPreparation({
         setPhase({
           kind: "error",
           code: res.status === 401 ? "unauthenticated" : "unavailable",
-          message: res.status === 401 ? "Your demo session has ended. Please sign in again." : "The preparation couldn't be completed. Please try again.",
+          message: res.status === 401 ? (live ? "Your session has ended. Please sign in again." : "Your demo session has ended. Please sign in again.") : "The preparation couldn't be completed. Please try again.",
         });
       }
     } catch (e) {
@@ -116,9 +123,11 @@ export function BrevoPreparation({
     }
   }
 
-  const segmentLine = seg
-    ? `${formatNumber(seg.count)} fictional customers in “${seg.label}”: ${formatNumber(seg.verifiedEligible)} verified eligible, ${formatNumber(seg.unverified)} unverified, ${formatNumber(seg.ineligible)} suppressed/ineligible`
-    : "The target segment doesn't match a known demo segment.";
+  const segmentLine = live
+    ? `${formatNumber(database.verifiedEligible)} of this client's ${formatNumber(database.total)} contacts are verified eligible. No recipients are attached to the draft.`
+    : seg
+      ? `${formatNumber(seg.count)} fictional customers in “${seg.label}”: ${formatNumber(seg.verifiedEligible)} verified eligible, ${formatNumber(seg.unverified)} unverified, ${formatNumber(seg.ineligible)} suppressed/ineligible`
+      : "The target segment doesn't match a known demo segment.";
 
   return (
     <Card id="brevo-preparation" className="scroll-mt-24" data-testid="brevo-preparation">
@@ -126,7 +135,7 @@ export function BrevoPreparation({
         title="Brevo Campaign Preparation"
         description="NRR 03 – Brevo Campaign Manager · test mode only"
         icon={<PlugZap className="size-[18px]" />}
-        action={<Badge tone="amber">{NO_EMAILS_LABEL}</Badge>}
+        action={<Badge tone="amber">{noEmailsLabel}</Badge>}
       />
       <CardBody className="space-y-5">
         <div className="flex flex-wrap gap-2" data-testid="preparation-statuses">
@@ -137,7 +146,7 @@ export function BrevoPreparation({
         </div>
 
         <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-          <Row label="Fictional client">{draft.clientName}</Row>
+          <Row label={live ? "Client" : "Fictional client"}>{draft.clientName}</Row>
           <Row label="Campaign name">{draft.campaignName}</Row>
           <Row label="Selected subject line">{draft.subject || "None chosen"}</Row>
           <Row label="Target customer segment">{draft.targetSegment}</Row>
@@ -151,14 +160,16 @@ export function BrevoPreparation({
             </span>
           </Row>
           <Row label="Marketing eligibility status">
-            Not verified · {formatNumber(database.verifiedEligible)} of {formatNumber(database.total)} verified eligible
+            {live ? "Not verified for this campaign" : "Not verified"} · {formatNumber(database.verifiedEligible)} of {formatNumber(database.total)}{live ? " contacts" : ""} verified eligible
             <span className="block text-xs text-muted">
               {formatNumber(database.unverified)} unverified, {formatNumber(database.ineligible)} suppressed/ineligible. Eligibility can&rsquo;t be changed here.
             </span>
           </Row>
           <Row label="Brevo connection status">
-            Not connected · awaiting Brevo setup
-            <span className="block text-xs text-muted">The sending domain isn&rsquo;t configured. No Brevo API calls are made.</span>
+            {live ? "Unsent drafts only, through NRR 03 · sending not set up" : "Not connected · awaiting Brevo setup"}
+            <span className="block text-xs text-muted">{live
+              ? "The dashboard never calls Brevo directly or sends email. Sending needs a configured domain, approval and webhook authentication first."
+              : "The sending domain isn\u2019t configured. No Brevo API calls are made."}</span>
           </Row>
         </dl>
         <details className="rounded-xl border border-line bg-canvas/50">
@@ -183,14 +194,14 @@ export function BrevoPreparation({
         {(phase.kind === "preview" || phase.kind === "loading") && (
           <section className="space-y-4 rounded-xl border-2 border-[#fbdca4] bg-[#fffaf0] p-4 sm:p-5" aria-labelledby="prep-preview-title" data-testid="preparation-preview">
             <p className="flex items-center gap-2 text-sm font-extrabold tracking-wide text-[#8a4b00]">
-              <ShieldCheck className="size-4 shrink-0" aria-hidden />{NO_EMAILS_LABEL}
+              <ShieldCheck className="size-4 shrink-0" aria-hidden />{noEmailsLabel}
             </p>
             <h4 id="prep-preview-title" className="font-bold text-navy">Preview: information sent to NRR 03 (test mode)</h4>
             <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
               <Row label="Campaign name">{draft.campaignName}</Row>
               <Row label="Subject line">{draft.subject}</Row>
               <Row label="Target segment">{draft.targetSegment}</Row>
-              <Row label="Fictional customer count">{seg ? formatNumber(seg.count) : "Unknown segment"}</Row>
+              <Row label={live ? "Customer count" : "Fictional customer count"}>{live ? "No recipients attached" : seg ? formatNumber(seg.count) : "Unknown segment"}</Row>
               <Row label="Eligibility status">{segmentLine}</Row>
               <Row label="Approval status">Not approved for sending (human_approved: false)</Row>
             </dl>
@@ -199,7 +210,7 @@ export function BrevoPreparation({
               <div className="mt-1 max-h-64 overflow-auto rounded-lg bg-surface p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]">{draft.emailBody}</div>
             </div>
             <p className="text-xs text-muted">
-              NRR 03 runs in test mode and checks approval and eligibility. With no verified-eligible contacts and no approval, expect it to block preparation.
+              NRR 03 runs in test mode and checks approval and eligibility. {live ? "Without final approval, expect it to block preparation." : "With no verified-eligible contacts and no approval, expect it to block preparation."}
               No contacts or names are sent.
             </p>
             {phase.kind === "loading" ? (

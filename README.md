@@ -5,11 +5,15 @@ reactivation campaigns for multiple UK small and medium-sized businesses — fro
 client onboarding through campaigns, interested enquiries, verified sales and
 commission.
 
-> **Status: Milestone 2B — customer database management and segmentation.**
-> Client management and per-client customer databases run on the shared Nexai
-> Supabase project with real sign-in, Row Level Security and audit trails.
-> Campaigns, replies, revenue and all AI/email integrations are not built yet:
-> nothing sends email and nothing is sent to Make.com, Brevo or OpenAI.
+> **Status: live mode.** Clients, customer databases, NRR 01 analyses, campaign
+> drafts, NRR 03 preparation and unsent Brevo drafts, NRR 04 replies and leads,
+> and manual sales/commission records are all saved in the shared Nexai Supabase
+> project with real sign-in, Row Level Security and audit trails. Nothing sends
+> or schedules email, and every AI step is started by a person.
+>
+> **Before deploying this version**, apply the workflow migration
+> (`20261202120000_nrr_campaign_workflow.sql`) and create the owner account; see
+> [Going live](#going-live).
 
 ---
 
@@ -17,11 +21,15 @@ commission.
 
 | | **Live mode** | **Demo mode** |
 | --- | --- | --- |
-| When | `NRR_DEMO_MODE` is not `true`, and both Supabase variables are set | `NRR_DEMO_MODE=true`, or either Supabase variable is missing |
+| When | The default: `NRR_DEMO_MODE` is unset or anything other than `true` | Only when `NRR_DEMO_MODE=true` is set explicitly |
 | Sign-in | Required: Supabase email + password, **and** an active `nrr_staff` membership | One shared demo password (`NRR_DEMO_ACCESS_PASSWORD`), checked on the server |
-| Client data | Supabase `nrr_clients`, protected by RLS, on any device | Fictional seed data in this browser's `localStorage` |
-| Campaign/revenue figures | Empty states until those milestones exist | Labelled fictional demo figures |
+| Data | Supabase `nrr_` tables, protected by RLS, available on any device | Fictional seed data in this browser's `localStorage` |
+| Figures | Calculated from saved records only; genuine empty states when there are none | Labelled fictional demo figures |
 | Safeguards | Server-side validation, RLS, audit log | Only fictional email domains accepted, plus a "these details are fictional" confirmation |
+
+If live mode is selected but either Supabase variable is missing, the app does
+**not** fall back to demo data: pages show a "configuration required" notice and
+every `/api/` route answers 503.
 
 The mode is decided on the server. Demo mode never reads or writes Supabase data,
 even when the Supabase variables are present, so the shared password cannot
@@ -147,14 +155,58 @@ npm install
 cp .env.example .env.local
 ```
 
-Fill in the two Supabase values (Supabase dashboard → Project Settings → API Keys),
-or leave them empty for demo mode. Then:
+Fill in the two Supabase values (Supabase dashboard → Project Settings → API Keys).
+For the fictional demo instead, set `NRR_DEMO_MODE=true` and a demo password. Then:
 
 ```bash
 npm run dev
 ```
 
 Open http://localhost:3000.
+
+## Going live
+
+Live mode needs these steps, in order. Each is done by a person with database or
+Vercel access; the app never does them itself.
+
+1. **Apply the workflow migration** `supabase/migrations/20261202120000_nrr_campaign_workflow.sql`
+   (additive: four new `nrr_` tables, triggers and policies, plus new entity types in
+   Revenue Recovery's own `nrr_audit_events`). Pages that read campaigns, replies or
+   sales show an error until it is applied. Verify it locally first with
+   `PGDATABASE_ADMIN_URL=postgresql:///postgres npm run db:verify`.
+2. **Create the owner account** (Supabase → Authentication → Users → Add user, with
+   Auto Confirm), then in the SQL Editor:
+   `select nrr_private.grant_staff('<email>', 'owner', '<name>');`
+3. **Vercel environment:** remove `NRR_DEMO_MODE` (and `NRR_DEMO_ACCESS_PASSWORD`),
+   and keep the two `NEXT_PUBLIC_SUPABASE_*` values and the four `MAKE_NRR0x_WEBHOOK_URL`
+   values. Redeploy.
+4. Sign in, add a client, and import its customer CSV.
+
+**Still required before routine sending** (none of it is in the app yet): webhook
+authentication on the Make.com scenarios, a configured Brevo sending domain,
+recorded human approval, and a provider-policy eligibility check. The dashboard
+itself has no send or schedule action.
+
+## Live workflow
+
+All of it runs as the signed-in user, so RLS decides which clients are visible.
+Viewers are read-only. Nothing is deleted from the app: campaigns, replies and
+sales are archived.
+
+| Step | Where | Saved in | What leaves the server |
+| --- | --- | --- | --- |
+| NRR 01 analysis | Customer Databases → Analyse | `nrr_campaign_analyses` (insert-only) | Aggregate segment counts and the business details only. No names, emails or individual records |
+| NRR 02 campaign draft | Customer Databases → Create Campaign Draft | `nrr_campaigns` (`status` can only be `draft` or `archived`) | Business details, segment, strategy, brand tone |
+| Edit draft | Campaign Studio | `nrr_campaigns` | Nothing |
+| NRR 03 preparation (test mode) | Campaign Studio → Prepare Campaign | `nrr_campaigns.preparation` | The saved campaign, with `human_approved: false`. The browser only sends the campaign id |
+| NRR 03 Brevo draft | Campaign Studio → Create Brevo Draft (typed confirmation) | `brevo_campaign_id`, status `draft` | Creates one **unsent** draft with no recipients. A second draft, or a retry after an uncertain outcome, needs explicit acknowledgement |
+| NRR 04 reply analysis | Replies & Leads → Analyse Customer Reply | `nrr_replies` (always starts `awaiting_review`; both safety flags must be `true`) | The reply text, campaign name and segment. Contact details are refused |
+| Lead status, notes | Replies & Leads | `nrr_replies.status_history` | Nothing. A status change contacts nobody |
+| Sales and commission | Revenue & Commissions | `nrr_revenue_entries` (commission is a generated column: rate × sale, rounded half up) | Nothing |
+
+Overview, client list and client pages calculate their figures from these
+records. Only verified, invoiced and paid sales count towards revenue and
+commission.
 
 ## Signing in (live mode)
 
@@ -338,6 +390,10 @@ Applied migrations (all additive):
 - `20261125155735_nrr_customer_databases.sql` (2B): customer databases (below). Its only change to an existing object is to Revenue Recovery's own `nrr_audit_events`: the allowed entity types were extended and its read policy recreated.
 - `20261125160450_nrr_match_contacts.sql` (2B): pre-import duplicate/suppression check
 
+Written, verified locally, **not yet applied** (needs approval):
+
+- `20261202120000_nrr_campaign_workflow.sql`: `nrr_campaign_analyses`, `nrr_campaigns`, `nrr_replies`, `nrr_revenue_entries`. RLS on all four (view: `can_view_client`; insert/update: `can_manage_client`); no delete grants; `client_id` immutable; cross-client links refused by trigger; audit rows for every insert and update. RLS suite: `scripts/db/nrr-workflow-rls-test.sql` (40 checks).
+
 2A objects:
 
 | Object | Purpose |
@@ -369,7 +425,10 @@ Key rules enforced in the database:
 | Check | Result |
 | --- | --- |
 | TypeScript, ESLint, production build (live and demo) | Pass |
-| Unit/component tests (Vitest) | 164/164 |
+| Unit/component tests (Vitest) | 414/414 |
+| RLS suite for the workflow migration (local PostgreSQL) | 40/40 |
+| Live mode, signed out (browser): pages redirect, NRR APIs 401, no demo content | 18/18 |
+| Demo-mode browser suites (login, database, NRR 01–04, Brevo draft) against local mocks | 293/293 |
 | RLS suites on local PostgreSQL: 2A + 2B | 34/34 + 51/51 |
 | Same RLS suites on real Supabase (rolled-back transactions) | 34/34 + 51/51 |
 | Direct-API attack tests on real Supabase: 2A + 2B | 27/27 + 33/33 |

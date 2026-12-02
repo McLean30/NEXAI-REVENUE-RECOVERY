@@ -160,7 +160,7 @@ export default function SettingsPage() {
             ))}
           </ul>
           <p className="border-t border-line px-5 py-3 text-xs leading-relaxed text-muted sm:px-6">
-            Providing these values does not activate any integration in Milestone 1. Secret keys must only ever be set as
+            Make.com webhook URLs are used only by the server, when a person runs NRR 01–04 from the dashboard. Secret keys must only ever be set as
             server-side environment variables, never with a NEXT_PUBLIC_ prefix.
           </p>
         </Card>

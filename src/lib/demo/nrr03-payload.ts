@@ -64,24 +64,42 @@ export function eligibilityFacts(targetSegment: string): EligibilityFacts {
   };
 }
 
-export function buildNrr03DemoBody(draft: Nrr03DraftInput): Nrr03WebhookBody {
-  const facts = eligibilityFacts(draft.target_segment);
+/** Server-derived, truthful facts about who the campaign would target. */
+export interface Nrr03Facts {
+  businessName: string;
+  segmentContactCount: number | null;
+  verifiedEligibleContacts: number;
+  /** True only if every targeted contact has verified eligibility. */
+  eligibilityVerified: boolean;
+}
+
+/** Shared by demo and live. human_approved is always false; test_mode always true. */
+export function buildNrr03Body(draft: Nrr03DraftInput, f: Nrr03Facts): Nrr03WebhookBody {
   return {
-    business_name: DEMO_BUSINESS.businessName,
+    business_name: f.businessName,
     campaign_name: draft.campaign_name,
     subject_line: draft.subject_line,
     email_body: draft.email_body,
     follow_up_email: draft.follow_up_email,
     call_to_action: draft.call_to_action,
     target_segment: draft.target_segment,
-    segment_contact_count: facts.segmentCount,
-    verified_eligible_contacts: facts.segmentKey ? facts.segmentVerifiedEligible : facts.verifiedEligible,
+    segment_contact_count: f.segmentContactCount,
+    verified_eligible_contacts: f.verifiedEligibleContacts,
     // There is no approval step in this app. Never true here.
     human_approved: false,
-    // Only true if every targeted contact had verified eligibility; today none do.
-    marketing_eligibility_verified: facts.segmentCount !== null && facts.segmentCount > 0 && facts.segmentVerifiedEligible === facts.segmentCount,
+    marketing_eligibility_verified: f.eligibilityVerified,
     test_mode: true,
   };
+}
+
+export function buildNrr03DemoBody(draft: Nrr03DraftInput): Nrr03WebhookBody {
+  const facts = eligibilityFacts(draft.target_segment);
+  return buildNrr03Body(draft, {
+    businessName: DEMO_BUSINESS.businessName,
+    segmentContactCount: facts.segmentCount,
+    verifiedEligibleContacts: facts.segmentKey ? facts.segmentVerifiedEligible : facts.verifiedEligible,
+    eligibilityVerified: facts.segmentCount !== null && facts.segmentCount > 0 && facts.segmentVerifiedEligible === facts.segmentCount,
+  });
 }
 
 /**
@@ -95,6 +113,7 @@ export interface Nrr03DraftCreationBody extends Nrr03WebhookBody {
   human_draft_approved: true;
 }
 
-export function buildNrr03DraftCreationBody(draft: Nrr03DraftInput): Nrr03DraftCreationBody {
-  return { ...buildNrr03DemoBody(draft), draft_only: true, human_draft_approved: true };
+export function buildNrr03DraftCreationBody(draft: Nrr03DraftInput, facts?: Nrr03Facts): Nrr03DraftCreationBody {
+  const base = facts ? buildNrr03Body(draft, facts) : buildNrr03DemoBody(draft);
+  return { ...base, draft_only: true, human_draft_approved: true };
 }

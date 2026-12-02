@@ -7,6 +7,14 @@ import { calculateCommissionPence } from "@/lib/commission";
 import { formatPence, formatPercent } from "@/lib/format";
 import { COMMISSION_STATUSES, SALE_STATUSES } from "@/lib/integrations/registry";
 
+import { Suspense } from "react";
+import { PageHeader, Skeleton } from "@/components/ui/misc";
+import { LiveRevenue } from "@/components/revenue/live-revenue";
+import { IS_LIVE_MODE } from "@/lib/config";
+import { canEditClients, requireStaff } from "@/lib/auth/staff";
+import { listClients } from "@/lib/data/supabase-clients";
+import { listLiveReplies, listRevenueEntries } from "@/lib/data/workflow";
+
 export const metadata: Metadata = { title: "Revenue & Commissions" };
 
 const EXAMPLES = [
@@ -16,6 +24,36 @@ const EXAMPLES = [
 ];
 
 export default function RevenueCommissionsPage() {
+  if (IS_LIVE_MODE) {
+    return (
+      <>
+        <PageHeader
+          title="Revenue & Commissions"
+          description="Record sales your clients confirm, verify them, and track the commission due. Commission is calculated with fixed arithmetic, never by AI."
+        />
+        <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
+          <LiveRevenuePage />
+        </Suspense>
+      </>
+    );
+  }
+  return <DemoRevenuePage />;
+}
+
+async function LiveRevenuePage() {
+  const staff = await requireStaff();
+  const [clients, entries, replies] = await Promise.all([listClients(), listRevenueEntries(), listLiveReplies()]);
+  return (
+    <LiveRevenue
+      initial={entries}
+      clients={clients.filter((c) => c.status !== "archived").map((c) => ({ id: c.id, businessName: c.businessName, commissionRate: c.commissionRate }))}
+      replies={replies.map((r) => ({ id: r.id, clientId: r.clientId, label: `${r.campaignName} · ${r.replyText.slice(0, 60)}${r.replyText.length > 60 ? "…" : ""}` }))}
+      canEdit={canEditClients(staff.role)}
+    />
+  );
+}
+
+function DemoRevenuePage() {
   return (
     <FutureSection
       title="Revenue & Commissions"

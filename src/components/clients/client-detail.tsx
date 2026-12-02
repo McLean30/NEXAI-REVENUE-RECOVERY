@@ -48,7 +48,7 @@ const ACTIVITY_ICONS: Record<ActivityType, LucideIcon> = {
 };
 
 export function ClientDetail({ clientId }: { clientId: string }) {
-  const { ready, clients, activity, campaigns: allCampaigns, performance, repository, mode, canEdit } = useClientData();
+  const { ready, clients, activity, campaigns: allCampaigns, performance, repository, mode, canEdit, summaries } = useClientData();
   const demo = mode === "demo";
   const tag = demo ? <DemoTag /> : undefined;
   const { toast } = useToast();
@@ -87,7 +87,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
     );
   }
 
-  const summary = summariseClient(client, allCampaigns, performance);
+  const summary = summaries?.[client.id] ?? summariseClient(client, allCampaigns, performance);
   const archived = client.status === "archived";
 
   async function confirmAction() {
@@ -224,7 +224,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
                 className="py-10"
                 icon={<Megaphone className="size-6" />}
                 title="No campaigns yet"
-                description="Campaigns will be created in Campaign Studio from Milestone 3."
+                description={demo ? "Campaigns will be created in Campaign Studio from Milestone 3." : "Analyse this client's customer database, then create a campaign draft."}
               />
             ) : (
               <ul className="divide-y divide-line">
@@ -350,7 +350,9 @@ export function ClientDetail({ clientId }: { clientId: string }) {
                 </div>
               </dl>
               <p className="mt-4 text-xs leading-relaxed text-muted">
-                Calculated with fixed arithmetic (revenue × rate, rounded to the penny) — never by AI. Manual sales entry arrives in Milestone 6.
+                {demo
+                  ? "Calculated with fixed arithmetic (revenue × rate, rounded to the penny) — never by AI. Manual sales entry arrives in Milestone 6."
+                  : "Verified, invoiced and paid sales recorded on Revenue & Commissions. Calculated with fixed arithmetic, rounded to the penny — never by AI."}
               </p>
             </CardBody>
           </Card>

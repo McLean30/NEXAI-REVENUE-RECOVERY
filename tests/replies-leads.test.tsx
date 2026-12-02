@@ -134,9 +134,12 @@ describe("Replies & Leads (demo)", () => {
     await screen.findByTestId("reply-detail");
     const f = stubFetch({});
     fireEvent.click(screen.getByRole("radio", { name: /Contact required/ }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: /Appointment booked/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("radio", { name: /Appointment booked/ }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: /Appointment booked/ })).toBeChecked());
     fireEvent.change(screen.getByLabelText(/Private note/), { target: { value: "Rang the client; they will call back." } });
     fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() => expect(listReplies()[0].note).toBe("Rang the client; they will call back."));
     expect(f).not.toHaveBeenCalled();
     const r = listReplies()[0];
     expect(r.status).toBe("appointment_booked");

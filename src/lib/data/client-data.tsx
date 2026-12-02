@@ -8,6 +8,7 @@ import { archiveClientAction, createClientAction, restoreClientAction, updateCli
 import type { ClientActionResult } from "@/lib/actions/result";
 import { SIGN_IN_PATH } from "@/lib/auth/paths";
 import type { ClientRepository } from "./client-repository";
+import type { ClientSummary } from "@/lib/clients/metrics";
 import { demoClientStore } from "./demo-client-store";
 
 export interface ClientDataValue {
@@ -16,12 +17,14 @@ export interface ClientDataValue {
   ready: boolean;
   clients: Client[];
   activity: ActivityEvent[];
-  /** Campaign, performance and priority data only exist as demo data so far. */
+  /** Demo: fictional data. Live: saved campaign drafts (performance and priorities stay empty). */
   campaigns: Campaign[];
   performance: ClientPerformance[];
   priorities: Priority[];
   repository: ClientRepository;
   canEdit: boolean;
+  /** Live only: per-client figures from saved replies and sales, used instead of the demo calculation. */
+  summaries?: Record<string, ClientSummary>;
 }
 
 const ClientDataContext = createContext<ClientDataValue | null>(null);
@@ -76,6 +79,8 @@ function unwrap(result: ClientActionResult): Client {
 
 interface LiveProps {
   clients?: Client[];
+  campaigns?: Campaign[];
+  summaries?: Record<string, ClientSummary>;
   activity?: ActivityEvent[];
   canEdit?: boolean;
   loading?: boolean;
@@ -83,7 +88,10 @@ interface LiveProps {
 }
 
 /** Real Supabase data, loaded on the server and changed through Server Actions. */
-export function LiveClientDataProvider({ clients = [], activity = [], canEdit = false, loading = false, children }: LiveProps) {
+const NO_CAMPAIGNS: Campaign[] = [];
+const NO_SUMMARIES: Record<string, ClientSummary> = {};
+
+export function LiveClientDataProvider({ clients = [], activity = [], campaigns = NO_CAMPAIGNS, summaries = NO_SUMMARIES, canEdit = false, loading = false, children }: LiveProps) {
   const router = useRouter();
   const repository = useMemo<ClientRepository>(
     () => ({
@@ -107,8 +115,8 @@ export function LiveClientDataProvider({ clients = [], activity = [], canEdit = 
     [router],
   );
   const value = useMemo<ClientDataValue>(
-    () => ({ mode: "live", ready: !loading, clients, activity, campaigns: [], performance: [], priorities: [], repository, canEdit }),
-    [loading, clients, activity, repository, canEdit],
+    () => ({ mode: "live", ready: !loading, clients, activity, campaigns, performance: [], priorities: [], repository, canEdit, summaries }),
+    [loading, clients, activity, campaigns, summaries, repository, canEdit],
   );
   return <ClientDataContext value={value}>{children}</ClientDataContext>;
 }

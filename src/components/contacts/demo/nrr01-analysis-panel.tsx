@@ -161,7 +161,7 @@ export function Nrr01AnalysisPanel({
   );
 }
 
-function LoadingNotice({ startedAt, text = "AI is analysing customer segments..." }: { startedAt: number; text?: string }) {
+export function LoadingNotice({ startedAt, text = "AI is analysing customer segments..." }: { startedAt: number; text?: string }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -194,9 +194,11 @@ function Section({ letter, title, icon, children, className, testId }: { letter:
 
 const prose = "text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]";
 
-function AnalysisResults({
-  analysis: a, meta, totalContacts, verifiedEligible,
-}: { analysis: Nrr01Analysis; meta: Success["meta"]; totalContacts: number; verifiedEligible: number }) {
+export type AnalysisMeta = Pick<Success["meta"], "completed_at" | "duration_ms" | "segments_sent" | "contacts_summarised">;
+
+export function AnalysisResults({
+  analysis: a, meta, totalContacts, verifiedEligible, live = false,
+}: { analysis: Nrr01Analysis; meta: AnalysisMeta; totalContacts: number; verifiedEligible: number; live?: boolean }) {
   return (
     <div className="space-y-4" data-testid="analysis-results">
       <div className="flex flex-col gap-2 rounded-xl border border-[#fbdca4] bg-[#fff6e5] p-4 text-[#6b3a00]">
@@ -204,7 +206,7 @@ function AnalysisResults({
         <p className="flex gap-2 text-sm">
           <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            <strong>Sending is not authorised.</strong> {verifiedEligible} of {totalContacts} fictional contacts are verified eligible for marketing.
+            <strong>Sending is not authorised.</strong> {verifiedEligible} of {totalContacts} {live ? "" : "fictional "}contacts are verified eligible for marketing.
             These drafts are for review only: this dashboard cannot send, schedule or approve campaigns, and the AI cannot change eligibility.
           </span>
         </p>
@@ -241,7 +243,11 @@ function AnalysisResults({
         </Section>
         <Section letter="H" title="Warnings and risks" icon={<AlertTriangle className="size-4" />} className="border-[#fbdca4]" testId="result-warnings">
           <ul className="space-y-2">
-            <li className="flex gap-2 text-sm font-semibold text-[#8a4b00]"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />No contacts are verified eligible. Do not send any campaign.</li>
+            <li className="flex gap-2 text-sm font-semibold text-[#8a4b00]"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+              {!live || verifiedEligible === 0
+                ? "No contacts are verified eligible. Do not send any campaign."
+                : "Only verified-eligible, unsuppressed contacts may ever be contacted, and only after explicit human approval. Nothing is sent from this dashboard."}
+            </li>
             {a.warnings.map((w, i) => (
               <li key={i} className="flex gap-2 text-sm text-ink"><AlertTriangle className="mt-0.5 size-4 shrink-0 text-[#e69100]" aria-hidden /><span className="[overflow-wrap:anywhere]">{w}</span></li>
             ))}
@@ -250,7 +256,7 @@ function AnalysisResults({
       </div>
       <p className="text-xs text-muted">
         Generated {new Date(meta.completed_at).toLocaleString("en-GB")} in {Math.round(meta.duration_ms / 1000)}s from {meta.segments_sent} aggregate segments
-        ({meta.contacts_summarised} fictional contacts) · test mode. The latest analysis is kept in this browser only.
+        ({meta.contacts_summarised} {live ? "" : "fictional "}contacts) · test mode. {live ? "Saved in the database." : "The latest analysis is kept in this browser only."}
       </p>
     </div>
   );

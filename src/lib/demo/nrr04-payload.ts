@@ -22,8 +22,13 @@ export interface Nrr04WebhookBody {
 }
 
 export function buildNrr04DemoBody(input: { campaignName: string; replyText: string; targetSegment: string | null }): Nrr04WebhookBody {
+  return buildNrr04Body({ ...input, businessName: DEMO_BUSINESS.businessName });
+}
+
+/** Shared by demo and live: business_name comes from the server; test_mode is always true. */
+export function buildNrr04Body(input: { businessName: string; campaignName: string; replyText: string; targetSegment: string | null }): Nrr04WebhookBody {
   return {
-    business_name: DEMO_BUSINESS.businessName,
+    business_name: input.businessName,
     campaign_name: input.campaignName,
     reply_text: input.replyText,
     ...(input.targetSegment ? { target_segment: input.targetSegment } : {}),

@@ -16,7 +16,7 @@ import "server-only";
  */
 
 import { DEMO_BUSINESS } from "@/lib/demo/customer-database";
-import { buildNrr03DemoBody, type Nrr03DraftInput } from "@/lib/demo/nrr03-payload";
+import { buildNrr03DemoBody, type Nrr03DraftInput, type Nrr03WebhookBody } from "@/lib/demo/nrr03-payload";
 import { preparationGuard as defaultGuard, type createAnalysisGuard } from "./analysis-guard";
 import { authoriseDemoRequest, clientIp, jsonError, readJsonObject, type EndpointDeps, type ErrorBody, type ErrorTable } from "./endpoint-guards";
 import { callMakeWebhook, getMakeWebhookUrl, MAKE_TIMEOUT_MS, type MakeErrorCode } from "./make-webhook";
@@ -50,7 +50,7 @@ export type PrepareResponse =
   | { ok: true; outcome: "simulated"; marked_simulated: boolean; fields: PreparedField[]; meta: PrepareMeta }
   | (ErrorBody<PrepareErrorCode> & { detail?: string });
 
-const ERRORS: ErrorTable<PrepareErrorCode> = {
+export const PREPARE_ERRORS: ErrorTable<PrepareErrorCode> = {
   ...COMMON_ERRORS,
   in_progress: [409, "A preparation is already running. Please wait for it to finish.", false],
   too_many_requests: [429, "Preparation limit reached for now. Please wait before trying again.", true],
@@ -95,64 +95,75 @@ export function readDraft(v: unknown): Nrr03DraftInput | "invalid" | "contact_de
 
 export async function handlePrepareRequest(req: Request, deps: EndpointDeps & { guard?: ReturnType<typeof createAnalysisGuard> } = {}): Promise<Response> {
   const auth = await authoriseDemoRequest(req, deps);
-  if (!auth.ok) return jsonError(ERRORS, auth.reason);
+  if (!auth.ok) return jsonError(PREPARE_ERRORS, auth.reason);
 
   const input = await readJsonObject(req, 40_000);
-  if (!input) return jsonError(ERRORS, "bad_request");
-  if (typeof input.client_id !== "string") return jsonError(ERRORS, "bad_request");
-  if (input.client_id !== DEMO_BUSINESS.clientId) return jsonError(ERRORS, "unknown_client");
+  if (!input) return jsonError(PREPARE_ERRORS, "bad_request");
+  if (typeof input.client_id !== "string") return jsonError(PREPARE_ERRORS, "bad_request");
+  if (input.client_id !== DEMO_BUSINESS.clientId) return jsonError(PREPARE_ERRORS, "unknown_client");
   const draft = readDraft(input.draft);
-  if (draft === "invalid") return jsonError(ERRORS, "bad_request");
-  if (draft === "contact_details") return jsonError(ERRORS, "contact_details");
+  if (draft === "invalid") return jsonError(PREPARE_ERRORS, "bad_request");
+  if (draft === "contact_details") return jsonError(PREPARE_ERRORS, "contact_details");
   // Any approval/eligibility/test-mode values from the browser are ignored.
 
   const url = getMakeWebhookUrl("MAKE_NRR03_WEBHOOK_URL", auth.env);
-  if (!url) return jsonError(ERRORS, "not_configured");
+  if (!url) return jsonError(PREPARE_ERRORS, "not_configured");
 
   const decision = (deps.guard ?? defaultGuard).acquire(auth.sessionId, clientIp(req));
-  if (!decision.allowed) return jsonError(ERRORS, decision.reason === "rate_limited" ? "too_many_requests" : decision.reason, { retryAfterMs: decision.retryAfterMs });
+  if (!decision.allowed) return jsonError(PREPARE_ERRORS, decision.reason === "rate_limited" ? "too_many_requests" : decision.reason, { retryAfterMs: decision.retryAfterMs });
 
   try {
-    const body = buildNrr03DemoBody(draft);
-    const result = await callMakeWebhook(body, {
-      url,
-      fetchImpl: deps.fetchImpl,
-      timeoutMs: deps.timeoutMs ?? MAKE_TIMEOUT_MS,
-      parse: classifyNrr03Body,
-      parseClientError: classifyNrr03ClientError,
-    });
-    const metaBase = {
-      test_mode: true as const,
-      duration_ms: result.durationMs,
-      completed_at: new Date().toISOString(),
-      sent_fields: Object.keys(body),
-      human_approved: false as const,
-      marketing_eligibility_verified: body.marketing_eligibility_verified,
-      segment_contact_count: body.segment_contact_count,
-      verified_eligible_contacts: body.verified_eligible_contacts,
-    };
-    if (!result.ok) {
-      console.warn("[nrr03] preparation failed", { code: result.code, status: result.status ?? null, missing: result.missing ?? null, ms: result.durationMs });
-      const res = jsonError(ERRORS, result.code, { missing: result.missing });
-      if (result.code !== "rejected" || !result.detail) return res;
-      const err = (await res.json()) as Record<string, unknown>;
-      return Response.json({ ...err, detail: result.detail }, { status: res.status, headers: { "cache-control": "no-store" } });
-    }
-    const outcome = result.data;
-    const meta: PrepareMeta = { ...metaBase, http_status: result.status, response_fields: outcome.response_fields };
-    console.info("[nrr03] preparation completed", { outcome: outcome.kind, status: result.status, ms: result.durationMs, fields: outcome.response_fields });
-    if (outcome.kind === "invalid") {
-      return Response.json(
-        { ok: false, code: "rejected", message: ERRORS.rejected[1], retryable: false, detail: outcome.detail || undefined },
-        { status: 502, headers: { "cache-control": "no-store" } },
-      );
-    }
-    const ok: PrepareResponse =
-      outcome.kind === "blocked"
-        ? { ok: true, outcome: "blocked", message: BLOCKED_MESSAGE, reasons: outcome.reasons, meta }
-        : { ok: true, outcome: "simulated", marked_simulated: outcome.marked_simulated, fields: outcome.fields, meta };
-    return Response.json(ok, { headers: { "cache-control": "no-store" } });
+    const { status, payload } = await runPrepare(buildNrr03DemoBody(draft), { url, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs });
+    return Response.json(payload, { status, headers: { "cache-control": "no-store" } });
   } finally {
     decision.release();
   }
+}
+
+/**
+ * Shared core (demo and live): send one NRR 03 TEST-MODE preparation request
+ * and classify the outcome. Returns the HTTP status and JSON payload.
+ */
+export async function runPrepare(
+  body: Nrr03WebhookBody,
+  opts: { url: URL; fetchImpl?: typeof fetch; timeoutMs?: number },
+): Promise<{ status: number; payload: PrepareResponse }> {
+  const result = await callMakeWebhook(body, {
+    url: opts.url,
+    fetchImpl: opts.fetchImpl,
+    timeoutMs: opts.timeoutMs ?? MAKE_TIMEOUT_MS,
+    parse: classifyNrr03Body,
+    parseClientError: classifyNrr03ClientError,
+  });
+  const metaBase = {
+    test_mode: true as const,
+    duration_ms: result.durationMs,
+    completed_at: new Date().toISOString(),
+    sent_fields: Object.keys(body),
+    human_approved: false as const,
+    marketing_eligibility_verified: body.marketing_eligibility_verified,
+    segment_contact_count: body.segment_contact_count,
+    verified_eligible_contacts: body.verified_eligible_contacts,
+  };
+  if (!result.ok) {
+    console.warn("[nrr03] preparation failed", { code: result.code, status: result.status ?? null, missing: result.missing ?? null, ms: result.durationMs });
+    const [status, message, retryable] = PREPARE_ERRORS[result.code];
+    const payload: PrepareResponse = { ok: false, code: result.code, message, retryable };
+    if (result.missing?.length) payload.missing_fields = result.missing.slice(0, 20);
+    if (result.code === "rejected" && result.detail) payload.detail = result.detail;
+    return { status, payload };
+  }
+  const outcome = result.data;
+  const meta: PrepareMeta = { ...metaBase, http_status: result.status, response_fields: outcome.response_fields };
+  console.info("[nrr03] preparation completed", { outcome: outcome.kind, status: result.status, ms: result.durationMs, fields: outcome.response_fields });
+  if (outcome.kind === "invalid") {
+    return { status: 502, payload: { ok: false, code: "rejected", message: PREPARE_ERRORS.rejected[1], retryable: false, ...(outcome.detail ? { detail: outcome.detail } : {}) } };
+  }
+  return {
+    status: 200,
+    payload:
+      outcome.kind === "blocked"
+        ? { ok: true, outcome: "blocked", message: BLOCKED_MESSAGE, reasons: outcome.reasons, meta }
+        : { ok: true, outcome: "simulated", marked_simulated: outcome.marked_simulated, fields: outcome.fields, meta },
+  };
 }

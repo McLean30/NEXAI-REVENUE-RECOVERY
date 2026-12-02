@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ToastProvider } from "@/components/ui/toast";
 import { DemoCampaignStudio, DRAFT_STATUS_LABEL } from "@/components/campaigns/demo-campaign-studio";
 import { CAMPAIGNS_KEY, listDrafts, MAX_DRAFTS, saveDraft, type DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
@@ -162,7 +162,7 @@ describe("Brevo Campaign Preparation (NRR 03, test mode)", () => {
     expect(within(section).queryByRole("button", { name: /send|schedule|approve|import|activate/i })).toBeNull();
   });
 
-  it("requires saving edits first, and editing is never approval", () => {
+  it("requires saving edits first, and editing is never approval", async () => {
     saveDraft(draft());
     renderStudio();
     fireEvent.click(screen.getByRole("button", { name: "Edit draft" }));
@@ -170,7 +170,7 @@ describe("Brevo Campaign Preparation (NRR 03, test mode)", () => {
     fireEvent.change(screen.getByLabelText("Main email"), { target: { value: "Edited." } });
     expect(within(screen.getByTestId("brevo-preparation")).getByTestId("preparation-statuses").textContent).toContain("Content: Draft");
     fireEvent.click(screen.getByRole("button", { name: "Save demo draft" }));
-    expect(screen.getByRole("button", { name: "Prepare Campaign" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Prepare Campaign" })).toBeEnabled());
     expect(screen.getByTestId("preparation-statuses").textContent).toContain("Not approved for sending");
   });
 
@@ -246,12 +246,12 @@ describe("Brevo first-name placeholder in Campaign Studio", () => {
   const T = '{{ contact.FIRSTNAME|default:"there" }}';
   const withToken = () => draft({ emailBody: `Hello ${T},\n\nIt has been a while since your last boiler service.`, followUpEmail: `Hello ${T},\n\nJust a gentle reminder.` });
 
-  it("shows the stored placeholder, a fictional preview for Sarah and for no first name, and no placeholder warning", () => {
+  it("shows the stored placeholder, an example-name preview for Sarah and for no first name, and no placeholder warning", () => {
     saveDraft(withToken());
     renderStudio();
     expect(screen.getByTestId("section-email").textContent).toContain(`Hello ${T},`);
     const preview = screen.getByTestId("section-personalised-preview");
-    expect(preview.textContent).toContain("fictional");
+    expect(preview.textContent).toContain("example names");
     expect(screen.getByTestId("preview-email").textContent!.startsWith("Hello Sarah,")).toBe(true);
     expect(screen.getByTestId("preview-followup").textContent!.startsWith("Hello Sarah,")).toBe(true);
     fireEvent.click(within(preview).getByRole("radio", { name: "Customer with no first name" }));

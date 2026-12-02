@@ -315,7 +315,7 @@ function EligibilityCard({ contact: c, suppressed, canEdit, isAdmin, onSave }: {
             <Item label="Opt-out exercised" value={TRI_LABEL(c.opt_out_exercised)} />
             <Item label="Similar products/services only" value={TRI_LABEL(c.similar_products)} />
             <Item label="Last reviewed" value={c.eligibility_reviewed_at ? formatDateTime(c.eligibility_reviewed_at) : null} empty="Not reviewed" />
-            <Item label="Provider-policy check" value={c.provider_policy_verified_at ? formatDateTime(c.provider_policy_verified_at) : null} empty="Not yet performed (before sending, Milestone 4)" />
+            <Item label="Provider-policy check" value={c.provider_policy_verified_at ? formatDateTime(c.provider_policy_verified_at) : null} empty="Not yet performed (required before any sending)" />
             <div className="sm:col-span-2"><Item label="Review notes" value={c.eligibility_notes} empty="None" /></div>
           </dl>
         )}

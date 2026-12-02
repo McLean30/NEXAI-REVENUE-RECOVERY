@@ -21,7 +21,7 @@ import "server-only";
  */
 
 import { DEMO_BUSINESS } from "@/lib/demo/customer-database";
-import { buildNrr03DraftCreationBody } from "@/lib/demo/nrr03-payload";
+import { buildNrr03DraftCreationBody, type Nrr03DraftCreationBody } from "@/lib/demo/nrr03-payload";
 import { BLOCKED_MESSAGE, DRAFT_CONFIRMATION_TOKEN } from "@/lib/campaigns/preparation";
 import { NRR_FIRSTNAME_MARKER } from "@/lib/campaigns/personalisation";
 import { draftGuard as defaultGuard, type createAnalysisGuard } from "./analysis-guard";
@@ -64,10 +64,6 @@ const ERRORS: ErrorTable<DraftErrorCode> = {
 /** Failure codes after which Brevo may have created a draft. */
 const MAYBE_CREATED: DraftErrorCode[] = ["timeout", "unavailable", "invalid_response", "incomplete_response", "no_ai_response", "uncertain_outcome"];
 
-function withExtras(res: Response, extras: Record<string, unknown>): Promise<Response> {
-  return res.json().then((err: Record<string, unknown>) => Response.json({ ...err, ...extras }, { status: res.status, headers: { "cache-control": "no-store" } }));
-}
-
 export async function handleCreateDraftRequest(req: Request, deps: EndpointDeps & { guard?: ReturnType<typeof createAnalysisGuard> } = {}): Promise<Response> {
   const auth = await authoriseDemoRequest(req, deps);
   if (!auth.ok) return jsonError(ERRORS, auth.reason);
@@ -88,43 +84,65 @@ export async function handleCreateDraftRequest(req: Request, deps: EndpointDeps 
   if (!decision.allowed) return jsonError(ERRORS, decision.reason === "rate_limited" ? "too_many_requests" : decision.reason, { retryAfterMs: decision.retryAfterMs });
 
   try {
-    const body = buildNrr03DraftCreationBody(draft);
-    const result = await callMakeWebhook<DraftOutcome>(body, {
-      url,
-      fetchImpl: deps.fetchImpl,
-      timeoutMs: deps.timeoutMs ?? MAKE_TIMEOUT_MS,
-      parse: classifyDraftBody,
-      parseClientError: classifyDraftClientError,
-    });
-    const meta = (status: number | null, fields: string[]): DraftMeta => ({
-      test_mode: true, http_status: status, duration_ms: result.durationMs, completed_at: new Date().toISOString(), sent_fields: Object.keys(body), response_fields: fields,
-    });
-
-    if (!result.ok) {
-      console.warn("[nrr03-draft] failed", { code: result.code, status: result.status ?? null, ms: result.durationMs });
-      const res = jsonError(ERRORS, result.code, { missing: result.missing });
-      const mayExist = MAYBE_CREATED.includes(result.code);
-      return withExtras(res, { draft_may_exist: mayExist, ...(result.code === "rejected" && result.detail ? { detail: result.detail } : {}) });
-    }
-    const o = result.data;
-    console.info("[nrr03-draft] outcome", { outcome: o.kind, status: result.status, ms: result.durationMs, fields: o.response_fields });
-    if (o.kind === "created") {
-      const ok: DraftResponse = { ok: true, outcome: "created", draft: o.draft, meta: meta(result.status, o.response_fields) };
-      return Response.json(ok, { headers: { "cache-control": "no-store" } });
-    }
-    if (o.kind === "blocked") {
-      const ok: DraftResponse = { ok: true, outcome: "blocked", message: BLOCKED_MESSAGE, reasons: o.reasons, meta: meta(result.status, o.response_fields) };
-      return Response.json(ok, { headers: { "cache-control": "no-store" } });
-    }
-    if (o.kind === "not_created") {
-      return withExtras(jsonError(ERRORS, "not_created"), { detail: o.reason, draft_may_exist: false });
-    }
-    return withExtras(jsonError(ERRORS, "uncertain_outcome", { missing: o.problems }), {
-      draft_may_exist: true,
-      possible_campaign_id: o.possible_campaign_id,
-      critical: o.critical,
-    });
+    const r = await runCreateDraft(buildNrr03DraftCreationBody(draft), { url, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs });
+    return Response.json(r.payload, { status: r.status, headers: { "cache-control": "no-store" } });
   } finally {
     decision.release();
   }
 }
+
+/** What happened, for callers that persist the outcome (live mode). */
+export type DraftRunResult =
+  | { kind: "created"; status: number; payload: DraftResponse; draft: BrevoDraftResult }
+  | { kind: "blocked" | "not_created"; status: number; payload: DraftResponse }
+  | { kind: "uncertain"; status: number; payload: DraftResponse; message: string; possibleCampaignId: string | null; critical: boolean };
+
+function errorPayload(code: DraftErrorCode, extras: Record<string, unknown> = {}, missing?: string[]): { status: number; payload: DraftResponse } {
+  const [status, message, retryable] = ERRORS[code];
+  const payload = { ok: false as const, code, message, retryable, ...(missing?.length ? { missing_fields: missing.slice(0, 20) } : {}), ...extras };
+  return { status, payload: payload as DraftResponse };
+}
+
+/**
+ * Shared core (demo and live): send ONE draft-creation request to NRR 03 and
+ * classify the outcome. Never retries.
+ */
+export async function runCreateDraft(
+  body: Nrr03DraftCreationBody,
+  opts: { url: URL; fetchImpl?: typeof fetch; timeoutMs?: number },
+): Promise<DraftRunResult> {
+  const result = await callMakeWebhook<DraftOutcome>(body, {
+    url: opts.url,
+    fetchImpl: opts.fetchImpl,
+    timeoutMs: opts.timeoutMs ?? MAKE_TIMEOUT_MS,
+    parse: classifyDraftBody,
+    parseClientError: classifyDraftClientError,
+  });
+  const meta = (status: number | null, fields: string[]): DraftMeta => ({
+    test_mode: true, http_status: status, duration_ms: result.durationMs, completed_at: new Date().toISOString(), sent_fields: Object.keys(body), response_fields: fields,
+  });
+
+  if (!result.ok) {
+    console.warn("[nrr03-draft] failed", { code: result.code, status: result.status ?? null, ms: result.durationMs });
+    const mayExist = MAYBE_CREATED.includes(result.code);
+    const e = errorPayload(result.code, { draft_may_exist: mayExist, ...(result.code === "rejected" && result.detail ? { detail: result.detail } : {}) }, result.missing);
+    return mayExist
+      ? { kind: "uncertain", ...e, message: ERRORS[result.code][1], possibleCampaignId: null, critical: false }
+      : { kind: "not_created", ...e };
+  }
+  const o = result.data;
+  console.info("[nrr03-draft] outcome", { outcome: o.kind, status: result.status, ms: result.durationMs, fields: o.response_fields });
+  if (o.kind === "created") {
+    return { kind: "created", status: 200, payload: { ok: true, outcome: "created", draft: o.draft, meta: meta(result.status, o.response_fields) }, draft: o.draft };
+  }
+  if (o.kind === "blocked") {
+    return { kind: "blocked", status: 200, payload: { ok: true, outcome: "blocked", message: BLOCKED_MESSAGE, reasons: o.reasons, meta: meta(result.status, o.response_fields) } };
+  }
+  if (o.kind === "not_created") {
+    return { kind: "not_created", ...errorPayload("not_created", { detail: o.reason, draft_may_exist: false }) };
+  }
+  const e = errorPayload("uncertain_outcome", { draft_may_exist: true, possible_campaign_id: o.possible_campaign_id, critical: o.critical }, o.problems);
+  return { kind: "uncertain", ...e, message: ERRORS.uncertain_outcome[1], possibleCampaignId: o.possible_campaign_id, critical: o.critical };
+}
+
+export { ERRORS as DRAFT_ERRORS };

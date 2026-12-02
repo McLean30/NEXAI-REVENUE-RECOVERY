@@ -24,6 +24,7 @@ import { computeOverview } from "@/lib/clients/metrics";
 import { useClientData } from "@/lib/data/client-data";
 import { formatDate, formatNumber, formatPence } from "@/lib/format";
 import type { Campaign, Client, PriorityKind } from "@/lib/types/domain";
+import type { LiveOverview } from "@/lib/data/live-overview";
 import { cn, initials } from "@/lib/utils";
 
 const PRIORITY_ICONS: Record<PriorityKind, { icon: LucideIcon; style: string }> = {
@@ -34,10 +35,17 @@ const PRIORITY_ICONS: Record<PriorityKind, { icon: LucideIcon; style: string }> 
   review: { icon: TrendingUp, style: "bg-[#f1ecff] text-[#5b3cc4]" },
 };
 
-export function OverviewDashboard() {
-  const { ready, clients, campaigns, performance, priorities, mode } = useClientData();
+/** `live`: figures computed from saved campaigns, replies and sales. Omitted in demo mode and while loading. */
+export function OverviewDashboard({ live }: { live?: LiveOverview }) {
+  const data = useClientData();
+  const { ready, clients, performance, mode } = data;
+  const campaigns = live ? live.recentCampaigns : data.campaigns;
+  const priorities = live ? live.priorities : data.priorities;
   const demo = mode === "demo";
-  const stats = useMemo(() => computeOverview(clients, campaigns, performance), [clients, campaigns, performance]);
+  const base = useMemo(() => computeOverview(clients, campaigns, performance), [clients, campaigns, performance]);
+  const stats = live
+    ? { ...base, activeCampaigns: live.campaignDrafts, interestedEnquiries: live.interestedEnquiries, revenueRecoveredPence: live.revenueRecoveredPence, outstandingCommissionPence: live.outstandingCommissionPence }
+    : base;
   const clientById = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
 
   return (
@@ -60,12 +68,13 @@ export function OverviewDashboard() {
             footnote={ready ? `${stats.activeClients} active · archived excluded` : undefined}
           />
           <StatCard
-            label="Active campaigns"
+            label={live ? "Campaign drafts" : "Active campaigns"}
             className="lg:col-span-2 2xl:col-span-1"
             value={formatNumber(stats.activeCampaigns)}
             icon={Megaphone}
             accent="blue"
-            footnote={demo ? `${stats.campaignsAwaitingReview} awaiting review` : "Campaigns arrive in Milestone 3"}
+            loading={!demo && !live}
+            footnote={live ? `${live.brevoDrafts} with an unsent Brevo draft · none sent` : demo ? `${stats.campaignsAwaitingReview} awaiting review` : undefined}
           />
           <StatCard
             label="Interested enquiries"
@@ -73,8 +82,8 @@ export function OverviewDashboard() {
             value={formatNumber(stats.interestedEnquiries)}
             icon={BellRing}
             accent="violet"
-            loading={!ready}
-            footnote={demo ? "Handed to business owners" : "Reply tracking arrives in Milestone 5"}
+            loading={!ready || (!demo && !live)}
+            footnote={live ? `${live.repliesAwaitingReview} replies awaiting review` : demo ? "Handed to business owners" : undefined}
           />
           <StatCard
             label="Revenue recovered"
@@ -82,16 +91,16 @@ export function OverviewDashboard() {
             value={formatPence(stats.revenueRecoveredPence)}
             icon={TrendingUp}
             accent="teal"
-            loading={!ready}
-            footnote={demo ? "Verified client sales" : "Sales tracking arrives in Milestone 6"}
+            loading={!ready || (!demo && !live)}
+            footnote={demo || live ? "Verified client sales" : undefined}
           />
           <StatCard
             label="Outstanding commission"
             value={formatPence(stats.outstandingCommissionPence, { alwaysShowPence: true })}
             icon={PoundSterling}
             accent="amber"
-            loading={!ready}
-            footnote={demo ? "Earned, not yet paid" : "Commission tracking arrives in Milestone 6"}
+            loading={!ready || (!demo && !live)}
+            footnote={demo || live ? "Earned, not yet paid" : undefined}
             className="col-span-2 lg:col-span-3 2xl:col-span-1"
           />
         </div>
@@ -110,7 +119,7 @@ export function OverviewDashboard() {
               className="py-10"
               icon={<CalendarCheck className="size-6" />}
               title="Nothing needs attention yet"
-              description="Priorities will appear here once campaigns, replies and commissions are being tracked."
+              description={demo ? "Priorities will appear here once campaigns, replies and commissions are being tracked." : "Replies to review, customers to contact, drafts to check and sales to verify appear here."}
             />
           )}
           <ul className="divide-y divide-line" aria-label="Today's priorities">
@@ -153,12 +162,12 @@ export function OverviewDashboard() {
 
         <Card className="2xl:col-span-3">
           <CardHeader
-            title="Recent campaigns"
-            description="Latest activity across client campaigns"
+            title={live ? "Recent campaign drafts" : "Recent campaigns"}
+            description={live ? "Latest drafts across clients · none approved for sending" : "Latest activity across client campaigns"}
             icon={<Megaphone className="size-[18px]" />}
             action={demo ? <DemoTag /> : undefined}
           />
-          <RecentCampaigns ready={ready} clientById={clientById} campaigns={campaigns} demo={demo} />
+          <RecentCampaigns ready={ready && (demo || !!live)} clientById={clientById} campaigns={campaigns} demo={demo} />
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-3 sm:px-6">
             <p className="text-xs text-muted">No emails are sent or scheduled from this dashboard.</p>
             <Link
@@ -203,7 +212,7 @@ function RecentCampaigns({
         className="py-10"
         icon={<Megaphone className="size-6" />}
         title="No campaigns yet"
-        description="Campaigns will be created in Campaign Studio from Milestone 3."
+        description={demo ? "Campaigns will be created in Campaign Studio from Milestone 3." : "Analyse a client's customer database, then create a campaign draft."}
       />
     );
   }

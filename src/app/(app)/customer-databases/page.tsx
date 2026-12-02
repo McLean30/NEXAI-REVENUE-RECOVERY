@@ -14,7 +14,10 @@ import { EligibilityBadge } from "@/components/contacts/eligibility-badge";
 import { ImportStatusBadge } from "@/components/contacts/import-status-badge";
 import { Pagination } from "@/components/contacts/pagination";
 import { DemoCustomerDatabase } from "@/components/contacts/demo/demo-customer-database";
+import { LiveAnalysisPanel, type ShownAnalysis } from "@/components/contacts/live-analysis-panel";
 import { IS_LIVE_MODE } from "@/lib/config";
+import { getLatestAnalysis } from "@/lib/data/workflow";
+import { asAnalysis } from "@/lib/integrations/nrr01-response";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { getContactStats, listClientOptions, listContacts, listImports, PAGE_SIZE } from "@/lib/data/contacts";
 import { EFFECTIVE_ELIGIBILITY } from "@/lib/contacts/eligibility";
@@ -90,11 +93,19 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
   }
   if (activity in ACTIVITY_OPTIONS && activity !== "any") filters.activity = activity as SegmentFilters["activity"];
 
-  const [stats, list, imports] = await Promise.all([
+  const [stats, list, imports, saved] = await Promise.all([
     getContactStats(client.id),
     listContacts(client.id, { filters, search: q, page }),
     listImports(client.id, 10),
+    getLatestAnalysis(client.id),
   ]);
+  const savedResult = saved ? asAnalysis(saved.result) : null;
+  const latest: ShownAnalysis | null = saved && savedResult
+    ? {
+        id: saved.id, analysis: savedResult, targetCustomer: saved.targetCustomer, campaignGoal: saved.campaignGoal, approvedOffer: saved.approvedOffer,
+        meta: { completed_at: saved.createdAt, duration_ms: saved.durationMs, segments_sent: saved.segmentsSent, contacts_summarised: saved.contactsSummarised },
+      }
+    : null;
   const query = (p: number) => {
     const s = new URLSearchParams({ client: client.id });
     if (q) s.set("q", q);
@@ -136,9 +147,19 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
         </div>
         <p className="text-xs text-muted">
           Figures are calculated from the records stored for this client. “Eligible for marketing” means verified evidence and no suppression;
-          a separate provider-policy check will happen before any sending (Milestone 4).
+          a separate provider-policy check is required before any sending. Nothing here sends email.
         </p>
       </section>
+
+      <LiveAnalysisPanel
+        key={client.id}
+        clientId={client.id}
+        clientName={client.businessName}
+        totalContacts={stats?.total ?? 0}
+        verifiedEligible={stats?.marketing_eligible ?? 0}
+        latest={latest}
+        canEdit={canEdit && !client.archived}
+      />
 
       <Card>
         <CardHeader title="Contacts" description={`${client.businessName} · ${formatNumber(list.total)} ${filtered ? "matching" : "in total"}`} icon={<Users className="size-[18px]" />} />

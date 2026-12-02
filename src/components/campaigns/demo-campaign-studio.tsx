@@ -14,7 +14,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input, Textarea } from "@/components/ui/form-controls";
 import { EmptyState } from "@/components/ui/misc";
 import { useToast } from "@/components/ui/toast";
-import { deleteDraft, listDrafts, saveDraft, subscribe, type DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
+import type { DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
+import { CampaignBackendProvider, useCampaignBackend, type CampaignBackend } from "@/lib/data/campaign-backend";
 import { reviewFlags } from "@/lib/campaigns/review-checks";
 import { BREVO_FIRSTNAME_TOKEN, containsBrevoToken, previewPersonalisation } from "@/lib/campaigns/personalisation";
 import { formatDateTime } from "@/lib/format";
@@ -30,32 +31,48 @@ export interface ScenarioStatus {
   tone: Tone;
 }
 
-const NO_DRAFTS: DemoCampaignDraft[] = [];
 export const DRAFT_STATUS_LABEL = "DEMO DRAFT — NOT APPROVED FOR SENDING";
+export const LIVE_DRAFT_STATUS_LABEL = "DRAFT — NOT APPROVED FOR SENDING";
 
-export function DemoCampaignStudio({ scenarios, segments, database }: { scenarios: ScenarioStatus[]; segments: SegmentFacts[]; database: DatabaseFacts }) {
-  const drafts = useSyncExternalStore(subscribe, listDrafts, () => NO_DRAFTS);
+/** Campaign Studio. Storage comes from the backend: browser (demo) or the Supabase database (live). */
+export function DemoCampaignStudio({ scenarios, segments = [], database = { total: 0, verifiedEligible: 0, unverified: 0, ineligible: 0 }, backend: given }: {
+  scenarios: ScenarioStatus[]; segments?: SegmentFacts[]; database?: DatabaseFacts; backend?: CampaignBackend;
+}) {
+  const fallback = useCampaignBackend(segments, database);
+  const backend = given ?? fallback;
+  const live = backend.mode === "live";
+  const drafts = useSyncExternalStore(backend.subscribe, backend.getSnapshot, backend.getServerSnapshot);
   const params = useSearchParams();
   const router = useRouter();
   const requested = params.get("draft");
   const selected = drafts.find((d) => d.id === requested) ?? drafts[0] ?? null;
 
   return (
+    <CampaignBackendProvider backend={backend}>
     <div className="space-y-6 lg:space-y-8">
       <div className="flex flex-col gap-2 rounded-2xl border border-[#fbdca4] bg-[#fff6e5] p-4 text-[#6b3a00] sm:p-5" data-testid="studio-banner">
         <p className="flex items-center gap-2 font-bold"><Sparkles className="size-4 shrink-0" aria-hidden />AI-generated campaign — human review required</p>
         <p className="flex gap-2 text-sm">
           <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            <strong>No campaign may be sent.</strong> None of the fictional contacts are verified eligible for marketing. Drafts here can be reviewed and
-            edited only. There is no sending, scheduling, recipient import or approval, and eligibility can&rsquo;t be changed.
+            {live ? (
+              <>
+                <strong>Nothing is sent from this dashboard.</strong> Drafts can be reviewed, edited and prepared as unsent Brevo drafts only. There is no
+                sending, scheduling, recipient import or approval, and marketing eligibility can&rsquo;t be changed here.
+              </>
+            ) : (
+              <>
+                <strong>No campaign may be sent.</strong> None of the fictional contacts are verified eligible for marketing. Drafts here can be reviewed and
+                edited only. There is no sending, scheduling, recipient import or approval, and eligibility can&rsquo;t be changed.
+              </>
+            )}
           </span>
         </p>
       </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-start">
         <Card className="lg:sticky lg:top-6">
-          <CardHeader title="Demo drafts" description={`${drafts.length} saved in this browser`} icon={<FileText className="size-[18px]" />} />
+          <CardHeader title={live ? "Campaign drafts" : "Demo drafts"} description={live ? `${drafts.length} saved` : `${drafts.length} saved in this browser`} icon={<FileText className="size-[18px]" />} />
           {drafts.length === 0 ? (
             <p className="px-5 pb-5 text-sm text-muted">No drafts yet.</p>
           ) : (
@@ -77,7 +94,9 @@ export function DemoCampaignStudio({ scenarios, segments, database }: { scenario
           )}
           <p className="flex gap-2 border-t border-line px-5 py-3 text-xs text-muted">
             <HardDrive className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-            Demo drafts are saved in this browser only. They aren&rsquo;t shared between devices or people, and they never go to the database.
+            {live
+              ? "Saved in the Revenue Recovery database: available on any device you sign in from, to staff with access to the client."
+              : "Demo drafts are saved in this browser only. They aren\u2019t shared between devices or people, and they never go to the database."}
           </p>
         </Card>
 
@@ -85,8 +104,7 @@ export function DemoCampaignStudio({ scenarios, segments, database }: { scenario
           <DraftEditor
             key={selected.id}
             draft={selected}
-            segments={segments}
-            database={database}
+            backend={backend}
             onDiscarded={() => router.replace("/campaign-studio", { scroll: false })}
           />
         ) : (
@@ -94,7 +112,9 @@ export function DemoCampaignStudio({ scenarios, segments, database }: { scenario
             <EmptyState
               icon={<PenLine className="size-6" />}
               title="No campaign drafts yet"
-              description="Run the AI analysis on Customer Databases, then choose Create Campaign Draft. The draft opens here for review and editing."
+              description={live
+                ? "Analyse a client's customer database on Customer Databases, then choose Create Campaign Draft. The draft opens here for review and editing."
+                : "Run the AI analysis on Customer Databases, then choose Create Campaign Draft. The draft opens here for review and editing."}
               action={<ButtonLink href="/customer-databases" icon={<ArrowLeft className="size-4" aria-hidden />}>Go to Customer Databases</ButtonLink>}
             />
           </Card>
@@ -102,7 +122,7 @@ export function DemoCampaignStudio({ scenarios, segments, database }: { scenario
       </div>
 
       <Card>
-        <CardHeader title="Make.com scenarios" description="Connection status in this demo" icon={<Workflow className="size-[18px]" />} />
+        <CardHeader title="Make.com scenarios" description={live ? "Connection status" : "Connection status in this demo"} icon={<Workflow className="size-[18px]" />} />
         <ul className="grid divide-y divide-line sm:grid-cols-2 sm:divide-y-0 xl:grid-cols-4" data-testid="scenario-status">
           {scenarios.map((s) => (
             <li key={s.id} className="border-line p-5 sm:border-t xl:border-t-0 xl:border-l xl:first:border-l-0">
@@ -113,6 +133,7 @@ export function DemoCampaignStudio({ scenarios, segments, database }: { scenario
         </ul>
       </Card>
     </div>
+    </CampaignBackendProvider>
   );
 }
 
@@ -127,8 +148,12 @@ const pickWorking = (d: DemoCampaignDraft): Working => ({
   campaignName: d.campaignName, subject: d.subject, emailBody: d.emailBody, followUpEmail: d.followUpEmail, callToAction: d.callToAction,
 });
 
-function DraftEditor({ draft, segments, database, onDiscarded }: { draft: DemoCampaignDraft; segments: SegmentFacts[]; database: DatabaseFacts; onDiscarded: () => void }) {
+function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft; backend: CampaignBackend; onDiscarded: () => void }) {
   const { toast } = useToast();
+  const live = backend.mode === "live";
+  const { segments, database } = backend.facts(draft);
+  const statusLabel = live ? LIVE_DRAFT_STATUS_LABEL : DRAFT_STATUS_LABEL;
+  const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
   const [w, setW] = useState<Working>(() => pickWorking(draft));
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -144,18 +169,23 @@ function DraftEditor({ draft, segments, database, onDiscarded }: { draft: DemoCa
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  function save() {
+  async function save() {
     if (!w.campaignName.trim()) {
       toast({ tone: "error", title: "Not saved", description: "Give the campaign a name." });
       return;
     }
+    setSaving(true);
     try {
       // Changed content needs a fresh preparation check; editing is never approval.
-      saveDraft({ ...draft, ...w, campaignName: w.campaignName.trim().slice(0, 200), preparation: dirty ? null : draft.preparation ?? null });
+      await backend.saveContent(draft, w);
       setEditing(false);
-      toast({ tone: "success", title: "Demo draft saved", description: "Saved in this browser. It is still not approved for sending." });
+      toast(live
+        ? { tone: "success", title: "Draft saved", description: "Saved to the database. It is still not approved for sending." }
+        : { tone: "success", title: "Demo draft saved", description: "Saved in this browser. It is still not approved for sending." });
     } catch (e) {
       toast({ tone: "error", title: "Not saved", description: (e as Error).message });
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -169,11 +199,11 @@ function DraftEditor({ draft, segments, database, onDiscarded }: { draft: DemoCa
       {/* H. Actions */}
       <Card className="p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <Badge tone="amber" className="self-start whitespace-normal" >{DRAFT_STATUS_LABEL}</Badge>
+          <Badge tone="amber" className="self-start whitespace-normal" >{statusLabel}</Badge>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
             {editing ? (
               <>
-                <Button onClick={save} disabled={!dirty} icon={<Save className="size-4" aria-hidden />}>Save demo draft</Button>
+                <Button onClick={save} disabled={!dirty || saving} loading={saving} icon={<Save className="size-4" aria-hidden />}>{live ? "Save draft" : "Save demo draft"}</Button>
                 <Button variant="secondary" onClick={cancel} icon={<X className="size-4" aria-hidden />}>Cancel edits</Button>
               </>
             ) : (
@@ -196,8 +226,8 @@ function DraftEditor({ draft, segments, database, onDiscarded }: { draft: DemoCa
               <span className="text-base font-semibold text-navy" data-testid="campaign-name">{draft.campaignName}</span>
             )}
           </Item>
-          <Item label="Fictional client">{draft.clientName}</Item>
-          <Item label="Status"><span className="font-bold tracking-wide text-[#8a4b00]">{DRAFT_STATUS_LABEL}</span></Item>
+          <Item label={live ? "Client" : "Fictional client"}>{draft.clientName}</Item>
+          <Item label="Status"><span className="font-bold tracking-wide text-[#8a4b00]">{statusLabel}</span></Item>
           <Item label="Target customer segment">
             {draft.targetSegment}
             {draft.targetSegmentSource === "nrr01" && <span className="block text-xs text-muted">From the NRR 01 analysis (NRR 02 didn&rsquo;t name one)</span>}
@@ -294,22 +324,30 @@ function DraftEditor({ draft, segments, database, onDiscarded }: { draft: DemoCa
       <BrevoDraftCreation draft={draft} editing={editing} dirty={dirty} segments={segments} database={database} />
 
       <p className="text-xs text-muted">
-        Created by NRR 02 in {Math.round(draft.source.nrr02DurationMs / 1000)}s · test mode · fictional data. AI output was not changed automatically.
+        {live
+          ? "Created by NRR 02 (test mode). AI output was not changed automatically."
+          : `Created by NRR 02 in ${Math.round(draft.source.nrr02DurationMs / 1000)}s · test mode · fictional data. AI output was not changed automatically.`}
       </p>
 
       <ConfirmDialog
         open={confirmDiscard}
-        title="Discard this demo draft?"
-        description="It will be removed from this browser. This can't be undone. Your analysis on Customer Databases is not affected."
+        title={live ? "Archive this draft?" : "Discard this demo draft?"}
+        description={live
+          ? "It will be archived and removed from Campaign Studio. Nothing is deleted, and any Brevo draft already created stays in Brevo."
+          : "It will be removed from this browser. This can't be undone. Your analysis on Customer Databases is not affected."}
         confirmLabel="Discard draft"
         confirmVariant="danger"
         icon={<Trash2 className="size-5" />}
         onCancel={() => setConfirmDiscard(false)}
-        onConfirm={() => {
-          deleteDraft(draft.id);
+        onConfirm={async () => {
           setConfirmDiscard(false);
-          toast({ tone: "success", title: "Demo draft discarded" });
-          onDiscarded();
+          try {
+            await backend.discard(draft);
+            toast({ tone: "success", title: live ? "Draft archived" : "Demo draft discarded" });
+            onDiscarded();
+          } catch (e) {
+            toast({ tone: "error", title: "Not changed", description: (e as Error).message });
+          }
         }}
       />
     </div>
@@ -348,7 +386,7 @@ function EditableText({ id, label, editing, value, onChange, rows }: { id: strin
 }
 
 const PREVIEW_PEOPLE = [
-  { id: "sarah", label: "Fictional customer: Sarah", firstName: "Sarah" },
+  { id: "sarah", label: "Example name: Sarah", firstName: "Sarah" },
   { id: "none", label: "Customer with no first name", firstName: null },
 ] as const;
 
@@ -358,10 +396,10 @@ function PersonalisedPreview({ emailBody, followUpEmail }: { emailBody: string; 
   const person = PREVIEW_PEOPLE.find((p) => p.id === who)!;
   const hasToken = containsBrevoToken(emailBody) || containsBrevoToken(followUpEmail);
   return (
-    <Section title="Personalised preview (fictional)" icon={<UserRound className="size-4" />} testId="section-personalised-preview">
+    <Section title="Personalised preview (example names)" icon={<UserRound className="size-4" />} testId="section-personalised-preview">
       <p className="text-sm text-muted">
         Brevo replaces <code className="rounded bg-canvas px-1 py-0.5 text-xs text-navy [overflow-wrap:anywhere]">{BREVO_FIRSTNAME_TOKEN}</code> with each
-        contact&rsquo;s first name when a campaign is sent, or &ldquo;there&rdquo; if none is recorded. This preview uses fictional examples only; the saved
+        contact&rsquo;s first name when a campaign is sent, or &ldquo;there&rdquo; if none is recorded. This preview uses example names only; the saved
         draft keeps the placeholder unchanged.
       </p>
       <div role="radiogroup" aria-label="Preview as" className="mt-3 flex flex-wrap gap-2">
@@ -384,14 +422,14 @@ function PersonalisedPreview({ emailBody, followUpEmail }: { emailBody: string; 
       {!hasToken && <p className="mt-3 text-sm text-[#8a4b00]">This draft doesn&rsquo;t use the first-name placeholder, so every contact would see the same greeting.</p>}
       <div className="mt-3 grid gap-3 xl:grid-cols-2">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-muted uppercase">Main email · fictional preview</p>
+          <p className="text-xs font-semibold tracking-wide text-muted uppercase">Main email · example preview</p>
           <div className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="preview-email">
             {previewPersonalisation(emailBody, person.firstName)}
           </div>
         </div>
         {followUpEmail && (
           <div>
-            <p className="text-xs font-semibold tracking-wide text-muted uppercase">Follow-up · fictional preview</p>
+            <p className="text-xs font-semibold tracking-wide text-muted uppercase">Follow-up · example preview</p>
             <div className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="preview-followup">
               {previewPersonalisation(followUpEmail, person.firstName)}
             </div>

@@ -28,15 +28,15 @@ const STATUS_CHIPS: { value: StatusFilter; label: string }[] = [
 ];
 
 export function ClientList() {
-  const { ready, clients, campaigns, performance, mode, canEdit } = useClientData();
+  const { ready, clients, campaigns, performance, mode, canEdit, summaries: liveSummaries } = useClientData();
   const [filters, setFilters] = useState<ClientFilters>(DEFAULT_CLIENT_FILTERS);
   const searchId = useId();
 
   const summaries = useMemo(() => {
     const map = new Map<string, ClientSummary>();
-    for (const c of clients) map.set(c.id, summariseClient(c, campaigns, performance));
+    for (const c of clients) map.set(c.id, liveSummaries?.[c.id] ?? summariseClient(c, campaigns, performance));
     return map;
-  }, [clients, campaigns, performance]);
+  }, [clients, campaigns, performance, liveSummaries]);
 
   const visible = useMemo(
     () => filterClients(clients, filters, (id) => summaries.get(id)?.revenueRecoveredPence ?? 0),

@@ -1,14 +1,14 @@
 /**
  * Runtime configuration and application mode.
  *
- * DEMO mode — when NRR_DEMO_MODE=true (or Supabase is not configured):
- *   one shared demo password (server secret NRR_DEMO_ACCESS_PASSWORD) unlocks
- *   FICTIONAL data held only in the browser. Demo mode never reads or writes
- *   Supabase data, even if Supabase variables are present, so the shared
- *   password cannot reach real records and database security is unchanged.
+ * LIVE mode (the default): individual staff sign-in with Supabase Auth; all
+ *   data in Supabase under Row Level Security. If the Supabase variables are
+ *   missing, the dashboard shows a "configuration required" screen. It never
+ *   falls back to fictional data.
  *
- * LIVE mode — when NRR_DEMO_MODE is not "true" and Supabase is configured:
- *   individual staff sign-in with Supabase Auth; data in Supabase under RLS.
+ * DEMO mode: only when NRR_DEMO_MODE=true is set explicitly (development and
+ *   the automated demo test suites). A shared password unlocks FICTIONAL data
+ *   held in the browser; demo mode never reads or writes Supabase.
  *
  * The mode is decided on the server (NRR_DEMO_MODE is not exposed to the
  * browser); client components receive it as a prop.
@@ -30,9 +30,11 @@ export function isDemoModeRequested(): boolean {
   return process.env.NRR_DEMO_MODE === "true";
 }
 
-export const DATA_MODE: DataMode = isDemoModeRequested() || !isSupabaseConfigured() ? "demo" : "live";
+export const DATA_MODE: DataMode = isDemoModeRequested() ? "demo" : "live";
 export const IS_DEMO_MODE = DATA_MODE === "demo";
 export const IS_LIVE_MODE = DATA_MODE === "live";
+/** Live mode without Supabase settings: show a configuration screen, never demo data. */
+export const LIVE_CONFIGURATION_MISSING = IS_LIVE_MODE && !isSupabaseConfigured();
 
 export interface ConfigStatus {
   key: string;

@@ -45,15 +45,38 @@ export function targetSegmentFor(analysis: Nrr01Analysis): string {
   return seg ? DEMO_SEGMENTS[seg].label : analysis.recommended_segment.slice(0, 200);
 }
 
-export function buildNrr02DemoBody(analysis: Nrr01Analysis): Nrr02WebhookBody {
+export interface Nrr02BodyInput {
+  businessName: string;
+  businessDescription: string;
+  services: readonly string[];
+  targetSegment: string;
+  campaignGoal: string;
+  campaignStrategy: string;
+  brandTone: string;
+}
+
+/** The scenario's 8 required fields (shared by demo and live). */
+export function buildNrr02Body(i: Nrr02BodyInput): Nrr02WebhookBody {
   return {
-    business_name: DEMO_BUSINESS.businessName,
-    business_description: DEMO_BUSINESS.businessDescription,
-    services: [...DEMO_BUSINESS.services],
-    target_segment: targetSegmentFor(analysis),
-    campaign_goal: DEMO_BUSINESS.campaignGoal,
-    campaign_strategy: analysis.campaign_strategy,
-    brand_tone: DEMO_BUSINESS.brandTone,
+    business_name: i.businessName,
+    business_description: i.businessDescription,
+    services: [...i.services],
+    target_segment: i.targetSegment.slice(0, 300),
+    campaign_goal: i.campaignGoal,
+    campaign_strategy: i.campaignStrategy,
+    brand_tone: i.brandTone,
     test_mode: true,
   };
+}
+
+export function buildNrr02DemoBody(analysis: Nrr01Analysis): Nrr02WebhookBody {
+  return buildNrr02Body({
+    businessName: DEMO_BUSINESS.businessName,
+    businessDescription: DEMO_BUSINESS.businessDescription,
+    services: DEMO_BUSINESS.services,
+    targetSegment: targetSegmentFor(analysis),
+    campaignGoal: DEMO_BUSINESS.campaignGoal,
+    campaignStrategy: analysis.campaign_strategy,
+    brandTone: DEMO_BUSINESS.brandTone,
+  });
 }

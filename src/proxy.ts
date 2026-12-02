@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { IS_DEMO_MODE, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
+import { IS_DEMO_MODE, LIVE_CONFIGURATION_MISSING, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import { SIGN_IN_PATH, isPublicPath } from "@/lib/auth/paths";
 import { DEMO_SESSION_COOKIE, getDemoAccessPassword, verifyDemoSessionToken } from "@/lib/auth/demo-session";
 
@@ -55,6 +55,16 @@ async function demoProxy(request: NextRequest) {
  */
 export async function proxy(request: NextRequest) {
   if (IS_DEMO_MODE) return demoProxy(request);
+  if (LIVE_CONFIGURATION_MISSING) {
+    // No Supabase settings: pages render a "configuration required" screen and
+    // API routes refuse. Nothing is read or written.
+    if (request.nextUrl.pathname.startsWith("/api/")) {
+      return NextResponse.json({ ok: false, code: "not_configured", message: "The dashboard database isn't configured." }, { status: 503 });
+    }
+    const res = NextResponse.next({ request });
+    res.headers.set("Cache-Control", "private, no-store");
+    return res;
+  }
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
@@ -78,6 +88,13 @@ export async function proxy(request: NextRequest) {
 
   // Server Actions verify the session themselves and return a clear error.
   const isServerAction = request.method === "POST" && request.headers.has("next-action");
+
+  // API routes answer with JSON (they also verify staff access themselves).
+  if (!signedIn && pathname.startsWith("/api/")) {
+    const res = NextResponse.json({ ok: false, code: "unauthenticated", message: "Please sign in.", retryable: false }, { status: 401 });
+    for (const cookie of response.cookies.getAll()) res.cookies.set(cookie);
+    return res;
+  }
 
   if (!signedIn && !isPublicPath(pathname) && !isServerAction) {
     const hadSession = request.cookies.getAll().some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"));

@@ -64,8 +64,8 @@ async function Segments({ searchParams }: { searchParams: PageProps<"/customer-d
         <CardBody className="space-y-3">
           <p className="flex items-start gap-2 rounded-xl border border-line bg-canvas p-3 text-sm text-ink">
             <Lock className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />
-            Prepared on the server and shown here for review. It is <strong className="mx-1">not sent</strong> to Make.com, OpenAI or anyone
-            else — that connection arrives in Milestone 3. It contains no names, emails, phone numbers, notes or individual dates, and groups
+            Prepared on the server and shown here for review only. This preview is <strong className="mx-1">not sent</strong> anywhere; NRR 01 on the
+            Customer Databases page sends the same kind of aggregate summary only when you choose Analyse. It contains no names, emails, phone numbers, notes or individual dates, and groups
             smaller than {payload?.privacy.minimum_group_size ?? 5} customers are merged or omitted.
           </p>
           {payload ? (

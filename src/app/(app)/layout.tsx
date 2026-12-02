@@ -2,18 +2,19 @@ import { Suspense, type ReactNode } from "react";
 import { AppShell } from "@/components/layout/app-shell";
 import { AccountSkeleton, LiveAccount } from "@/components/layout/live-account";
 import { Skeleton } from "@/components/ui/misc";
-import { IS_LIVE_MODE } from "@/lib/config";
+import { IS_LIVE_MODE, LIVE_CONFIGURATION_MISSING } from "@/lib/config";
+import { ConfigurationRequired } from "@/components/layout/configuration-required";
 import { getStaffAccess, requireStaff } from "@/lib/auth/staff";
 import { DemoClientDataProvider } from "@/lib/data/client-data";
 import { requireDemoSession } from "@/lib/auth/demo-gate";
 import { DemoAccount } from "@/components/layout/demo-account";
 
 /**
- * Dashboard layout. In DEMO mode every page requires a valid demo session
- * (shared password, checked on the server). In LIVE mode every page is wrapped in a staff gate:
+ * Dashboard layout. LIVE mode (default): every page is wrapped in a staff gate:
  * the session is verified with Supabase Auth and the user must be active
  * Revenue Recovery staff. (Pages that load data also re-check, and RLS
- * enforces access in the database.)
+ * enforces access in the database.) DEMO mode (NRR_DEMO_MODE=true only):
+ * fictional browser data behind a shared demo password.
  */
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   if (!IS_LIVE_MODE) {
@@ -28,6 +29,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       </AppShell>
     );
   }
+  if (LIVE_CONFIGURATION_MISSING) return <ConfigurationRequired />;
   return (
     <AppShell
       mode="live"
