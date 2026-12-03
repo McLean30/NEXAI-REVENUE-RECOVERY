@@ -7,10 +7,11 @@ import { IS_LIVE_MODE } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/data/supabase-clients";
 import { normaliseEmail, isValidEmail, parseUkDate } from "@/lib/contacts/normalise";
-import { importBatchSchema } from "@/lib/contacts/validate";
-import { ELIGIBILITY_STATUSES, PERMISSION_BASES, SUPPRESSION_REASONS } from "@/lib/contacts/eligibility";
+import { importBatchSchema, stageBatchSchema } from "@/lib/contacts/validate";
+import { ELIGIBILITY_STATUSES, LAWFUL_BASES, PERMISSION_BASES, SUBSCRIBER_TYPES, SUPPRESSION_REASONS } from "@/lib/contacts/eligibility";
 import { compactFilters, segmentFiltersSchema } from "@/lib/contacts/segments";
-import { MAX_FILE_BYTES, MAX_ROWS } from "@/lib/contacts/fields";
+import { MAX_FILE_BYTES, MAX_FILE_ROWS, MAX_ROWS } from "@/lib/contacts/fields";
+import { changeProblems, changeSchema, selectionSchema, toDatabaseChange, toDatabaseSelection, type BatchPreview } from "@/lib/contacts/bulk-review";
 
 /*
  * Server Actions for customer databases (LIVE mode only).
@@ -71,6 +72,47 @@ export async function matchContactsAction(clientId: unknown, emails: unknown): P
   };
 }
 
+export async function matchContactsExtendedAction(
+  clientId: unknown,
+  input: unknown,
+): Promise<ActionResult<{ emails: string[]; phones: string[]; references: string[]; suppressed: { email: string; reason: string }[] }>> {
+  const auth = await authorise(true);
+  if (!auth.ok) return auth;
+  const parsed = z
+    .object({
+      clientId: uuid,
+      emails: z.array(z.string().max(254)).max(MAX_ROWS),
+      phones: z.array(z.string().regex(/^\+\d{8,15}$/)).max(MAX_ROWS),
+      references: z.array(z.string().trim().min(1).max(100)).max(MAX_ROWS),
+    })
+    .safeParse({ clientId, ...(input as object) });
+  if (!parsed.success) return fail("invalid", "Invalid request.");
+  const emails = [...new Set(parsed.data.emails.map(normaliseEmail).filter(isValidEmail))];
+  const phones = [...new Set(parsed.data.phones)];
+  const refs = [...new Set(parsed.data.references)];
+  if (!emails.length && !phones.length && !refs.length) return { ok: true, data: { emails: [], phones: [], references: [], suppressed: [] } };
+  const { data, error } = await (await db()).rpc("nrr_match_contacts_extended", {
+    p_client_id: parsed.data.clientId,
+    p_emails: emails,
+    p_phones: phones,
+    p_refs: refs,
+  });
+  if (error) return dbFail(error, "Couldn't check for existing contacts.");
+  const rows = data as { kind: "email" | "phone" | "reference"; value: string; contact_exists: boolean; suppression_reason: string | null }[];
+  const of = (k: string) => rows.filter((r) => r.kind === k && r.contact_exists).map((r) => r.value);
+  return {
+    ok: true,
+    data: {
+      emails: of("email"),
+      phones: of("phone"),
+      references: of("reference"),
+      suppressed: rows.filter((r) => r.kind === "email" && r.suppression_reason).map((r) => ({ email: r.value, reason: r.suppression_reason! })),
+    },
+  };
+}
+
+const countMap = z.record(z.string().max(60), z.number().int().min(0).max(MAX_FILE_ROWS)).refine((m) => Object.keys(m).length <= 60);
+
 const startImportSchema = z.object({
   clientId: uuid,
   fileName: z.string().trim().min(1).max(255),
@@ -80,7 +122,7 @@ const startImportSchema = z.object({
   existingStrategy: z.enum(["skip", "fill_blanks"]),
   includeReviewRows: z.boolean(),
   counts: z.object({
-    total: z.number().int().min(0).max(MAX_ROWS),
+    total: z.number().int().min(0).max(MAX_FILE_ROWS),
     valid: z.number().int().min(0),
     review: z.number().int().min(0),
     rejected: z.number().int().min(0),
@@ -88,6 +130,16 @@ const startImportSchema = z.object({
   }),
   // Row numbers, field keys and issue codes only.
   issues: z.array(z.object({ row: z.number().int(), field: z.string().max(40), code: z.string().max(40) }).strict()).max(2000),
+  // Phase 2 provenance (optional so older clients keep working). Never customer values.
+  sourceFormat: z.enum(["csv", "xlsx"]).optional(),
+  sourceSheet: z.string().trim().max(100).optional(),
+  dateFormat: z.enum(["dmy", "mdy"]).optional(),
+  mappingDetails: z
+    .record(z.string().max(200), z.object({ target: z.string().max(40), confidence: z.enum(["high", "medium", "low", "manual"]) }).strict())
+    .refine((m) => Object.keys(m).length <= 100)
+    .optional(),
+  health: countMap.optional(),
+  skipSuspectedDuplicates: z.boolean().optional(),
 });
 
 export async function startImportAction(input: unknown): Promise<ActionResult<{ importId: string }>> {
@@ -113,9 +165,47 @@ export async function startImportAction(input: unknown): Promise<ActionResult<{ 
     rejected_rows: p.counts.rejected,
     duplicate_in_file_rows: p.counts.duplicate,
     issues: p.issues,
+    ...(p.sourceFormat
+      ? {
+          source_format: p.sourceFormat,
+          source_sheet: p.sourceSheet || null,
+          date_format: p.dateFormat ?? null,
+          mapping_details: p.mappingDetails ?? {},
+          health: p.health ?? {},
+          skip_suspected_duplicates: p.skipSuspectedDuplicates ?? false,
+        }
+      : {}),
   });
   if (error) return dbFail(error, "Couldn't start the import.");
   return { ok: true, data: { importId: id } };
+}
+
+/** Phase 2: hold up to 500 validated rows on the server. Nothing reaches the contact list yet. */
+export async function stageRowsAction(importId: unknown, rows: unknown): Promise<ActionResult<{ staged: number }>> {
+  const auth = await authorise(true);
+  if (!auth.ok) return auth;
+  if (typeof importId !== "string" || !isUuid(importId)) return fail("invalid", "Invalid import.");
+  const parsed = stageBatchSchema.safeParse(rows);
+  if (!parsed.success) return fail("invalid", "Some rows failed server-side validation. Nothing was imported.");
+  const { data, error } = await (await db()).rpc("nrr_stage_import_rows", { p_import_id: importId, p_rows: parsed.data });
+  if (error) return dbFail(error, "Some rows couldn't be sent to the server. Nothing was imported.");
+  return { ok: true, data: { staged: data as number } };
+}
+
+/** Phase 2: write every staged row in one transaction. All or nothing. */
+export async function commitImportAction(
+  importId: unknown,
+  expectedRows: unknown,
+): Promise<ActionResult<{ created: number; updated: number; skipped_existing: number; suppressions_added: number }>> {
+  const auth = await authorise(true);
+  if (!auth.ok) return auth;
+  const parsed = z.object({ importId: uuid, expectedRows: z.number().int().min(1).max(MAX_ROWS) }).safeParse({ importId, expectedRows });
+  if (!parsed.success) return fail("invalid", "Invalid request.");
+  const { data, error } = await (await db()).rpc("nrr_commit_import", { p_import_id: parsed.data.importId, p_expected_rows: parsed.data.expectedRows });
+  if (error?.code === "57014") return fail("timeout", "The database took too long and cancelled the import. Nothing was imported; try a smaller file.");
+  if (error) return dbFail(error, "The import couldn't be completed. Nothing was imported.");
+  revalidatePath("/customer-databases", "layout");
+  return { ok: true, data };
 }
 
 export async function previousImportOfFileAction(clientId: unknown, sha256: unknown): Promise<ActionResult<{ importedAt: string | null }>> {
@@ -220,6 +310,11 @@ const evidenceSchema = z
     opt_out_exercised: optBool,
     similar_products: optBool,
     eligibility_notes: optText(2000),
+    // Phase 2 (optional so older forms keep working).
+    subscriber_type: z.enum(SUBSCRIBER_TYPES).optional(),
+    lawful_basis: z.enum(LAWFUL_BASES).optional(),
+    evidence_date: optDate,
+    permission_scope: optText(500),
   })
   .strict();
 
@@ -406,4 +501,46 @@ export async function archiveSegmentAction(segmentId: unknown): Promise<ActionRe
   if (!data?.length) return fail("forbidden", "You don't have permission to archive this segment.");
   revalidatePath("/customer-databases", "layout");
   return { ok: true, data: undefined };
+}
+
+/* ------------------------------------------------- bulk eligibility review */
+
+const batchInput = z.object({ clientId: uuid, selection: selectionSchema, change: changeSchema });
+
+/** Read-only: exactly what a bulk change would do, contact by contact. */
+export async function previewEligibilityBatchAction(input: unknown): Promise<ActionResult<BatchPreview>> {
+  const auth = await authorise(false);
+  if (!auth.ok) return auth;
+  const parsed = batchInput.safeParse(input);
+  if (!parsed.success) return fail("invalid", "Invalid selection or change.");
+  const { data, error } = await (await db()).rpc("nrr_preview_eligibility_batch", {
+    p_client_id: parsed.data.clientId,
+    p_selection: toDatabaseSelection(parsed.data.selection),
+    p_change: toDatabaseChange(parsed.data.change),
+  });
+  if (error?.code === "57014") return fail("timeout", "This selection is too large to preview at once. Narrow it with filters.");
+  if (error) return dbFail(error, "Couldn't preview this change.");
+  return { ok: true, data: data as BatchPreview };
+}
+
+/** Owner/admin only. The database re-checks everything and refuses if the count changed. */
+export async function applyEligibilityBatchAction(input: unknown): Promise<ActionResult<{ batch_id: string; applied: number }>> {
+  const auth = await authorise(true);
+  if (!auth.ok) return auth;
+  if (!auth.isAdmin) return fail("forbidden", "Only the owner can apply bulk eligibility changes.");
+  const parsed = batchInput.extend({ expectedCount: z.number().int().min(1).max(MAX_FILE_ROWS) }).safeParse(input);
+  if (!parsed.success) return fail("invalid", "Invalid selection or change.");
+  const problems = changeProblems(parsed.data.change);
+  if (problems.length) return fail("invalid", problems[0]);
+  if (!parsed.data.change.confirmed_by_owner) return fail("invalid", "Confirm the change before applying it.");
+  const { data, error } = await (await db()).rpc("nrr_apply_eligibility_batch", {
+    p_client_id: parsed.data.clientId,
+    p_selection: toDatabaseSelection(parsed.data.selection),
+    p_change: toDatabaseChange(parsed.data.change),
+    p_expected_count: parsed.data.expectedCount,
+  });
+  if (error?.code === "57014") return fail("timeout", "The database took too long and cancelled the change. Nothing was changed; try a smaller selection.");
+  if (error) return dbFail(error, "Couldn't apply this change. Nothing was changed.");
+  revalidatePath("/customer-databases", "layout");
+  return { ok: true, data: { batch_id: data.batch_id, applied: data.applied } };
 }

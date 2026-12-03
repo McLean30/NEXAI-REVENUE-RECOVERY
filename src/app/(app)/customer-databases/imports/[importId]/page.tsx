@@ -26,6 +26,14 @@ export default function ImportSummaryPage({ params }: PageProps<"/customer-datab
 const TARGET_LABEL = (t: string) =>
   t === "__ignore" ? "Excluded" : t === "__additional" ? "Additional information" : (FIELD_BY_KEY[t as ContactFieldKey]?.label ?? t);
 
+const HEALTH_LABELS: Record<string, string> = {
+  total: "Rows checked", valid: "Ready", review: "Needed review", duplicate: "Repeated in file", rejected: "Couldn't be imported",
+  blank_rows: "Empty rows", missing_email: "No email", missing_phone: "No telephone", missing_name: "No name", phone_only: "Telephone only",
+  invalid_email: "Invalid emails", invalid_phone: "Unrecognised phone numbers", with_purchase_history: "With a purchase recorded",
+  suspected_duplicates: "Possible duplicates", duplicate_references: "Shared references", conflicting_duplicates: "Repeats with conflicting details",
+  formula_values: "Formula text left blank", formula_cells: "Formula cells (values used)", opt_outs: "Opt-outs", existing_matches: "Already stored",
+};
+
 async function Summary({ params }: { params: PageProps<"/customer-databases/imports/[importId]">["params"] }) {
   const { importId } = await params;
   const imp = await getImport(importId);
@@ -47,8 +55,8 @@ async function Summary({ params }: { params: PageProps<"/customer-databases/impo
   const figures: [string, number][] = [
     ["Rows in file", imp.total_rows],
     ["Contacts added", imp.created_count],
-    ["Existing — skipped", imp.existing_skipped_count],
-    ["Existing — blanks filled", imp.updated_count],
+    ["Existing: unchanged", imp.existing_skipped_count],
+    ["Existing: blanks filled", imp.updated_count],
     ["Duplicates in file", imp.duplicate_in_file_rows],
     ["Rows needing review", imp.review_rows],
     ["Rejected rows", imp.rejected_rows],
@@ -80,11 +88,30 @@ async function Summary({ params }: { params: PageProps<"/customer-databases/impo
                 <div><dt className="text-xs text-muted">Finished</dt><dd className="text-navy">{imp.completed_at ? formatDateTime(imp.completed_at) : "—"}</dd></div>
                 <div><dt className="text-xs text-muted">Existing contacts</dt><dd className="text-navy">{imp.existing_strategy === "skip" ? "Skipped" : "Blank details filled"}</dd></div>
                 <div><dt className="text-xs text-muted">File size</dt><dd className="text-navy">{(imp.file_size_bytes / 1024).toFixed(0)} KB (file not stored)</dd></div>
+                <div><dt className="text-xs text-muted">Format</dt><dd className="text-navy">{imp.source_format === "xlsx" ? `Excel${imp.source_sheet ? ` · sheet "${imp.source_sheet}"` : ""}` : "CSV"}</dd></div>
+                {imp.date_format && <div><dt className="text-xs text-muted">Dates read as</dt><dd className="text-navy">{imp.date_format === "mdy" ? "Month first (US)" : "Day first (UK)"}</dd></div>}
+                {imp.skip_suspected_duplicates && <div><dt className="text-xs text-muted">Possible duplicates</dt><dd className="text-navy">Left out</dd></div>}
               </dl>
+              {imp.health && Object.keys(imp.health).length > 0 && (
+                <details className="mt-5 text-sm">
+                  <summary className="min-h-8 cursor-pointer py-1 text-xs font-semibold tracking-wide text-muted uppercase">Health report at import</summary>
+                  <ul className="mt-2 divide-y divide-line rounded-xl border border-line">
+                    {Object.entries(imp.health).map(([k, n]) => (
+                      <li key={k} className="flex justify-between gap-3 px-3 py-2"><span className="text-ink">{HEALTH_LABELS[k] ?? k.replaceAll("_", " ")}</span><span className="tabular text-navy">{formatNumber(n)}</span></li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               <h3 className="mt-5 text-xs font-semibold tracking-wide text-muted uppercase">Column mapping</h3>
               <ul className="mt-2 divide-y divide-line rounded-xl border border-line text-sm">
                 {Object.entries(imp.column_mapping).map(([h, t]) => (
-                  <li key={h} className="flex justify-between gap-3 px-3 py-2"><span className="truncate text-ink">{h}</span><span className="shrink-0 text-muted">{TARGET_LABEL(t)}</span></li>
+                  <li key={h} className="flex justify-between gap-3 px-3 py-2">
+                    <span className="truncate text-ink">{h}</span>
+                    <span className="shrink-0 text-muted">
+                      {TARGET_LABEL(t)}
+                      {imp.mapping_details?.[h] && <span className="ml-1.5 text-xs">({imp.mapping_details[h].confidence === "manual" ? "chosen by you" : `${imp.mapping_details[h].confidence} confidence`})</span>}
+                    </span>
+                  </li>
                 ))}
               </ul>
             </CardBody>

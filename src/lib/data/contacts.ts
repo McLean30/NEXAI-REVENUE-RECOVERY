@@ -4,7 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { buildCustomerAnalysisPayload, type AnalysisAggregates, type CustomerAnalysisPayload } from "@/lib/contacts/analysis";
 import { compactFilters, segmentFiltersSchema, type SegmentFilters } from "@/lib/contacts/segments";
 import type {
-  ClientOption, ContactEvent, ContactListRow, ContactRecord, ContactStats, ImportRecord, SegmentRecord, SuppressionRecord,
+  ClientOption, ContactEvent, ContactListRow, ContactRecord, ContactStats, EligibilityBatchRecord, ImportRecord, SegmentRecord, SuppressionRecord,
 } from "@/lib/contacts/types";
 import { isUuid } from "./supabase-clients";
 
@@ -55,7 +55,15 @@ export async function listContacts(
     .rpc("nrr_list_contacts", { p_client_id: clientId, p_filters: opts.filters, p_search: opts.search || null }, { count: "exact" })
     .range(from, from + PAGE_SIZE - 1);
   if (error) throw new Error("Unable to load contacts.");
-  return { rows: data as ContactListRow[], total: count ?? 0 };
+  const rows = data as ContactListRow[];
+  // Phone-only contacts have no email to show; fetch just their numbers (at most one page).
+  const phoneOnly = rows.filter((r) => !r.email).map((r) => r.id);
+  if (phoneOnly.length) {
+    const { data: phones } = await supabase.from("nrr_contacts").select("id, phone").in("id", phoneOnly);
+    const byId = new Map(((phones ?? []) as { id: string; phone: string | null }[]).map((p) => [p.id, p.phone]));
+    for (const r of rows) if (!r.email) r.phone = byId.get(r.id) ?? null;
+  }
+  return { rows, total: count ?? 0 };
 }
 
 export interface ContactDetail {
@@ -65,6 +73,7 @@ export interface ContactDetail {
   activeSuppression: SuppressionRecord | null;
   events: ContactEvent[];
   importFileName: string | null;
+  batches: Record<string, EligibilityBatchRecord>;
 }
 
 export async function getContactDetail(contactId: string): Promise<ContactDetail | null> {
@@ -76,15 +85,18 @@ export async function getContactDetail(contactId: string): Promise<ContactDetail
   const c = contact as ContactRecord;
   const [client, supp, events, imp] = await Promise.all([
     supabase.from("nrr_clients").select("business_name").eq("id", c.client_id).maybeSingle(),
-    supabase
-      .from("nrr_contact_suppressions")
-      .select("id, reason, notes, source, created_at, lifted_at, lift_reason")
-      .eq("client_id", c.client_id)
-      .eq("email", c.email)
-      .order("created_at", { ascending: false }),
+    // Suppressions are keyed by email: a phone-only contact can't have one.
+    c.email
+      ? supabase
+          .from("nrr_contact_suppressions")
+          .select("id, reason, notes, source, created_at, lifted_at, lift_reason")
+          .eq("client_id", c.client_id)
+          .eq("email", c.email)
+          .order("created_at", { ascending: false })
+      : Promise.resolve({ data: [] }),
     supabase
       .from("nrr_contact_events")
-      .select("id, event_type, summary, campaign_reference, source, actor_name, occurred_at")
+      .select("id, event_type, summary, campaign_reference, details, source, actor_name, occurred_at")
       .eq("contact_id", c.id)
       .order("occurred_at", { ascending: false })
       .limit(50),
@@ -93,13 +105,21 @@ export async function getContactDetail(contactId: string): Promise<ContactDetail
       : Promise.resolve({ data: null }),
   ]);
   const suppressions = (supp.data ?? []) as SuppressionRecord[];
+  const evts = (events.data ?? []) as ContactEvent[];
+  const batchIds = [...new Set(evts.map((e) => e.details?.batch_id).filter((v): v is string => typeof v === "string" && isUuid(v)))];
+  const batches: Record<string, EligibilityBatchRecord> = {};
+  if (batchIds.length) {
+    const { data: b } = await supabase.from("nrr_eligibility_batches").select("*").in("id", batchIds);
+    for (const r of (b ?? []) as EligibilityBatchRecord[]) batches[r.id] = r;
+  }
   return {
     contact: c,
     clientName: client.data?.business_name ?? "Unknown client",
     suppressions,
     activeSuppression: suppressions.find((s) => !s.lifted_at) ?? null,
-    events: (events.data ?? []) as ContactEvent[],
+    events: evts,
     importFileName: imp.data?.file_name ?? null,
+    batches,
   };
 }
 
@@ -124,6 +144,19 @@ export async function getImport(importId: string): Promise<(ImportRecord & { cli
   if (!data) return null;
   const { data: client } = await supabase.from("nrr_clients").select("business_name").eq("id", data.client_id).maybeSingle();
   return { ...(data as ImportRecord), clientName: client?.business_name ?? "Unknown client" };
+}
+
+export async function listEligibilityBatches(clientId: string, limit = 20): Promise<EligibilityBatchRecord[]> {
+  if (!isUuid(clientId)) return [];
+  const supabase = await db();
+  const { data, error } = await supabase
+    .from("nrr_eligibility_batches")
+    .select("*")
+    .eq("client_id", clientId)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) throw new Error("Unable to load bulk review history.");
+  return data as EligibilityBatchRecord[];
 }
 
 export async function listSegments(clientId: string): Promise<SegmentRecord[]> {

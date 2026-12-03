@@ -18,7 +18,7 @@ export default function ImportPage({ searchParams }: PageProps<"/customer-databa
     <>
       <PageHeader
         title="Upload customer database"
-        description="Preview, map and validate a client's customer CSV. Nothing is saved until you confirm."
+        description="Analyse, map and check a client's customer list (CSV or Excel). Nothing is saved until you confirm."
         breadcrumbs={[{ label: "Customer Databases", href: "/customer-databases" }, { label: "Upload" }]}
       />
       <Suspense fallback={<Skeleton className="h-96 rounded-2xl" />}>

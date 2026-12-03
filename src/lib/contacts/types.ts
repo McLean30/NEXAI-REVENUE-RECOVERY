@@ -1,4 +1,4 @@
-import type { EffectiveEligibility, EligibilityStatus, PermissionBasis, SuppressionReason } from "./eligibility";
+import type { EffectiveEligibility, EligibilityStatus, LawfulBasis, PermissionBasis, SubscriberType, SuppressionReason } from "./eligibility";
 import type { SegmentFilters } from "./segments";
 
 export interface ClientOption {
@@ -21,7 +21,10 @@ export interface ContactStats {
 
 export interface ContactListRow {
   id: string;
-  email: string;
+  /** Null for phone-only contacts (Phase 2). */
+  email: string | null;
+  /** Filled in for phone-only contacts so the list can show something to recognise them by. */
+  phone?: string | null;
   first_name: string | null;
   last_name: string | null;
   customer_reference: string | null;
@@ -37,7 +40,8 @@ export interface ContactListRow {
 export interface ContactRecord {
   id: string;
   client_id: string;
-  email: string;
+  /** Null for phone-only contacts (Phase 2). */
+  email: string | null;
   first_name: string | null;
   last_name: string | null;
   customer_reference: string | null;
@@ -58,6 +62,12 @@ export interface ContactRecord {
   opt_out_exercised: boolean | null;
   similar_products: boolean | null;
   eligibility_notes: string | null;
+  subscriber_type?: SubscriberType;
+  lawful_basis?: LawfulBasis;
+  evidence_date?: string | null;
+  permission_scope?: string | null;
+  eligibility_batch_id?: string | null;
+  first_import_row?: number | null;
   eligibility_reviewed_at: string | null;
   provider_policy_verified_at: string | null;
   last_marketing_contact_at: string | null;
@@ -90,6 +100,30 @@ export interface ContactEvent {
   source: string;
   actor_name: string | null;
   occurred_at: string;
+  details?: Record<string, unknown>;
+}
+
+export interface EligibilityBatchRecord {
+  id: string;
+  action: string;
+  route: string | null;
+  subscriber_type: string | null;
+  lawful_basis: string | null;
+  evidence_source: string | null;
+  evidence_reference: string | null;
+  evidence_date: string | null;
+  permission_scope: string | null;
+  notes: string | null;
+  limitations: string | null;
+  suppression_reason: string | null;
+  confirmations: Record<string, boolean>;
+  selection: { mode?: string; filters?: Record<string, unknown>; search?: string | null; excluded_by_owner?: number };
+  selected_count: number;
+  applied_count: number;
+  unchanged_count: number;
+  excluded: Record<string, number>;
+  actor_name: string | null;
+  created_at: string;
 }
 
 export interface ImportRecord {
@@ -112,6 +146,12 @@ export interface ImportRecord {
   column_mapping: Record<string, string>;
   created_at: string;
   completed_at: string | null;
+  source_format?: "csv" | "xlsx";
+  source_sheet?: string | null;
+  date_format?: "dmy" | "mdy" | null;
+  mapping_details?: Record<string, { target: string; confidence: string }>;
+  health?: Record<string, number>;
+  skip_suspected_duplicates?: boolean;
 }
 
 export interface SegmentRecord {
