@@ -298,6 +298,21 @@ export async function updateContactDetailsAction(contactId: unknown, input: unkn
   return { ok: true, data: undefined };
 }
 
+/** Add an email to a phone-only contact. Only ever fills a blank: the database refuses to change an existing email. */
+export async function addContactEmailAction(contactId: unknown, email: unknown): Promise<ActionResult> {
+  const auth = await authorise(true);
+  if (!auth.ok) return auth;
+  if (typeof contactId !== "string" || !isUuid(contactId)) return fail("invalid", "Invalid contact.");
+  const e = typeof email === "string" ? normaliseEmail(email) : "";
+  if (!isValidEmail(e) || e.length > 254) return fail("invalid", "Enter a valid email address.");
+  const { data, error } = await (await db()).from("nrr_contacts").update({ email: e }).eq("id", contactId).is("email", null).select("id");
+  if (error?.code === "23505") return fail("invalid", "Another contact of this client already has that email address.");
+  if (error) return dbFail(error, "Couldn't add the email address.");
+  if (!data?.length) return fail("invalid", "This contact already has an email address, which can't be changed.");
+  revalidatePath("/customer-databases", "layout");
+  return { ok: true, data: undefined };
+}
+
 const evidenceSchema = z
   .object({
     eligibility_status: z.enum(ELIGIBILITY_STATUSES),

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import {
-  BadgeCheck, CalendarClock, ChevronRight, ClipboardList, Filter, History, ShieldOff, Upload, UserPlus, Users,
+  BadgeCheck, CalendarClock, ChevronRight, ClipboardCheck, ClipboardList, Filter, History, ShieldOff, Upload, UserPlus, Users,
 } from "lucide-react";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -125,6 +125,9 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
             <ButtonLink href={`/customer-databases/segments?client=${client.id}`} variant="secondary" icon={<Filter className="size-4" aria-hidden />}>
               Segments
             </ButtonLink>
+            <ButtonLink href={`/customer-databases/review?client=${client.id}`} variant="secondary" icon={<ClipboardCheck className="size-4" aria-hidden />}>
+              Review eligibility
+            </ButtonLink>
             {canEdit && !client.archived && (
               <ButtonLink href={`/customer-databases/import?client=${client.id}`} icon={<Upload className="size-4" aria-hidden />}>
                 Upload database
@@ -171,7 +174,7 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
             className="py-10"
             icon={<Users className="size-6" />}
             title={filtered ? "No contacts match" : "No contacts yet"}
-            description={filtered ? "Try a different search or clear the filters." : "Upload this client's customer CSV to start."}
+            description={filtered ? "Try a different search or clear the filters." : "Upload this client's customer list (CSV or Excel) to start."}
             action={!filtered && canEdit && !client.archived ? <ButtonLink href={`/customer-databases/import?client=${client.id}`} icon={<Upload className="size-4" aria-hidden />}>Upload database</ButtonLink> : undefined}
           />
         ) : (
@@ -181,8 +184,8 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
                 <li key={c.id}>
                   <Link href={`/customer-databases/contacts/${c.id}`} className="flex items-start justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-canvas/70 sm:px-5">
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-navy">{[c.first_name, c.last_name].filter(Boolean).join(" ") || c.email}</p>
-                      <p className="truncate text-sm text-muted">{c.email}</p>
+                      <p className="truncate font-semibold text-navy">{[c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || c.phone || "Name not recorded"}</p>
+                      <p className="truncate text-sm text-muted">{c.email ?? (c.phone ? `${c.phone} · no email` : "No email")}</p>
                       <p className="mt-1 text-xs text-muted">
                         {c.previous_service ?? "No service recorded"} · Last purchase {c.last_purchase_date ? formatDate(c.last_purchase_date) : "unknown"}
                       </p>
@@ -214,7 +217,7 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
                         <Link href={`/customer-databases/contacts/${c.id}`} className="block truncate font-semibold text-navy hover:text-brand">
                           {[c.first_name, c.last_name].filter(Boolean).join(" ") || "Name not recorded"}
                         </Link>
-                        <span className="block truncate text-xs text-muted">{c.email}{c.customer_reference ? ` · ${c.customer_reference}` : ""}</span>
+                        <span className="block truncate text-xs text-muted">{c.email ?? (c.phone ? `${c.phone} · no email` : "No email")}{c.customer_reference ? ` · ${c.customer_reference}` : ""}</span>
                       </td>
                       <td className="max-w-56 truncate px-3 py-3 text-ink">{c.previous_service ?? <span className="text-muted">—</span>}</td>
                       <td className="px-3 py-3 whitespace-nowrap text-ink">{c.last_purchase_date ? formatDate(c.last_purchase_date) : <span className="text-muted">Unknown</span>}</td>
@@ -234,7 +237,7 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
       </Card>
 
       <Card>
-        <CardHeader title="Import history" description="Every CSV import for this client" icon={<History className="size-[18px]" />} />
+        <CardHeader title="Import history" description="Every import for this client" icon={<History className="size-[18px]" />} />
         {imports.length === 0 ? (
           <p className="px-5 py-6 text-sm text-muted sm:px-6">No imports yet.</p>
         ) : (

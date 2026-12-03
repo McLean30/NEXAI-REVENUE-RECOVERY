@@ -157,6 +157,16 @@ describe("staged import actions", () => {
   });
 });
 
+describe("adding an email to a phone-only contact", () => {
+  it("validates and only ever fills a blank email", async () => {
+    state.access = staff("operator");
+    expect(await actions.addContactEmailAction(ID, "not an email")).toMatchObject({ ok: false, code: "invalid" });
+    expect(state.calls).toHaveLength(0);
+    expect(await actions.addContactEmailAction(ID, " New@Example.TEST ")).toEqual({ ok: true, data: undefined });
+    expect(state.calls.find((c) => c.kind === "update")?.args).toEqual({ email: "new@example.test" });
+  });
+});
+
 describe("bulk eligibility review actions", () => {
   it("allow any staff member to preview but only the owner to apply", async () => {
     state.access = staff("operator");

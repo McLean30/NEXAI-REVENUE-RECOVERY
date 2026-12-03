@@ -13,15 +13,16 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { EligibilityBadge } from "./eligibility-badge";
 import {
-  ELIGIBILITY_LABELS, ELIGIBILITY_STATUSES, PERMISSION_BASES, PERMISSION_BASIS_LABELS, SUPPRESSION_REASONS,
-  SUPPRESSION_REASON_LABELS, verificationProblems, type EffectiveEligibility, type EligibilityStatus, type PermissionBasis,
-  type SuppressionReason,
+  ELIGIBILITY_LABELS, ELIGIBILITY_STATUSES, LAWFUL_BASES, LAWFUL_BASIS_LABELS, PERMISSION_BASES, PERMISSION_BASIS_LABELS,
+  SUBSCRIBER_TYPES, SUBSCRIBER_TYPE_LABELS, SUPPRESSION_REASONS, SUPPRESSION_REASON_LABELS, verificationProblems,
+  type EffectiveEligibility, type EligibilityStatus, type LawfulBasis, type PermissionBasis, type SubscriberType, type SuppressionReason,
 } from "@/lib/contacts/eligibility";
+import { BULK_ACTION_LABELS, ROUTE_INFO, type BulkAction, type Route } from "@/lib/contacts/bulk-review";
 import {
-  addSuppressionAction, liftSuppressionAction, recordContactHistoryAction, updateContactDetailsAction,
+  addContactEmailAction, addSuppressionAction, liftSuppressionAction, recordContactHistoryAction, updateContactDetailsAction,
   updateEligibilityAction, updateFollowupsAction, type ActionResult,
 } from "@/lib/actions/contacts";
-import type { ContactEvent, ContactRecord, SuppressionRecord } from "@/lib/contacts/types";
+import type { ContactEvent, ContactRecord, EligibilityBatchRecord, SuppressionRecord } from "@/lib/contacts/types";
 import { formatDate, formatDateTime } from "@/lib/format";
 
 interface Props {
@@ -31,6 +32,7 @@ interface Props {
   activeSuppression: SuppressionRecord | null;
   events: ContactEvent[];
   importFileName: string | null;
+  batches: Record<string, EligibilityBatchRecord>;
   canEdit: boolean;
   isAdmin: boolean;
 }
@@ -64,10 +66,10 @@ export function ContactWorkspace(props: Props) {
     <>
       <header className="mb-6 flex flex-col gap-4 sm:mb-8 md:flex-row md:items-center md:justify-between">
         <div className="min-w-0">
-          <h1 className="truncate text-2xl font-bold text-navy sm:text-[28px]">{name || c.email}</h1>
+          <h1 className="truncate text-2xl font-bold text-navy sm:text-[28px]">{name || c.email || c.phone || "Name not recorded"}</h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted">
             <EligibilityBadge value={effective} />
-            <span className="break-all">{c.email}</span>
+            <span className="break-all">{c.email ?? (c.phone ? `${c.phone} · no email address` : "No email address")}</span>
             <span aria-hidden>·</span>
             <Link href={`/clients/${c.client_id}`} className="inline-flex items-center gap-1 font-semibold text-brand hover:underline">
               <Building2 className="size-3.5" aria-hidden /> {props.clientName}
@@ -79,8 +81,11 @@ export function ContactWorkspace(props: Props) {
       <div className="grid gap-6 xl:grid-cols-3">
         <div className="min-w-0 space-y-6 xl:col-span-2">
           <DetailsCard contact={c} canEdit={canEdit} onSave={(d) => run(updateContactDetailsAction(c.id, d), "Customer details saved")} />
+          {!c.email && canEdit && <AddEmailCard onSave={(email) => run(addContactEmailAction(c.id, email), "Email address added")} />}
           <EligibilityCard
             contact={c}
+            latest={latestEligibility(props.events)}
+            batches={props.batches}
             suppressed={Boolean(activeSuppression)}
             canEdit={canEdit}
             isAdmin={isAdmin}
@@ -92,7 +97,7 @@ export function ContactWorkspace(props: Props) {
             onFollowups={(f) => run(updateFollowupsAction(c.id, f), "Follow-up settings saved")}
             onRecord={(h) => run(recordContactHistoryAction(c.id, h), "History entry recorded")}
           />
-          <Timeline events={props.events} />
+          <Timeline events={props.events} batches={props.batches} />
         </div>
         <div className="min-w-0 space-y-6">
           <SuppressionCard
@@ -105,7 +110,8 @@ export function ContactWorkspace(props: Props) {
             <CardBody className="space-y-2 text-sm">
               {c.first_import_id ? (
                 <p>
-                  Added by import of <strong className="text-navy">{props.importFileName ?? "a CSV file"}</strong>.{" "}
+                  Added by import of <strong className="text-navy">{props.importFileName ?? "a file"}</strong>
+                  {c.first_import_row ? <> (row {c.first_import_row})</> : null}.{" "}
                   <Link href={`/customer-databases/imports/${c.first_import_id}`} className="font-semibold text-brand hover:underline">View import</Link>
                 </p>
               ) : (
@@ -163,7 +169,7 @@ function DetailsCard({ contact: c, canEdit, onSave }: { contact: ContactRecord; 
       <CardBody>
         {editing ? (
           <form onSubmit={submit} className="grid gap-4 md:grid-cols-2">
-            <p className="text-xs text-muted md:col-span-2">The email address and client can&apos;t be changed. To use a different email, add a new contact.</p>
+            <p className="text-xs text-muted md:col-span-2">The email address and client can&apos;t be changed here. To use a different email, add a new contact.</p>
             {fields.map(([k, label, max]) => (
               <Field key={k} id={`${id}-${k}`} label={label}>
                 <Input id={`${id}-${k}`} name={k} defaultValue={(c[k] as string | null) ?? ""} maxLength={max} />
@@ -197,10 +203,43 @@ function DetailsCard({ contact: c, canEdit, onSave }: { contact: ContactRecord; 
   );
 }
 
+function AddEmailCard({ onSave }: { onSave: (email: string) => Promise<boolean> }) {
+  const id = useId();
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card>
+      <CardHeader title="No email address" description="This customer was imported with a telephone number only" icon={<Ban className="size-[18px]" />} />
+      <CardBody>
+        <form
+          className="flex flex-col gap-3 sm:flex-row sm:items-end"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            const ok = await onSave(email);
+            setBusy(false);
+            if (ok) setEmail("");
+          }}
+        >
+          <Field id={`${id}-email`} label="Add an email address" hint="Once added it can't be changed, so check it carefully. Adding one doesn't make the contact eligible." className="flex-1">
+            <Input id={`${id}-email`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} autoComplete="off" required />
+          </Field>
+          <Button type="submit" loading={busy}>Add email</Button>
+        </form>
+      </CardBody>
+    </Card>
+  );
+}
+
 /* ----------------------------------------------------------- eligibility */
 
-function EligibilityCard({ contact: c, suppressed, canEdit, isAdmin, onSave }: {
-  contact: ContactRecord; suppressed: boolean; canEdit: boolean; isAdmin: boolean; onSave: (e: Record<string, unknown>) => Promise<boolean>;
+function latestEligibility(events: ContactEvent[]): ContactEvent | null {
+  return events.find((e) => e.event_type === "eligibility_changed") ?? null;
+}
+
+function EligibilityCard({ contact: c, latest, batches, suppressed, canEdit, isAdmin, onSave }: {
+  contact: ContactRecord; latest: ContactEvent | null; batches: Record<string, EligibilityBatchRecord>; suppressed: boolean; canEdit: boolean;
+  isAdmin: boolean; onSave: (e: Record<string, unknown>) => Promise<boolean>;
 }) {
   const id = useId();
   const [editing, setEditing] = useState(false);
@@ -216,6 +255,10 @@ function EligibilityCard({ contact: c, suppressed, canEdit, isAdmin, onSave }: {
     opt_out_exercised: tri(c.opt_out_exercised),
     similar_products: tri(c.similar_products),
     eligibility_notes: c.eligibility_notes ?? "",
+    subscriber_type: (c.subscriber_type ?? "unknown") as SubscriberType,
+    lawful_basis: (c.lawful_basis ?? "not_recorded") as LawfulBasis,
+    evidence_date: c.evidence_date ?? "",
+    permission_scope: c.permission_scope ?? "",
   });
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const evidence = {
@@ -229,8 +272,13 @@ function EligibilityCard({ contact: c, suppressed, canEdit, isAdmin, onSave }: {
     opt_out_exercised: fromTri(form.opt_out_exercised),
     similar_products: fromTri(form.similar_products),
     eligibility_notes: form.eligibility_notes || null,
+    subscriber_type: form.subscriber_type,
+    lawful_basis: form.lawful_basis,
+    evidence_date: form.evidence_date || null,
+    permission_scope: form.permission_scope || null,
   };
-  const problems = verificationProblems(evidence, { suppressed, isAdmin });
+  const problems = verificationProblems(evidence, { suppressed, isAdmin, hasEmail: Boolean(c.email) });
+  const batch = latest?.details?.batch_id ? batches[String(latest.details.batch_id)] : undefined;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -271,6 +319,16 @@ function EligibilityCard({ contact: c, suppressed, canEdit, isAdmin, onSave }: {
                 {PERMISSION_BASES.map((b) => <option key={b} value={b}>{PERMISSION_BASIS_LABELS[b]}</option>)}
               </Select>
             </Field>
+            <Field id={`${id}-sub`} label="Subscriber type (PECR)" hint="If unsure, leave as not known: they are treated as an individual.">
+              <Select id={`${id}-sub`} value={form.subscriber_type} onChange={set("subscriber_type")}>
+                {SUBSCRIBER_TYPES.map((t) => <option key={t} value={t}>{SUBSCRIBER_TYPE_LABELS[t]}</option>)}
+              </Select>
+            </Field>
+            <Field id={`${id}-lb`} label="Lawful basis (UK GDPR)">
+              <Select id={`${id}-lb`} value={form.lawful_basis} onChange={set("lawful_basis")}>
+                {LAWFUL_BASES.map((b) => <option key={b} value={b}>{LAWFUL_BASIS_LABELS[b]}</option>)}
+              </Select>
+            </Field>
             <Field id={`${id}-cd`} label="Consent date">
               <Input id={`${id}-cd`} type="date" value={form.consent_date} onChange={set("consent_date")} max={new Date().toISOString().slice(0, 10)} />
             </Field>
@@ -279,6 +337,12 @@ function EligibilityCard({ contact: c, suppressed, canEdit, isAdmin, onSave }: {
             </Field>
             <Field id={`${id}-er`} label="Evidence reference">
               <Input id={`${id}-er`} value={form.evidence_reference} onChange={set("evidence_reference")} maxLength={300} placeholder="e.g. Form export 2024-03, invoice INV-1042" />
+            </Field>
+            <Field id={`${id}-ed`} label="Date of the evidence">
+              <Input id={`${id}-ed`} type="date" value={form.evidence_date} onChange={set("evidence_date")} max={new Date().toISOString().slice(0, 10)} />
+            </Field>
+            <Field id={`${id}-ps`} label="What the permission covers">
+              <Input id={`${id}-ps`} value={form.permission_scope} onChange={set("permission_scope")} maxLength={500} placeholder="e.g. Emails about boiler servicing" />
             </Field>
             <Field id={`${id}-mp`} label="Marketing preference">
               <Input id={`${id}-mp`} value={form.marketing_preference} onChange={set("marketing_preference")} maxLength={300} />
@@ -304,9 +368,29 @@ function EligibilityCard({ contact: c, suppressed, canEdit, isAdmin, onSave }: {
             </div>
           </form>
         ) : (
+          <>
+          {latest && (
+            <div className="mb-4 rounded-xl border border-line bg-canvas p-3.5 text-sm">
+              <p className="font-semibold text-navy">
+                {latest.details?.mode === "batch" ? "Set by a bulk review" : "Set individually"} · {latest.actor_name ?? "System"} · {formatDateTime(latest.occurred_at)}
+              </p>
+              <p className="mt-0.5 text-muted">{latest.summary}</p>
+              {batch && (
+                <p className="mt-1 text-xs text-muted">
+                  {BULK_ACTION_LABELS[batch.action as BulkAction]?.title ?? batch.action}
+                  {batch.route ? ` · ${ROUTE_INFO[batch.route as Route]?.title ?? batch.route}` : ""} · {batch.applied_count} contacts in the same review.{" "}
+                  <Link href={`/customer-databases/review?client=${c.client_id}`} className="font-semibold text-brand hover:underline">Review history</Link>
+                </p>
+              )}
+            </div>
+          )}
           <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
             <Item label="Status" value={ELIGIBILITY_LABELS[c.eligibility_status]} />
             <Item label="Permission basis" value={PERMISSION_BASIS_LABELS[c.permission_basis]} />
+            <Item label="Subscriber type" value={SUBSCRIBER_TYPE_LABELS[c.subscriber_type ?? "unknown"]} />
+            <Item label="Lawful basis" value={LAWFUL_BASIS_LABELS[c.lawful_basis ?? "not_recorded"]} />
+            <Item label="Evidence date" value={c.evidence_date ? formatDate(c.evidence_date) : null} />
+            <Item label="Permission covers" value={c.permission_scope} />
             <Item label="Consent date" value={c.consent_date ? formatDate(c.consent_date) : null} />
             <Item label="Consent / collection source" value={c.consent_source} />
             <Item label="Evidence reference" value={c.evidence_reference} />
@@ -318,6 +402,7 @@ function EligibilityCard({ contact: c, suppressed, canEdit, isAdmin, onSave }: {
             <Item label="Provider-policy check" value={c.provider_policy_verified_at ? formatDateTime(c.provider_policy_verified_at) : null} empty="Not yet performed (required before any sending)" />
             <div className="sm:col-span-2"><Item label="Review notes" value={c.eligibility_notes} empty="None" /></div>
           </dl>
+          </>
         )}
       </CardBody>
     </Card>
@@ -360,7 +445,10 @@ function SuppressionCard(props: Props & { onSuppress: (s: { reason: SuppressionR
           <p className="text-muted">Not suppressed.</p>
         )}
 
-        {canEdit && !activeSuppression && (
+        {!props.contact.email && (
+          <p className="text-muted">Suppressions work by email address. This contact has no email, so can never be emailed or added to an audience.</p>
+        )}
+        {canEdit && !activeSuppression && props.contact.email && (
           <form
             className="space-y-3"
             onSubmit={async (e) => {
@@ -516,7 +604,25 @@ function HistoryCard({ contact: c, canEdit, onFollowups, onRecord }: {
   );
 }
 
-function Timeline({ events }: { events: ContactEvent[] }) {
+const EVIDENCE_LABELS: Record<string, string> = {
+  basis: "Permission basis", lawful_basis: "Lawful basis", subscriber_type: "Subscriber type", source: "Evidence held at",
+  reference: "Evidence reference", consent_date: "Consent date", evidence_date: "Evidence date", scope: "Permission covers", notes: "Notes",
+};
+
+function EvidenceList({ value }: { value: unknown }) {
+  if (!value || typeof value !== "object") return null;
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== null && v !== "" && v !== undefined);
+  if (!entries.length) return <p className="text-xs text-muted">Nothing recorded.</p>;
+  return (
+    <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+      {entries.map(([k, v]) => (
+        <div key={k} className="min-w-0"><dt className="inline text-muted">{EVIDENCE_LABELS[k] ?? k}: </dt><dd className="inline break-words text-navy">{String(v).replaceAll("_", " ")}</dd></div>
+      ))}
+    </dl>
+  );
+}
+
+function Timeline({ events, batches }: { events: ContactEvent[]; batches: Record<string, EligibilityBatchRecord> }) {
   return (
     <Card>
       <CardHeader title="Contact history" description="Every change to this record is logged" icon={<History className="size-[18px]" />} />
@@ -528,8 +634,28 @@ function Timeline({ events }: { events: ContactEvent[] }) {
             <li key={e.id} className="flex gap-3 px-5 py-3 sm:px-6">
               <NotebookPen className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden />
               <div className="min-w-0 text-sm">
-                <p className="text-navy">{e.summary}{e.campaign_reference ? ` · ${e.campaign_reference}` : ""}</p>
+                <p className="text-navy">
+                  {e.summary}{e.campaign_reference ? ` · ${e.campaign_reference}` : ""}
+                  {e.details?.mode === "batch" && <span className="ml-2 rounded bg-brand-50 px-1.5 py-0.5 text-xs font-semibold text-brand-700">Bulk review</span>}
+                </p>
                 <p className="text-xs text-muted">{e.actor_name ?? "System"} · {formatDateTime(e.occurred_at)} · {e.source}</p>
+                {e.event_type === "eligibility_changed" && e.details?.evidence ? (
+                  <details className="mt-1.5">
+                    <summary className="min-h-8 cursor-pointer py-1 text-xs font-medium text-brand-700">Evidence at the time</summary>
+                    <div className="space-y-2 rounded-lg bg-canvas p-2.5">
+                      <EvidenceList value={e.details.evidence} />
+                      {e.details.batch_id && batches[String(e.details.batch_id)]?.limitations ? (
+                        <p className="text-xs text-muted">Known limitations: {batches[String(e.details.batch_id)].limitations}</p>
+                      ) : null}
+                      {e.details.previous ? (
+                        <details>
+                          <summary className="cursor-pointer text-xs text-muted">Before this change</summary>
+                          <EvidenceList value={e.details.previous} />
+                        </details>
+                      ) : null}
+                    </div>
+                  </details>
+                ) : null}
               </div>
             </li>
           ))}
