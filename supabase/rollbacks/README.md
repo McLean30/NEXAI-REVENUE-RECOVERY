@@ -4,6 +4,9 @@ Manual rollbacks for the live-mode migrations. They are **not** migrations: the
 Supabase CLI never runs this folder. Run one only after deciding to undo a
 migration, in the Supabase SQL Editor, in this order:
 
+0000. `20261206120000_nrr_security_hardening.rollback.sql` (Phase 5; privileges
+   only, no data. Re-opens anonymous EXECUTE on `nrr_session_check` and
+   `nrr_capture_inbound_reply`, so use it only if the hardening breaks sign-in.)
 000. `20261205120000_nrr_reply_attribution.rollback.sql` (Phase 4; run first. It
    refuses to run once lead actions, captured inbound messages, customer or
    campaign links on replies or sales, or Phase 4 audit entries exist. It

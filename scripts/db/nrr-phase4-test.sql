@@ -220,6 +220,10 @@ begin
   execute 'reset role';
 
   -- ---------------------------------------------------------------- inbound capture (disabled by default)
+  -- Phase 5 revokes EXECUTE while replies are paused; these checks exercise the
+  -- function as it behaves after the documented activation step (re-grant to anon).
+  -- The grant is rolled back with every other fixture.
+  execute 'grant execute on function public.nrr_capture_inbound_reply(text, jsonb) to anon';
   -- 24. Out of the box, capture is refused even to a caller with no secret configured.
   perform set_config('request.jwt.claim.sub', '', true);
   execute 'set local role anon';

@@ -20,6 +20,10 @@ grant usage on schema public to anon, authenticated, service_role;
 -- Mirror Supabase's default privileges: API roles get table grants; RLS decides rows.
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+-- Supabase also grants EXECUTE on new public functions to the API roles (verified on the
+-- live project's pg_default_acl). A migration must REVOKE from anon explicitly; revoking
+-- from PUBLIC alone is not enough.
+alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 
 -- Sessions and JWT claims (used by the owner-access migration).
 create table if not exists auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz default now());
