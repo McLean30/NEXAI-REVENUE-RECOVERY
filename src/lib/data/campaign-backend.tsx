@@ -58,7 +58,11 @@ export function createDemoCampaignBackend(segments: SegmentFacts[], database: Da
     getSnapshot: listDrafts,
     getServerSnapshot: () => NO_DRAFTS,
     async saveContent(draft, content) {
-      saveDraft({ ...draft, ...content, campaignName: content.campaignName.trim().slice(0, 200), preparation: null });
+      const changed = (Object.keys(content) as (keyof CampaignContent)[]).some((k) => content[k] !== draft[k]);
+      saveDraft({
+        ...draft, ...content, campaignName: content.campaignName.trim().slice(0, 200), preparation: null,
+        editedAt: changed ? new Date().toISOString() : (draft.editedAt ?? null),
+      });
     },
     async discard(draft) {
       deleteDraft(draft.id);

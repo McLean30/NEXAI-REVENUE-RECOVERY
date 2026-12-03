@@ -35,6 +35,11 @@ export interface DemoCampaignDraft {
   ctaUrl: string | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * When a person last saved changed content. null = tracked and never edited;
+   * undefined = not tracked (older demo drafts, or the live column isn't there yet).
+   */
+  editedAt?: string | null;
   source: { nrr02CompletedAt: string; nrr02DurationMs: number; responseFields: string[] };
   /** Latest NRR 03 TEST-MODE preparation result for this exact content (cleared when the content changes). */
   preparation?: PreparationRecord | null;

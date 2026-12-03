@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   AlertTriangle, ArrowLeft, CalendarDays, ClipboardCheck, FileText, HardDrive, Mail, MailPlus, MousePointerClick, PenLine,
-  Save, ShieldAlert, Sparkles, Trash2, Type, UserRound, Workflow, X,
+  Save, ShieldAlert, Smartphone, Sparkles, Trash2, Type, Workflow, X,
 } from "lucide-react";
 import { Badge, type Tone } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -16,8 +16,10 @@ import { EmptyState } from "@/components/ui/misc";
 import { useToast } from "@/components/ui/toast";
 import type { DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
 import { CampaignBackendProvider, useCampaignBackend, type CampaignBackend } from "@/lib/data/campaign-backend";
-import { reviewFlags } from "@/lib/campaigns/review-checks";
-import { BREVO_FIRSTNAME_TOKEN, containsBrevoToken, previewPersonalisation } from "@/lib/campaigns/personalisation";
+import { issueCount, reviewFlags, unresolvedPlaceholders, wordCount, SEVERITY_LABELS, MAX_SUBJECT_CHARS, MAX_WORDS, type FlagSeverity, type ReviewFlag } from "@/lib/campaigns/review-checks";
+import { campaignWorkflow } from "@/lib/campaigns/workflow-status";
+import { CampaignProgress } from "./campaign-progress";
+import { BREVO_FIRSTNAME_TOKEN, containsBrevoToken, previewPersonalisation, withoutApprovedTokens } from "@/lib/campaigns/personalisation";
 import { formatDateTime } from "@/lib/format";
 import type { DatabaseFacts, SegmentFacts } from "@/lib/campaigns/preparation";
 import { BrevoPreparation } from "./brevo-preparation";
@@ -164,6 +166,8 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
   const ids = { name: useId(), subject: useId(), email: useId(), follow: useId(), cta: useId() };
   const dirty = JSON.stringify(w) !== JSON.stringify(pickWorking(draft));
   const flags = useMemo(() => reviewFlags(w, { approvedOffer: draft.approvedOffer, ctaUrl: draft.ctaUrl, businessName: draft.clientName }), [w, draft.approvedOffer, draft.ctaUrl, draft.clientName]);
+  const issues = issueCount(flags);
+  const workflow = campaignWorkflow(draft, { dirty, issues, live });
   const set = (k: keyof Working) => (e: { target: { value: string } }) => setW((cur) => ({ ...cur, [k]: e.target.value }));
 
   useEffect(() => {
@@ -220,6 +224,8 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
         {dirty && <p className="mt-3 text-xs font-semibold text-[#8a4b00]">You have unsaved changes.</p>}
       </Card>
 
+      <CampaignProgress steps={workflow.steps} badges={workflow.badges} />
+
       {/* A. Overview */}
       <Section title="Campaign overview" icon={<ClipboardCheck className="size-4" />} testId="section-overview">
         <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
@@ -241,26 +247,46 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
           <Item label="Last saved">{formatDateTime(draft.updatedAt)}</Item>
           {draft.approvedOffer && <Item label="Approved offer">{draft.approvedOffer}</Item>}
           {draft.ctaUrl && <Item label="Booking page">{draft.ctaUrl}</Item>}
+          <Item label="Your edits" full>
+            <span data-testid="edits-protected">New AI runs always create a separate draft, so they never replace changes you&rsquo;ve saved here.</span>
+          </Item>
         </dl>
       </Section>
 
       {/* B. Subject lines */}
-      <Section title="Subject lines" icon={<Type className="size-4" />} testId="section-subjects">
-        <fieldset disabled={!editing} className="space-y-2">
+      <Section title="Subject line" icon={<Type className="size-4" />} testId="section-subjects">
+        <p className="mb-3 text-sm text-muted">
+          {editing ? "Compare the suggestions, pick one, then adjust the wording if you like." : "The AI suggested these. Choose Edit draft to pick a different one or change the wording."}
+        </p>
+        {draft.subjectLines.length === 0 && <p className="mb-2 text-sm text-muted" data-testid="no-subject-suggestions">The AI returned no subject suggestions. Write one below.</p>}
+        <fieldset disabled={!editing} className="grid gap-2 md:grid-cols-3">
           <legend className="sr-only">Choose a subject line</legend>
           {draft.subjectLines.map((s, i) => (
-            <label key={i} className={cn("flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm", w.subject === s ? "border-brand/40 bg-ice/60" : "border-line", !editing && "cursor-default")}>
-              <input type="radio" name={`subject-${draft.id}`} className="mt-0.5 accent-[var(--color-brand)]" checked={w.subject === s} onChange={() => setW((cur) => ({ ...cur, subject: s }))} />
-              <span className="[overflow-wrap:anywhere]">{s}</span>
-            </label>
+            <SubjectOption
+              key={i}
+              index={i}
+              name={`subject-${draft.id}`}
+              text={s}
+              checked={w.subject === s}
+              editing={editing}
+              onSelect={() => setW((cur) => ({ ...cur, subject: s }))}
+            />
           ))}
         </fieldset>
-        <div className="mt-3">
-          <label htmlFor={ids.subject} className="text-sm font-semibold text-navy">Chosen subject line</label>
+        <div className="mt-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <label htmlFor={ids.subject} className="text-sm font-semibold text-navy">Chosen subject line</label>
+            <span className={cn("text-xs tabular-nums", w.subject.trim().length > MAX_SUBJECT_CHARS ? "font-semibold text-[#8a4b00]" : "text-muted")} data-testid="subject-count">
+              {w.subject.trim().length}/{MAX_SUBJECT_CHARS} characters
+            </span>
+          </div>
           {editing ? (
             <Input id={ids.subject} className="mt-1.5" value={w.subject} maxLength={200} onChange={set("subject")} />
           ) : (
             <p id={ids.subject} className="mt-1 text-sm text-ink [overflow-wrap:anywhere]" data-testid="chosen-subject">{draft.subject || "None chosen"}</p>
+          )}
+          {w.subject.trim() && !draft.subjectLines.includes(w.subject) && (
+            <p className="mt-1.5 text-xs text-muted" data-testid="subject-own-wording">Your own wording (not one of the AI suggestions).</p>
           )}
         </div>
       </Section>
@@ -268,18 +294,18 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
       {/* C, D */}
       <div className="grid gap-5 xl:grid-cols-2">
         <Section title="Main email" icon={<Mail className="size-4" />} testId="section-email">
-          <EditableText id={ids.email} label="Main email" editing={editing} value={w.emailBody} onChange={set("emailBody")} rows={16} />
+          <EditableText id={ids.email} label="Main email" editing={editing} value={w.emailBody} onChange={set("emailBody")} rows={16} maxWords={MAX_WORDS["Main email"]} />
         </Section>
         <Section title="Follow-up email (optional)" icon={<MailPlus className="size-4" />} testId="section-followup">
           {!editing && !w.followUpEmail ? (
             <p className="text-sm text-muted">No follow-up email was suggested.</p>
           ) : (
-            <EditableText id={ids.follow} label="Follow-up email" editing={editing} value={w.followUpEmail} onChange={set("followUpEmail")} rows={12} />
+            <EditableText id={ids.follow} label="Follow-up email" editing={editing} value={w.followUpEmail} onChange={set("followUpEmail")} rows={12} maxWords={MAX_WORDS["Follow-up email"]} />
           )}
         </Section>
       </div>
 
-      <PersonalisedPreview emailBody={w.emailBody} followUpEmail={w.followUpEmail} />
+      <PersonalisedPreview emailBody={w.emailBody} followUpEmail={w.followUpEmail} subject={w.subject} callToAction={w.callToAction} sender={draft.clientName} />
 
       {/* E. CTA */}
       <Section title="Call to action" icon={<MousePointerClick className="size-4" />} testId="section-cta">
@@ -300,15 +326,17 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
           {draft.warnings.length === 0 && <li className="text-sm text-muted">The AI returned no additional warnings.</li>}
         </ul>
         <h4 className="mt-5 text-sm font-bold text-navy">Automatic copy checks</h4>
-        <p className="text-xs text-muted">These flag things to review. They never change the text.</p>
-        {flags.length === 0 ? (
+        <p className="text-xs text-muted">These point out things to look at. They never change your text or approve anything, and style suggestions never block anything.</p>
+        {issues === 0 ? (
           <p className="mt-2 text-sm text-teal-700" data-testid="review-flags-none">No issues found by the automatic checks. A person still needs to review the copy.</p>
         ) : (
-          <ul className="mt-2 space-y-1.5" data-testid="review-flags">
-            {flags.map((f, i) => (
-              <li key={i} className="rounded-lg bg-[#fff6e5] px-3 py-2 text-sm text-[#6b3a00]"><strong>{f.part}:</strong> {f.message}</li>
-            ))}
-          </ul>
+          <FlagGroups flags={flags.filter((f) => f.severity !== "tip")} testId="review-flags" />
+        )}
+        {flags.some((f) => f.severity === "tip") && (
+          <div className="mt-4">
+            <h5 className="text-xs font-bold tracking-wide text-muted uppercase">Style suggestions</h5>
+            <FlagGroups flags={flags.filter((f) => f.severity === "tip")} testId="review-tips" />
+          </div>
         )}
       </Section>
 
@@ -316,7 +344,7 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
         draft={draft}
         editing={editing}
         dirty={dirty}
-        flagCount={flags.length}
+        flagCount={issues}
         segments={segments}
         database={database}
         onBackToEditing={() => {
@@ -381,11 +409,85 @@ function Item({ label, children, full }: { label: string; children: ReactNode; f
   );
 }
 
-function EditableText({ id, label, editing, value, onChange, rows }: { id: string; label: string; editing: boolean; value: string; onChange: (e: { target: { value: string } }) => void; rows: number }) {
+function EditableText({ id, label, editing, value, onChange, rows, maxWords }: {
+  id: string; label: string; editing: boolean; value: string; onChange: (e: { target: { value: string } }) => void; rows: number; maxWords: number;
+}) {
+  const words = wordCount(withoutApprovedTokens(value));
+  const counter = (
+    <p className={cn("mt-1.5 text-xs tabular-nums", words > maxWords ? "font-semibold text-[#8a4b00]" : "text-muted")} data-testid={`${id}-words`}>
+      {words} word{words === 1 ? "" : "s"} · aim for under {maxWords}
+    </p>
+  );
   return editing ? (
-    <Textarea id={id} aria-label={label} value={value} onChange={onChange} rows={rows} maxLength={10_000} className="font-[inherit] leading-relaxed" />
+    <>
+      <Textarea id={id} aria-label={label} value={value} onChange={onChange} rows={rows} maxLength={10_000} className="font-[inherit] leading-relaxed" />
+      {counter}
+    </>
   ) : (
-    <EmailText text={value} className="rounded-lg bg-canvas/70 p-3" />
+    <>
+      <EmailText text={value} className="rounded-lg bg-canvas/70 p-3" />
+      {counter}
+    </>
+  );
+}
+
+const subjectTone = (n: number) => (n === 0 ? "bg-line" : n <= 50 ? "bg-teal" : n <= MAX_SUBJECT_CHARS ? "bg-[#e69100]" : "bg-[#d64545]");
+
+/** One AI subject suggestion as a comparable card: text, length and any checks for it alone. */
+function SubjectOption({ index, name, text, checked, editing, onSelect }: {
+  index: number; name: string; text: string; checked: boolean; editing: boolean; onSelect: () => void;
+}) {
+  const len = text.trim().length;
+  const own = reviewFlags({ subject: text, emailBody: "", followUpEmail: "", callToAction: "" }, { approvedOffer: null, ctaUrl: null })
+    .filter((f) => f.part === "Subject line" && f.code !== "empty_subject");
+  return (
+    <label
+      className={cn(
+        "flex min-w-0 cursor-pointer flex-col gap-2 rounded-xl border p-3 text-sm transition-colors",
+        checked ? "border-brand bg-ice/60 ring-1 ring-brand/30" : "border-line hover:bg-canvas/60",
+        !editing && "cursor-default hover:bg-transparent",
+      )}
+      data-testid={`subject-option-${index}`}
+    >
+      <span className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2 text-xs font-bold text-muted">
+          <input type="radio" name={name} aria-label={text} className="accent-[var(--color-brand)]" checked={checked} onChange={onSelect} />
+          Option {index + 1}
+        </span>
+        {checked && <Badge tone="blue" dot={false}>Selected</Badge>}
+      </span>
+      <span className="font-semibold text-navy [overflow-wrap:anywhere]">{text}</span>
+      <span className="mt-auto space-y-1">
+        <span className="block h-1.5 overflow-hidden rounded-full bg-canvas" aria-hidden>
+          <span className={cn("block h-full rounded-full", subjectTone(len))} style={{ width: `${Math.min(100, (len / MAX_SUBJECT_CHARS) * 100)}%` }} />
+        </span>
+        <span className="block text-xs text-muted tabular-nums">{len} characters{len > MAX_SUBJECT_CHARS ? " · may be cut off on phones" : ""}</span>
+        {own.map((f) => <span key={f.code} className="block text-xs text-[#8a4b00]">{f.severity === "tip" ? "Tip" : SEVERITY_LABELS[f.severity]}: {f.message}</span>)}
+      </span>
+    </label>
+  );
+}
+
+const SEVERITY_STYLE: Record<FlagSeverity, string> = {
+  fix: "border-[#f6cbc7] bg-[#fdeeee] text-[#7f1d16]",
+  review: "border-[#fbdca4] bg-[#fff6e5] text-[#6b3a00]",
+  tip: "border-line bg-canvas/70 text-ink",
+};
+
+function FlagGroups({ flags, testId }: { flags: ReviewFlag[]; testId: string }) {
+  const order: FlagSeverity[] = ["fix", "review", "tip"];
+  return (
+    <ul className="mt-2 space-y-1.5" data-testid={testId}>
+      {order.flatMap((sev) => flags.filter((f) => f.severity === sev)).map((f, i) => (
+        <li key={i} className={cn("rounded-lg border px-3 py-2 text-sm", SEVERITY_STYLE[f.severity])} data-severity={f.severity}>
+          <span className="mb-0.5 flex flex-wrap items-center gap-x-2 text-xs font-bold tracking-wide uppercase">
+            <span>{SEVERITY_LABELS[f.severity]}</span><span aria-hidden>·</span><span>{f.part}</span>
+          </span>
+          <span className="block [overflow-wrap:anywhere]">{f.message}</span>
+          {f.suggestion && <span className="mt-1 block text-xs opacity-90"><strong>Suggestion:</strong> {f.suggestion}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -394,16 +496,22 @@ const PREVIEW_PEOPLE = [
   { id: "none", label: "Customer with no first name", firstName: null },
 ] as const;
 
-/** Display-only personalisation preview. The stored draft keeps the Brevo placeholder unchanged. */
-function PersonalisedPreview({ emailBody, followUpEmail }: { emailBody: string; followUpEmail: string }) {
+/**
+ * Display-only preview as a customer would see it on a phone. The stored draft
+ * keeps Brevo's placeholder unchanged; the exact Brevo-ready text is available below.
+ */
+function PersonalisedPreview({ emailBody, followUpEmail, subject, callToAction, sender }: {
+  emailBody: string; followUpEmail: string; subject: string; callToAction: string; sender: string;
+}) {
   const [who, setWho] = useState<(typeof PREVIEW_PEOPLE)[number]["id"]>("sarah");
   const person = PREVIEW_PEOPLE.find((p) => p.id === who)!;
   const hasToken = containsBrevoToken(emailBody) || containsBrevoToken(followUpEmail);
+  const unresolved = [...new Set([...unresolvedPlaceholders(emailBody), ...unresolvedPlaceholders(followUpEmail)])];
   return (
-    <Section title="Personalised preview (example names)" icon={<UserRound className="size-4" />} testId="section-personalised-preview">
+    <Section title="Email preview (example names)" icon={<Smartphone className="size-4" />} testId="section-personalised-preview">
       <p className="text-sm text-muted">
-        Brevo replaces <code className="rounded bg-canvas px-1 py-0.5 text-xs text-navy [overflow-wrap:anywhere]">{BREVO_FIRSTNAME_TOKEN}</code> with each
-        contact&rsquo;s first name when a campaign is sent, or &ldquo;there&rdquo; if none is recorded. This preview uses example names only; the saved
+        How the email reads on a phone. Brevo replaces <code className="rounded bg-canvas px-1 py-0.5 text-xs text-navy [overflow-wrap:anywhere]">{BREVO_FIRSTNAME_TOKEN}</code> with
+        each contact&rsquo;s first name when a campaign is sent, or &ldquo;there&rdquo; if none is recorded. This preview uses example names only; the saved
         draft keeps the placeholder unchanged.
       </p>
       <div role="radiogroup" aria-label="Preview as" className="mt-3 flex flex-wrap gap-2">
@@ -415,7 +523,7 @@ function PersonalisedPreview({ emailBody, followUpEmail }: { emailBody: string; 
             aria-checked={who === p.id}
             onClick={() => setWho(p.id)}
             className={cn(
-              "rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors",
+              "min-h-11 rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors",
               who === p.id ? "border-brand bg-ice text-brand" : "border-line text-muted hover:bg-canvas",
             )}
           >
@@ -424,18 +532,45 @@ function PersonalisedPreview({ emailBody, followUpEmail }: { emailBody: string; 
         ))}
       </div>
       {!hasToken && <p className="mt-3 text-sm text-[#8a4b00]">This draft doesn&rsquo;t use the first-name placeholder, so every contact would see the same greeting.</p>}
-      <div className="mt-3 grid gap-3 xl:grid-cols-2">
-        <div>
-          <p className="text-xs font-semibold tracking-wide text-muted uppercase">Main email · example preview</p>
-          <EmailText mode="preview" text={previewPersonalisation(emailBody, person.firstName)} className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3" testId="preview-email" />
-        </div>
+      {unresolved.length > 0 && (
+        <p className="mt-3 text-sm font-semibold text-[#7f1d16]" data-testid="preview-unresolved">
+          Unresolved placeholder{unresolved.length === 1 ? "" : "s"} {unresolved.join(", ")} would be shown to customers exactly as written. Fix before use.
+        </p>
+      )}
+      <div className="mt-4 grid gap-4 xl:grid-cols-2">
+        <PhoneFrame label="Main email" sender={sender} subject={subject}>
+          <EmailText mode="preview" text={previewPersonalisation(emailBody, person.firstName)} testId="preview-email" />
+          {callToAction.trim() && <p className="mt-3 rounded-lg bg-ice px-3 py-2 text-sm font-semibold text-brand [overflow-wrap:anywhere]" data-testid="preview-cta">{callToAction}</p>}
+        </PhoneFrame>
         {followUpEmail && (
-          <div>
-            <p className="text-xs font-semibold tracking-wide text-muted uppercase">Follow-up · example preview</p>
-            <EmailText mode="preview" text={previewPersonalisation(followUpEmail, person.firstName)} className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3" testId="preview-followup" />
-          </div>
+          <PhoneFrame label="Follow-up (sent separately, later)" sender={sender} subject={subject ? `Re: ${subject}` : ""} subjectNote="Subject shown for illustration">
+            <EmailText mode="preview" text={previewPersonalisation(followUpEmail, person.firstName)} testId="preview-followup" />
+          </PhoneFrame>
         )}
       </div>
+      <details className="mt-4 rounded-xl border border-line">
+        <summary className="flex min-h-11 cursor-pointer items-center px-4 text-sm font-semibold text-navy">Brevo-ready text (exactly as saved)</summary>
+        <div className="space-y-3 border-t border-line px-4 py-3">
+          <pre className="text-xs leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere]" data-testid="brevo-ready-email">{emailBody}</pre>
+          {followUpEmail && <pre className="border-t border-line pt-3 text-xs leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere]" data-testid="brevo-ready-followup">{followUpEmail}</pre>}
+        </div>
+      </details>
     </Section>
+  );
+}
+
+function PhoneFrame({ label, sender, subject, subjectNote, children }: { label: string; sender: string; subject: string; subjectNote?: string; children: ReactNode }) {
+  return (
+    <figure className="min-w-0">
+      <figcaption className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{label}</figcaption>
+      <div className="mx-auto w-full max-w-[400px] overflow-hidden rounded-[1.25rem] border border-line bg-surface shadow-sm">
+        <div className="border-b border-line bg-canvas/70 px-4 py-3">
+          <p className="truncate text-sm font-bold text-navy">{sender || "Your business"}</p>
+          <p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">{subject || <span className="text-muted">No subject chosen</span>}</p>
+          {subjectNote && <p className="text-[11px] text-muted">{subjectNote}</p>}
+        </div>
+        <div className="px-4 py-4">{children}</div>
+      </div>
+    </figure>
   );
 }
