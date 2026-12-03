@@ -1,0 +1,38 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+/*
+ * The proxy lets POST /api/inbound/reply through without a session only when
+ * automatic capture is explicitly enabled. Live mode with a mocked Supabase
+ * client and no session; nothing real is called.
+ */
+
+vi.mock("@/lib/config", async (orig) => ({
+  ...(await orig<typeof import("@/lib/config")>()),
+  IS_DEMO_MODE: false, IS_LIVE_MODE: true, LIVE_CONFIGURATION_MISSING: false,
+  SUPABASE_URL: "https://placeholder.supabase.test", SUPABASE_PUBLISHABLE_KEY: "placeholder",
+}));
+vi.mock("@supabase/ssr", () => ({
+  createServerClient: () => ({ auth: { getClaims: async () => ({ data: null }), signOut: async () => ({}) } }),
+}));
+
+import { NextRequest } from "next/server";
+import { proxy } from "@/proxy";
+
+const post = (path: string) => new NextRequest(`https://app.test${path}`, { method: "POST", body: "{}" });
+
+describe("proxy: inbound reply route", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("requires a session while capture is not enabled (default)", async () => {
+    vi.stubEnv("NRR_INBOUND_REPLIES_ENABLED", "");
+    expect((await proxy(post("/api/inbound/reply"))).status).toBe(401);
+  });
+
+  it("passes only that route through when enabled (the handler then checks the signature)", async () => {
+    vi.stubEnv("NRR_INBOUND_REPLIES_ENABLED", "true");
+    expect((await proxy(post("/api/inbound/reply"))).status).toBe(200);
+    expect((await proxy(post("/api/nrr04/analyse-reply"))).status).toBe(401);
+    expect((await proxy(new NextRequest("https://app.test/api/inbound/reply"))).status).toBe(401);
+  });
+});

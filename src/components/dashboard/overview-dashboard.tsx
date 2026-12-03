@@ -25,6 +25,7 @@ import { useClientData } from "@/lib/data/client-data";
 import { formatDate, formatNumber, formatPence } from "@/lib/format";
 import type { Campaign, Client, PriorityKind } from "@/lib/types/domain";
 import type { LiveOverview } from "@/lib/data/live-overview";
+import { RecoveryReportCard } from "@/components/revenue/recovery-report";
 import { cn, initials } from "@/lib/utils";
 
 const PRIORITY_ICONS: Record<PriorityKind, { icon: LucideIcon; style: string }> = {
@@ -179,6 +180,7 @@ export function OverviewDashboard({ live }: { live?: LiveOverview }) {
           </div>
         </Card>
       </div>
+      {live && <RecoveryReportCard report={live.report} scope="All clients" compact />}
     </div>
   );
 }

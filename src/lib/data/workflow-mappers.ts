@@ -59,6 +59,9 @@ export interface ReplyRow {
   id: string; client_id: string; campaign_id: string | null; campaign_name: string; target_segment: string | null; reply_text: string;
   category: string; summary: string; recommended_action: string; warnings: unknown; lead_status: string; note: string;
   status_history: unknown; created_at: string; updated_at: string;
+  /** Phase 4 columns: absent until that migration is applied. */
+  contact_id?: string | null; source?: string; received_at?: string | null; contact_linked_at?: string | null; campaign_linked_at?: string | null;
+  inbound_message_id?: string | null;
 }
 
 /**
@@ -87,8 +90,21 @@ export function replyFromRow(row: ReplyRow, clientName: string, noteSavedAt: str
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     meta: { durationMs: 0, completedAt: row.created_at },
+    campaignId: row.campaign_id,
+    campaignLinkedAt: row.campaign_linked_at ?? null,
+    ...(row.source !== undefined
+      ? {
+          contactId: row.contact_id ?? null,
+          source: row.source === "inbox" ? "inbox" as const : "manual" as const,
+          receivedAt: row.received_at ?? null,
+          contactLinkedAt: row.contact_linked_at ?? null,
+        }
+      : {}),
   };
 }
+
+/** True when the row came from a database with the Phase 4 update (customer links, lead actions). */
+export const hasPhase4Columns = (row: object) => Object.hasOwn(row, "source") && Object.hasOwn(row, "contact_id");
 
 export const PAYMENT_STATUSES = ["pending_verification", "verified", "invoiced", "paid", "cancelled"] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
@@ -104,12 +120,18 @@ export interface RevenueEntry {
   id: string; clientId: string; clientName: string; replyId: string | null; description: string; saleDate: string;
   saleAmountPence: number; commissionRate: number; commissionPence: number; paymentStatus: PaymentStatus;
   dueDate: string | null; paidAt: string | null; notes: string; createdAt: string;
+  /** Phase 4 (null before the database update, and for sales recorded without these links). */
+  contactId?: string | null; campaignId?: string | null;
+  /** When the sale was first counted as verified (set by the database; null for older sales: "not recorded"). */
+  verifiedAt?: string | null;
+  attributionUpdatedAt?: string | null;
 }
 
 export interface RevenueRow {
   id: string; client_id: string; reply_id: string | null; description: string; sale_date: string; sale_amount_pence: number | string;
   commission_rate: number | string; commission_pence: number | string; payment_status: string; due_date: string | null; paid_at: string | null;
   notes: string; created_at: string;
+  contact_id?: string | null; campaign_id?: string | null; verified_at?: string | null; attribution_updated_at?: string | null;
 }
 
 export function revenueFromRow(row: RevenueRow, clientName: string): RevenueEntry {
@@ -118,5 +140,8 @@ export function revenueFromRow(row: RevenueRow, clientName: string): RevenueEntr
     saleAmountPence: Number(row.sale_amount_pence), commissionRate: Number(row.commission_rate), commissionPence: Number(row.commission_pence),
     paymentStatus: ((PAYMENT_STATUSES as readonly string[]).includes(row.payment_status) ? row.payment_status : "pending_verification") as PaymentStatus,
     dueDate: row.due_date, paidAt: row.paid_at, notes: row.notes, createdAt: row.created_at,
+    ...(row.contact_id !== undefined
+      ? { contactId: row.contact_id, campaignId: row.campaign_id ?? null, verifiedAt: row.verified_at ?? null, attributionUpdatedAt: row.attribution_updated_at ?? null }
+      : {}),
   };
 }

@@ -7,6 +7,9 @@ import type { ContactStats } from "@/lib/contacts/types";
 import type { DemoCampaignDraft } from "./demo-campaign-store";
 import type { DemoReplyRecord } from "./demo-reply-store";
 import { isUuid } from "./supabase-clients";
+import { loadActivities, loadInbound, loadLeadContacts, withLeadDetails } from "./lead-loaders";
+import type { InboundItem } from "./lead-mappers";
+import type { LeadContact } from "@/lib/replies/lead-types";
 import {
   campaignFromRow, replyFromRow, revenueFromRow, type CampaignRow, type ReplyRow, type RevenueEntry, type RevenueRow,
 } from "./workflow-mappers";
@@ -56,6 +59,35 @@ export async function listLiveReplies(): Promise<DemoReplyRecord[]> {
   const rows = split<ReplyRow>(data);
   const noteTimes = await noteSaveTimes(supabase, rows.map(({ row }) => row.id));
   return rows.map(({ row, clientName }) => replyFromRow(row, clientName, noteTimes.get(row.id) ?? null));
+}
+
+export interface LeadWorkspaceData {
+  replies: DemoReplyRecord[];
+  /** The database has the Phase 4 update (customer links, lead actions). */
+  phase4: boolean;
+  /** Captured replies waiting for a person; null when inbound capture isn't installed. */
+  inbound: InboundItem[] | null;
+}
+
+/** Replies with their lead actions and linked customers, plus captured replies awaiting analysis. */
+export async function listLeadWorkspace(): Promise<LeadWorkspaceData> {
+  const supabase = await db();
+  const base = await listLiveReplies();
+  const [{ replies, activitiesAvailable }, inbound] = await Promise.all([withLeadDetails(supabase, base), loadInbound(supabase)]);
+  return { replies, phase4: activitiesAvailable, inbound };
+}
+
+/** Replies with lead actions attached (no customer details): for the reports. */
+export async function listRepliesForReport(): Promise<{ replies: DemoReplyRecord[]; phase4: boolean }> {
+  const supabase = await db();
+  const [replies, activities] = await Promise.all([listLiveReplies(), loadActivities(supabase)]);
+  return { replies: replies.map((r) => ({ ...r, activities: activities ? activities.get(r.id) ?? [] : null })), phase4: activities !== null };
+}
+
+/** Names of the customers linked to sales or replies (for attribution labels only). */
+export async function customerNames(contactIds: string[]): Promise<LeadContact[]> {
+  const supabase = await db();
+  return [...(await loadLeadContacts(supabase, contactIds)).values()];
 }
 
 /** Latest note-save time per reply, from the audit log (read-only). */

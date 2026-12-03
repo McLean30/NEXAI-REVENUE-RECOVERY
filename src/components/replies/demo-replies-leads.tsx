@@ -23,6 +23,16 @@ import {
   LEAD_STATUS_KEYS, LEAD_STATUS_LABELS, REPLY_CATEGORY_KEYS, REPLY_CATEGORY_LABELS, type LeadStatus, type ReplyCategory,
 } from "@/lib/replies/categories";
 import { formatDateTime } from "@/lib/format";
+import type { RevenueEntry } from "@/lib/data/workflow-mappers";
+import type { InboundItem } from "@/lib/data/lead-mappers";
+import { dismissInboundAction } from "@/lib/actions/workflow";
+import { attributionContext } from "@/lib/attribution/attribution";
+import { findDuplicateReply } from "@/lib/replies/lead-timeline";
+import { contactName, type LeadContact } from "@/lib/replies/lead-types";
+import {
+  CampaignPanel, campaignNameFor, CustomerPanel, FollowUpSafetyPanel, LeadActionsPanel, LeadSummary, LeadTimelinePanel, RelatedSalesPanel,
+  type LeadWorkspaceConfig,
+} from "./lead-workspace";
 import { cn } from "@/lib/utils";
 
 const NO_DRAFTS: DemoCampaignDraft[] = [];
@@ -52,7 +62,16 @@ export interface LiveRepliesConfig {
   canEdit: boolean;
   /** Open this reply first (e.g. from a notification). Ignored if it isn't one of the loaded replies. */
   initialReplyId?: string;
+  /** The database has the Phase 4 update (customer links, lead actions). Defaults to false. */
+  phase4?: boolean;
+  /** Captured replies awaiting a person; null/undefined when automatic capture isn't installed. */
+  inbound?: InboundItem[] | null;
+  /** Recorded sales, for "Related sales". */
+  sales?: RevenueEntry[] | null;
 }
+
+/** What the analyse form starts with when analysing a captured reply. */
+interface AnalysePrefill { inboundId: string; campaignName: string; replyText: string; receivedAt: string; contactId: string | null }
 
 const DEMO_CHOICES = DEMO_CLIENTS.map((c) => ({ id: c.id, businessName: c.businessName }));
 
@@ -73,6 +92,20 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
   const hasDatabase = live ? !!client : clientId === DEMO_CLIENT_IDS.abc;
   const clientCampaigns = live ? live.campaigns.filter((c) => c.clientId === clientId) : [];
   const formSegments = live ? [...new Set(clientCampaigns.map((c) => c.targetSegment).filter(Boolean))] : segments;
+  const demoDrafts = useSyncExternalStore(subscribeDrafts, listDrafts, () => NO_DRAFTS);
+  const [prefill, setPrefill] = useState<AnalysePrefill | null>(null);
+  const [inbound, setInbound] = useState<InboundItem[] | null>(live?.inbound ?? null);
+  const workspace: LeadWorkspaceConfig = useMemo(() => {
+    const campaigns = live
+      ? live.campaigns.map((c) => ({ id: c.id, clientId: c.clientId, name: c.name }))
+      : demoDrafts.map((d) => ({ id: d.id, clientId: d.clientId, name: d.campaignName }));
+    const sales = live ? live.sales ?? null : null;
+    const contacts = replies.flatMap((r) => (r.contact ? [{ id: r.contact.id, name: contactName(r.contact) }] : []));
+    return {
+      backend, canEdit, phase4: live ? !!live.phase4 : true, campaigns, sales,
+      attribution: sales ? attributionContext(replies, campaigns, contacts) : null,
+    };
+  }, [live, demoDrafts, replies, backend, canEdit]);
 
   const forClient = replies.filter((r) => r.clientId === clientId);
   const filtered = useMemo(() => {
@@ -137,14 +170,40 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
         <>
           {formOpen && (
             <AnalyseReplyForm
+              key={prefill?.inboundId ?? "manual"}
               clientName={client.businessName}
               clientId={clientId}
               segments={formSegments}
               live={!!live}
               campaigns={clientCampaigns}
+              backend={backend}
+              phase4={workspace.phase4}
+              existing={forClient}
+              prefill={prefill}
               onSaved={(r) => backend.add(r)}
-              onCancel={() => setFormOpen(false)}
-              onDone={(id) => { setFormOpen(false); setSelectedId(id); setQ(""); setCat(""); setStatus(""); }}
+              onCancel={() => { setFormOpen(false); setPrefill(null); }}
+              onOpenExisting={(id) => { setFormOpen(false); setPrefill(null); setSelectedId(id); setQ(""); setCat(""); setStatus(""); }}
+              onDone={(id) => {
+                if (prefill) setInbound((l) => l?.filter((m) => m.id !== prefill.inboundId) ?? l);
+                setFormOpen(false); setPrefill(null); setSelectedId(id); setQ(""); setCat(""); setStatus("");
+              }}
+            />
+          )}
+
+          {live && (
+            <InboundQueue
+              items={inbound?.filter((m) => m.clientId === clientId) ?? null}
+              unmatched={inbound?.filter((m) => m.clientId === null).length ?? 0}
+              canEdit={canEdit}
+              campaigns={clientCampaigns}
+              onAnalyse={(m) => {
+                setPrefill({
+                  inboundId: m.id, replyText: m.excerpt ?? "", receivedAt: m.receivedAt, contactId: m.contactId,
+                  campaignName: clientCampaigns.find((c) => c.id === m.campaignId)?.name ?? "",
+                });
+                setFormOpen(true);
+              }}
+              onDismissed={(id) => setInbound((l) => l?.filter((m) => m.id !== id) ?? l)}
             />
           )}
 
@@ -214,7 +273,7 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
             </Card>
 
             {selected ? (
-              <ReplyDetail key={selected.id} record={selected} backend={backend} canEdit={canEdit} onDeleted={() => setSelectedId(null)} />
+              <ReplyDetail key={selected.id} record={selected} backend={backend} canEdit={canEdit} workspace={workspace} onDeleted={() => setSelectedId(null)} />
             ) : (
               <Card>
                 <EmptyState
@@ -233,31 +292,68 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
 
 // --- Analyse form -------------------------------------------------------------
 
-type FormState = { kind: "idle" } | { kind: "loading"; startedAt: number } | { kind: "error"; message: string; detail?: string; missing?: string[] };
+type FormState = { kind: "idle" } | { kind: "loading"; startedAt: number } | { kind: "error"; message: string; detail?: string; missing?: string[] }
+  | { kind: "duplicate"; existingId: string | null; existingAt: string | null };
 
-function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, onSaved, onCancel, onDone }: {
+/** "YYYY-MM-DDTHH:mm" in local time, for datetime-local inputs. */
+const toLocalInput = (iso: string) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+};
+
+function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, backend, phase4, existing, prefill, onSaved, onCancel, onDone, onOpenExisting }: {
   clientId: string; clientName: string; segments: string[]; live: boolean; campaigns: LiveRepliesConfig["campaigns"];
-  onSaved: (r: DemoReplyRecord) => void; onCancel: () => void; onDone: (id: string) => void;
+  backend: ReplyBackend; phase4: boolean; existing: DemoReplyRecord[]; prefill: AnalysePrefill | null;
+  onSaved: (r: DemoReplyRecord) => void; onCancel: () => void; onDone: (id: string) => void; onOpenExisting: (id: string) => void;
 }) {
   const { toast } = useToast();
   const demoDrafts = useSyncExternalStore(subscribeDrafts, listDrafts, () => NO_DRAFTS);
   const campaignNames = live ? campaigns.map((c) => c.name) : demoDrafts.map((d) => d.campaignName);
-  const [campaignName, setCampaignName] = useState("");
+  const [campaignName, setCampaignName] = useState(prefill?.campaignName ?? "");
   const [segment, setSegment] = useState("");
-  const [reply, setReply] = useState("");
+  const [reply, setReply] = useState(prefill?.replyText ?? "");
+  const [receivedAt, setReceivedAt] = useState(prefill ? toLocalInput(prefill.receivedAt) : "");
+  const [customer, setCustomer] = useState<LeadContact | null>(null);
+  const [customerQ, setCustomerQ] = useState("");
+  const [customerResults, setCustomerResults] = useState<LeadContact[] | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [state, setState] = useState<FormState>({ kind: "idle" });
   const inFlight = useRef(false);
-  const ids = { camp: useId(), seg: useId(), reply: useId(), conf: useId(), list: useId() };
+  const ids = { camp: useId(), seg: useId(), reply: useId(), conf: useId(), list: useId(), recv: useId(), cust: useId() };
   const loading = state.kind === "loading";
   const contactProblem = [campaignName, reply].some((t) => containsContactDetails(t))
     ? (live ? "Remove email addresses and telephone numbers before analysing. Only the reply text is needed." : "Remove email addresses and telephone numbers. Demo replies must be fictional.") : "";
-  const canSubmit = !loading && campaignName.trim() && reply.trim() && confirmed && !contactProblem;
+  const [openedAt] = useState(() => Date.now());
+  const receivedMs = receivedAt ? new Date(receivedAt).getTime() : null;
+  const receivedProblem = receivedMs !== null && (Number.isNaN(receivedMs) || receivedMs > openedAt + 60_000) ? "The reply date can't be in the future." : "";
+  const canSubmit = !loading && campaignName.trim() && reply.trim() && confirmed && !contactProblem && !receivedProblem;
+  // A captured reply's customer was matched by the database; a person can still pick one when it wasn't.
+  const prefillContact = prefill?.contactId ?? null;
 
-  async function analyse() {
+  async function findCustomer() {
+    if (customerQ.trim().length < 2) return;
+    try {
+      setCustomerResults(await backend.searchContacts(clientId, customerQ.trim()));
+    } catch (e) {
+      toast({ tone: "error", title: "Search failed", description: (e as Error).message });
+    }
+  }
+
+  async function analyse(allowDuplicate = false) {
     if (inFlight.current || !canSubmit) return;
+    if (!live && !allowDuplicate) {
+      const dup = findDuplicateReply(existing, clientId, reply);
+      if (dup) {
+        setState({ kind: "duplicate", existingId: dup.id, existingAt: dup.createdAt });
+        return;
+      }
+    }
     inFlight.current = true;
     setState({ kind: "loading", startedAt: Date.now() });
+    const receivedIso = receivedMs !== null && !Number.isNaN(receivedMs) ? new Date(receivedMs).toISOString() : null;
+    const contactId = customer?.id ?? prefillContact;
     try {
       const res = await fetch("/api/nrr04/analyse-reply", {
         method: "POST",
@@ -266,6 +362,10 @@ function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, onS
           ? {
               client_id: clientId, campaign_name: campaignName.trim(), target_segment: segment || null, reply_text: reply.trim(), confirmed,
               campaign_id: campaigns.find((c) => c.name === campaignName.trim())?.id ?? null,
+              // Optional Phase 4 fields: only sent when used, so the request is unchanged otherwise.
+              ...(contactId && phase4 && !prefill ? { contact_id: contactId } : {}),
+              ...(prefill ? { inbound_message_id: prefill.inboundId } : receivedIso ? { received_at: receivedIso } : {}),
+              ...(allowDuplicate ? { allow_duplicate: true } : {}),
             }
           : { client_id: clientId, campaign_name: campaignName.trim(), target_segment: segment || null, reply_text: reply.trim(), fictional_confirmed: confirmed }),
         signal: AbortSignal.timeout(CLIENT_TIMEOUT_MS),
@@ -285,6 +385,7 @@ function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, onS
       }
       if (data && data.ok && res.ok && "context" in data) {
         const now = new Date().toISOString();
+        const demoCampaignId = demoDrafts.find((d) => d.clientId === data.context.client_id && d.campaignName === data.context.campaign_name)?.id ?? null;
         const record: DemoReplyRecord = {
           id: newReplyId(),
           clientId: data.context.client_id,
@@ -299,6 +400,12 @@ function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, onS
           createdAt: now,
           updatedAt: now,
           meta: { durationMs: data.meta.duration_ms, completedAt: data.meta.completed_at },
+          source: "manual",
+          receivedAt: receivedIso,
+          campaignId: demoCampaignId,
+          campaignLinkedAt: demoCampaignId ? now : null,
+          ...(customer ? { contactId: customer.id, contactLinkedAt: now, contact: customer } : {}),
+          activities: [],
         };
         try {
           onSaved(record);
@@ -308,6 +415,11 @@ function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, onS
         }
         toast({ tone: "success", title: "Reply analysed", description: "Review the suggestion and record what you decide." });
         onDone(record.id);
+        return;
+      }
+      if (data && !data.ok && (data as { code?: string }).code === "duplicate_reply") {
+        const ex = (data as { existing?: { id?: string; created_at?: string } }).existing;
+        setState({ kind: "duplicate", existingId: ex?.id ?? null, existingAt: ex?.created_at ?? null });
         return;
       }
       if (data && !data.ok) setState({ kind: "error", message: data.message, detail: data.detail, missing: data.missing_fields });
@@ -337,9 +449,54 @@ function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, onS
             </Select>
           </Field>
         </div>
+        {prefill && (
+          <p className="rounded-lg border border-[#c4dcf7] bg-ice px-3 py-2 text-sm text-navy" data-testid="analyse-captured">
+            Analysing a captured reply received {formatDateTime(prefill.receivedAt)}. Contact details were removed when it was captured; check the text before analysing.
+            {prefillContact ? " The sender matched one customer record, which will be linked." : " The sender didn't match a single customer record; you can link one afterwards."}
+          </p>
+        )}
         <Field id={ids.reply} label={live ? "Customer reply" : "Customer reply (fictional)"} required hint={`${reply.length}/3000 characters. Don't include names, email addresses or phone numbers.`} error={contactProblem || undefined}>
           <Textarea id={ids.reply} value={reply} maxLength={3000} rows={5} onChange={(e) => setReply(e.target.value)} placeholder="e.g. Hi, I would be interested in booking a boiler service." disabled={loading} />
         </Field>
+        <div className="grid gap-4 md:grid-cols-2">
+          <Field id={ids.recv} label="Date the customer replied" hint={prefill ? "From the captured email." : "Optional. Leave blank if you don't know; it's never guessed."} error={receivedProblem || undefined}>
+            <Input id={ids.recv} type="datetime-local" value={receivedAt} onChange={(e) => setReceivedAt(e.target.value)} disabled={loading || !!prefill} max={toLocalInput(new Date().toISOString())} />
+          </Field>
+          {phase4 && !prefill && (
+            <div data-testid="analyse-customer">
+              <label htmlFor={ids.cust} className="text-sm font-semibold text-navy">Customer (optional)</label>
+              {customer ? (
+                <p className="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-semibold text-navy [overflow-wrap:anywhere]">{contactName(customer)}</span>
+                  <Button size="sm" variant="secondary" onClick={() => setCustomer(null)} disabled={loading}>Remove</Button>
+                </p>
+              ) : (
+                <>
+                  <div className="mt-1.5 flex gap-2">
+                    <Input id={ids.cust} value={customerQ} onChange={(e) => setCustomerQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void findCustomer(); } }}
+                      placeholder="Search name, email or reference" autoComplete="off" disabled={loading} />
+                    <Button size="sm" variant="secondary" onClick={findCustomer} disabled={loading || customerQ.trim().length < 2} aria-label="Search customers" icon={<Search className="size-4" aria-hidden />} />
+                  </div>
+                  <p className="mt-1 text-xs text-muted">Only used to link the record. Customer details are never sent to the AI.</p>
+                  {customerResults && (customerResults.length === 0
+                    ? <p className="mt-1 text-xs text-muted">No match. You can link a customer later.</p>
+                    : (
+                      <ul className="mt-1.5 divide-y divide-line rounded-lg border border-line">
+                        {customerResults.map((c) => (
+                          <li key={c.id}>
+                            <button type="button" className="w-full px-3 py-2 text-left text-sm hover:bg-canvas" onClick={() => { setCustomer(c); setCustomerResults(null); setCustomerQ(""); }}>
+                              <span className="block font-semibold text-navy [overflow-wrap:anywhere]">{contactName(c)}</span>
+                              {c.previousService && <span className="block text-xs text-muted">{c.previousService}</span>}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ))}
+                </>
+              )}
+            </div>
+          )}
+        </div>
         <label htmlFor={ids.conf} className="flex cursor-pointer items-start gap-3 rounded-lg border border-line px-3 py-2.5 text-sm text-ink">
           <input id={ids.conf} type="checkbox" className="mt-0.5 accent-[var(--color-brand)]" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={loading} />
           {live
@@ -350,8 +507,18 @@ function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, onS
           <Loading startedAt={state.startedAt} />
         ) : (
           <div className="grid grid-cols-1 gap-2 sm:flex">
-            <Button onClick={analyse} disabled={!canSubmit} icon={<Bot className="size-4" aria-hidden />}>Analyse Reply</Button>
+            <Button onClick={() => analyse()} disabled={!canSubmit} icon={<Bot className="size-4" aria-hidden />}>Analyse Reply</Button>
             <Button variant="secondary" onClick={onCancel} icon={<X className="size-4" aria-hidden />}>Cancel</Button>
+          </div>
+        )}
+        {state.kind === "duplicate" && (
+          <div role="alert" className="flex flex-col gap-3 rounded-xl border border-[#fbdca4] bg-[#fff6e5] p-4 text-[#6b3a00]" data-testid="reply-duplicate">
+            <p className="flex gap-2 text-sm"><AlertTriangle className="mt-0.5 size-5 shrink-0" aria-hidden />
+              <span><strong>This reply has already been analysed for this client</strong>{state.existingAt ? ` (${formatDateTime(state.existingAt)})` : ""}. Analysing it again creates a second lead record.</span></p>
+            <div className="grid grid-cols-1 gap-2 sm:flex">
+              {state.existingId && <Button size="sm" onClick={() => onOpenExisting(state.existingId!)}>Open existing record</Button>}
+              <Button size="sm" variant="secondary" onClick={() => analyse(true)} disabled={!canSubmit}>Analyse anyway</Button>
+            </div>
           </div>
         )}
         {state.kind === "error" && (
@@ -366,7 +533,7 @@ function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, onS
                 <p className="mt-1 text-xs">{live ? "Nothing was recorded as a lead." : "Nothing was saved."}</p>
               </div>
             </div>
-            <Button variant="secondary" size="sm" onClick={analyse} disabled={!canSubmit} icon={<RotateCcw className="size-4" aria-hidden />}>Try again</Button>
+            <Button variant="secondary" size="sm" onClick={() => analyse()} disabled={!canSubmit} icon={<RotateCcw className="size-4" aria-hidden />}>Try again</Button>
           </div>
         )}
       </CardBody>
@@ -391,7 +558,9 @@ function Loading({ startedAt }: { startedAt: number }) {
 
 // --- Detail + manual lead management ------------------------------------------
 
-function ReplyDetail({ record: r, backend, canEdit, onDeleted }: { record: DemoReplyRecord; backend: ReplyBackend; canEdit: boolean; onDeleted: () => void }) {
+function ReplyDetail({ record: r, backend, canEdit, workspace, onDeleted }: {
+  record: DemoReplyRecord; backend: ReplyBackend; canEdit: boolean; workspace: LeadWorkspaceConfig; onDeleted: () => void;
+}) {
   const { toast } = useToast();
   const live = backend.mode === "live";
   const [busy, setBusy] = useState(false);
@@ -411,6 +580,7 @@ function ReplyDetail({ record: r, backend, canEdit, onDeleted }: { record: DemoR
   const [confirmDelete, setConfirmDelete] = useState(false);
   const noteId = useId();
   const a = r.analysis;
+  const contact = backend.contactFor(r);
 
   return (
     <div className="space-y-5" data-testid="reply-detail">
@@ -419,11 +589,13 @@ function ReplyDetail({ record: r, backend, canEdit, onDeleted }: { record: DemoR
         <p className="text-sm">The AI only suggests. You decide what happens and contact the customer or client personally.</p>
       </div>
 
+      <LeadSummary record={r} contact={contact} campaignName={campaignNameFor(r, workspace.campaigns)} />
+
       {a.category === "unsubscribe" && (
         <div role="note" className="flex gap-3 rounded-xl border-2 border-[#f6cbc7] bg-[#fdeeee] p-4 text-[#7f1d16]" data-testid="flag-unsubscribe">
           <Ban className="mt-0.5 size-5 shrink-0" aria-hidden />
           <p className="text-sm"><strong>Unsubscribe request.</strong> Marketing suppression must be recorded before any future communication with this customer.
-            This dashboard does not change eligibility or update Brevo; record the suppression in the proper system.</p>
+            Nothing changes automatically: {live ? "link the customer and record the suppression under Opt-out & marketing permission below. Brevo isn't updated from here." : "in live mode the suppression is recorded on the customer's record. Brevo isn't updated from here."}</p>
         </div>
       )}
       {a.category === "complaint" && (
@@ -461,6 +633,10 @@ function ReplyDetail({ record: r, backend, canEdit, onDeleted }: { record: DemoR
         <CardHeader title={live ? "Customer reply" : "Fictional customer reply"} description={`${r.campaignName}${r.targetSegment ? ` · ${r.targetSegment}` : ""} · analysed ${formatDateTime(r.createdAt)}`} icon={<CircleUserRound className="size-[18px]" />} />
         <CardBody><p className="rounded-lg bg-canvas/70 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="detail-reply">{r.replyText}</p></CardBody>
       </Card>
+
+      <CustomerPanel record={r} contact={contact} config={workspace} live={live} />
+      <CampaignPanel record={r} config={workspace} />
+      <FollowUpSafetyPanel record={r} contact={contact} config={workspace} live={live} />
 
       <Card data-testid="lead-management">
         <CardHeader title="Manual lead management" description="Record what you decided and did. Nothing here contacts anyone." icon={<Filter className="size-[18px]" />} />
@@ -528,6 +704,10 @@ function ReplyDetail({ record: r, backend, canEdit, onDeleted }: { record: DemoR
         </CardBody>
       </Card>
 
+      <LeadActionsPanel record={r} config={workspace} />
+      <RelatedSalesPanel record={r} config={workspace} />
+      <LeadTimelinePanel record={r} />
+
       <ConfirmDialog
         open={confirmDelete}
         title={live ? "Archive this reply?" : "Delete this demo reply?"}
@@ -561,5 +741,73 @@ function Block({ letter, title, icon, children, testId }: { letter: string; titl
       </h3>
       {children}
     </section>
+  );
+}
+
+// --- Captured replies (automatic capture; not activated) ----------------------------
+
+function InboundQueue({ items, unmatched, canEdit, campaigns, onAnalyse, onDismissed }: {
+  items: InboundItem[] | null; unmatched: number; canEdit: boolean; campaigns: LiveRepliesConfig["campaigns"];
+  onAnalyse: (m: InboundItem) => void; onDismissed: (id: string) => void;
+}) {
+  const { toast } = useToast();
+  const [dismissing, setDismissing] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const reasonId = useId();
+  if (items === null) {
+    return (
+      <p className="flex gap-2 rounded-xl border border-line bg-card px-4 py-3 text-xs text-muted" data-testid="inbound-status">
+        <MessageSquareReply className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+        Automatic reply capture: not activated. Paste replies in with Analyse Customer Reply.
+      </p>
+    );
+  }
+  async function dismiss() {
+    if (!dismissing || reason.trim().length < 3) return;
+    setBusy(true);
+    const res = await dismissInboundAction(dismissing, reason.trim());
+    setBusy(false);
+    if (!res.ok) { toast({ tone: "error", title: "Not dismissed", description: res.message }); return; }
+    onDismissed(dismissing);
+    setDismissing(null); setReason("");
+    toast({ tone: "success", title: "Captured reply dismissed", description: "It won't be analysed. Its text is deleted at the end of the retention period." });
+  }
+  return (
+    <Card data-testid="inbound-queue">
+      <CardHeader title="Captured replies awaiting review" description={`${items.length} for this client${unmatched ? ` · ${unmatched} not matched to a client (admins only)` : ""}. Nothing is analysed or answered automatically.`} icon={<MessageSquareReply className="size-[18px]" />} />
+      <CardBody>
+        {items.length === 0 ? <p className="text-sm text-muted">No captured replies waiting.</p> : (
+          <ul className="divide-y divide-line">
+            {items.map((m) => (
+              <li key={m.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
+                <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                  <span className="tabular-nums">Received {formatDateTime(m.receivedAt)}</span>
+                  <Badge tone={m.contactMatch === "sender_email" ? "teal" : "slate"} dot={false}>{m.contactMatch === "sender_email" ? "Customer matched" : m.contactMatch === "ambiguous" ? "Customer ambiguous" : "Customer not matched"}</Badge>
+                  <Badge tone={m.campaignId ? "teal" : "slate"} dot={false} className="max-w-full min-w-0 [overflow-wrap:anywhere]">{m.campaignId ? campaigns.find((c) => c.id === m.campaignId)?.name ?? "Campaign matched" : m.campaignMatch === "ambiguous" ? "Campaign ambiguous" : "Campaign not linked"}</Badge>
+                  {m.redactions > 0 && <span>{m.redactions} contact detail{m.redactions === 1 ? "" : "s"} removed</span>}
+                </p>
+                <p className="line-clamp-3 text-sm text-ink [overflow-wrap:anywhere]">{m.excerpt ?? <span className="text-muted">Text deleted (retention period ended).</span>}</p>
+                {canEdit && (dismissing === m.id ? (
+                  <div className="space-y-2">
+                    <label htmlFor={reasonId} className="text-xs font-semibold text-navy">Why dismiss it?</label>
+                    <Input id={reasonId} value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Not a reply to a campaign" />
+                    <div className="grid grid-cols-2 gap-2 sm:flex">
+                      <Button size="sm" variant="danger" onClick={dismiss} disabled={busy || reason.trim().length < 3}>Dismiss</Button>
+                      <Button size="sm" variant="secondary" onClick={() => { setDismissing(null); setReason(""); }}>Cancel</Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 sm:flex">
+                    <Button size="sm" onClick={() => onAnalyse(m)} disabled={!m.excerpt} icon={<Bot className="size-4" aria-hidden />}>Analyse</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setDismissing(m.id)}>Dismiss</Button>
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardBody>
+    </Card>
   );
 }

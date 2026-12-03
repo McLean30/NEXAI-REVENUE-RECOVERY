@@ -9,6 +9,8 @@ import { campaignFromRow, PAYMENT_STATUSES, replyFromRow, revenueFromRow, type C
 import type { DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
 import type { DemoReplyRecord } from "@/lib/data/demo-reply-store";
 import { LEAD_STATUS_KEYS } from "@/lib/replies/categories";
+import { LEAD_ACTIVITY_KINDS, validateLeadActivity, type LeadContact } from "@/lib/replies/lead-types";
+import { loadLeadContacts, withLeadDetails } from "@/lib/data/lead-loaders";
 import { MAX_COMMISSION_RATE } from "@/lib/commission";
 
 /*
@@ -34,7 +36,12 @@ async function authorise(): Promise<{ ok: true } | { ok: false; code: string; me
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = async (): Promise<any> => createSupabaseServerClient();
 
+const NEEDS_UPDATE_MESSAGE = "This needs the Phase 4 database update, which hasn't been applied yet. Nothing was changed.";
+
 function dbFail(error: { code?: string; message?: string } | null, fallback: string) {
+  // Column or table missing: the Phase 4 migration isn't applied.
+  if (error?.code === "PGRST204" || error?.code === "PGRST205" || error?.code === "42P01" || error?.code === "42703") return fail("needs_update", NEEDS_UPDATE_MESSAGE);
+  if (error?.code === "23503") return fail("invalid", "That record belongs to a different client or no longer exists.");
   if (error?.code === "42501") return fail("forbidden", "You don't have permission to do that.");
   if (error?.code === "P0001" && error.message) return fail("invalid", error.message);
   if (error?.code === "23514") return fail("invalid", "That value isn't allowed.");
@@ -109,7 +116,8 @@ async function readReply(supabase: Awaited<ReturnType<typeof db>>, replyId: stri
   const { nrr_clients: client, ...row } = data as ReplyRow & { nrr_clients: { business_name: string } | null };
   const { data: lastNote } = await supabase.from("nrr_audit_events").select("occurred_at")
     .eq("entity", "reply").eq("action", "reply_updated").eq("entity_id", replyId).order("occurred_at", { ascending: false }).limit(1).maybeSingle();
-  return replyFromRow(row as ReplyRow, client?.business_name ?? "", lastNote?.occurred_at ?? null);
+  const base = replyFromRow(row as ReplyRow, client?.business_name ?? "", lastNote?.occurred_at ?? null);
+  return (await withLeadDetails(supabase, [base], { single: true })).replies[0];
 }
 
 /** Manual lead status: records history only. Triggers no email, contact update or automation. */
@@ -152,6 +160,112 @@ export async function archiveReplyAction(replyId: unknown): Promise<WorkflowResu
   return error ? dbFail(error, "The reply couldn't be archived.") : { ok: true, data: undefined };
 }
 
+/* ------------------------------------------------------------------ lead attribution and actions (Phase 4) */
+
+const linkSchema = z.object({ contactId: id.nullable().optional(), campaignId: id.nullable().optional() }).strict()
+  .refine((v) => v.contactId !== undefined || v.campaignId !== undefined, "Nothing to change");
+
+/**
+ * Link (or unlink) a reply's customer and/or campaign. A person chooses the
+ * records; nothing is matched automatically. Records history only: the
+ * customer's eligibility, suppression and follow-up settings are never changed.
+ */
+export async function linkReplyAction(replyId: unknown, links: unknown): Promise<WorkflowResult<DemoReplyRecord>> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!id.safeParse(replyId).success) return fail("invalid", "Invalid request.");
+  const parsed = linkSchema.safeParse(links);
+  if (!parsed.success) return fail("invalid", "Choose a customer or campaign.");
+  const patch: Record<string, string | null> = {};
+  if (parsed.data.contactId !== undefined) patch.contact_id = parsed.data.contactId;
+  if (parsed.data.campaignId !== undefined) patch.campaign_id = parsed.data.campaignId;
+  const supabase = await db();
+  const { data, error } = await supabase.from("nrr_replies").update(patch).eq("id", replyId).select("id");
+  if (error) return dbFail(error, "The link couldn't be saved.");
+  if (!data?.length) return fail("not_found", "The reply wasn't found.");
+  const saved = await readReply(supabase, replyId as string);
+  return saved ? { ok: true, data: saved } : fail("not_found", "The reply wasn't found.");
+}
+
+const activitySchema = z.object({
+  kind: z.enum(LEAD_ACTIVITY_KINDS),
+  occurredAt: z.string().max(40),
+  scheduledFor: z.string().max(40).nullable(),
+  summary: z.string().max(1000),
+}).strict();
+
+/** Record something a PERSON did (a call, a personal email, an appointment). It contacts nobody. */
+export async function recordLeadActivityAction(replyId: unknown, input: unknown): Promise<WorkflowResult<DemoReplyRecord>> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!id.safeParse(replyId).success) return fail("invalid", "Invalid request.");
+  const parsed = activitySchema.safeParse(input);
+  if (!parsed.success) return fail("invalid", "Check the action details.");
+  const problem = validateLeadActivity(parsed.data);
+  if (problem) return fail("invalid", problem);
+  const supabase = await db();
+  const { data: reply } = await supabase.from("nrr_replies").select("id, client_id").eq("id", replyId).maybeSingle();
+  if (!reply) return fail("not_found", "The reply wasn't found.");
+  const { error } = await supabase.from("nrr_lead_activities").insert({
+    client_id: reply.client_id, reply_id: reply.id, kind: parsed.data.kind, occurred_at: new Date(parsed.data.occurredAt).toISOString(),
+    scheduled_for: parsed.data.scheduledFor ? new Date(parsed.data.scheduledFor).toISOString() : null, summary: parsed.data.summary.trim(),
+  });
+  if (error) return dbFail(error, "The action couldn't be recorded.");
+  const saved = await readReply(supabase, reply.id);
+  return saved ? { ok: true, data: saved } : fail("not_found", "The reply wasn't found.");
+}
+
+/** Void a recorded action (mistakes are corrected by voiding with a reason; nothing is edited or deleted). */
+export async function voidLeadActivityAction(activityId: unknown, reason: unknown): Promise<WorkflowResult<DemoReplyRecord>> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  const parsed = z.object({ activityId: id, reason: z.string().trim().min(5, "Give a reason of at least 5 characters.").max(500) }).safeParse({ activityId, reason });
+  if (!parsed.success) return fail("invalid", parsed.error.issues[0]?.message ?? "Invalid request.");
+  const supabase = await db();
+  const { data, error } = await supabase.from("nrr_lead_activities").update({ void_reason: parsed.data.reason }).eq("id", parsed.data.activityId).is("voided_at", null).select("reply_id");
+  if (error) return dbFail(error, "The action couldn't be voided.");
+  if (!data?.length) return fail("not_found", "The action wasn't found or was already voided.");
+  const saved = await readReply(supabase, data[0].reply_id);
+  return saved ? { ok: true, data: saved } : fail("not_found", "The reply wasn't found.");
+}
+
+/** Customers of one client matching a search (name, email, phone or reference), to link by hand. */
+export async function searchLeadContactsAction(clientId: unknown, query: unknown): Promise<WorkflowResult<LeadContact[]>> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  const parsed = z.object({ clientId: id, query: z.string().trim().min(2).max(120) }).safeParse({ clientId, query });
+  if (!parsed.success) return fail("invalid", "Type at least two characters.");
+  const supabase = await db();
+  const { data, error } = await supabase.rpc("nrr_list_contacts", { p_client_id: parsed.data.clientId, p_filters: {}, p_search: parsed.data.query }).range(0, 9);
+  if (error) return dbFail(error, "Customers couldn't be searched.");
+  const ids = ((data ?? []) as { id: string }[]).map((r) => r.id);
+  const contacts = await loadLeadContacts(supabase, ids);
+  return { ok: true, data: ids.map((i) => contacts.get(i)).filter((c): c is LeadContact => !!c) };
+}
+
+/** Re-read one reply (e.g. after recording a suppression on its customer). Read-only roles may use it. */
+export async function getReplyAction(replyId: unknown): Promise<WorkflowResult<DemoReplyRecord>> {
+  if (!IS_LIVE_MODE || LIVE_CONFIGURATION_MISSING) return fail("error", "The database isn't configured.");
+  const access = await getStaffAccess();
+  if (access.status !== "staff") return fail("unauthenticated", "Please sign in again.");
+  if (!id.safeParse(replyId).success) return fail("invalid", "Invalid request.");
+  const saved = await readReply(await db(), replyId as string);
+  return saved ? { ok: true, data: saved } : fail("not_found", "The reply wasn't found.");
+}
+
+/** Dismiss a captured reply without analysing it (with a reason). Nothing is sent to anyone. */
+export async function dismissInboundAction(inboundId: unknown, reason: unknown): Promise<WorkflowResult> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  const parsed = z.object({ inboundId: id, reason: z.string().trim().min(3, "Give a short reason.").max(300) }).safeParse({ inboundId, reason });
+  if (!parsed.success) return fail("invalid", parsed.error.issues[0]?.message ?? "Invalid request.");
+  const supabase = await db();
+  const { data, error } = await supabase.from("nrr_inbound_messages").update({ status: "dismissed", dismissed_reason: parsed.data.reason })
+    .eq("id", parsed.data.inboundId).select("id");
+  if (error) return dbFail(error, "The message couldn't be dismissed.");
+  return data?.length ? { ok: true, data: undefined } : fail("not_found", "The message wasn't found.");
+}
+
 /* ------------------------------------------------------------------ revenue */
 
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -165,6 +279,9 @@ const revenueSchema = z.object({
   paymentStatus: z.enum(PAYMENT_STATUSES),
   dueDate: dateStr.nullable(),
   notes: z.string().max(2000),
+  /** Phase 4: optional manual attribution. */
+  contactId: id.nullable().optional(),
+  campaignId: id.nullable().optional(),
 }).strict();
 
 async function readRevenue(supabase: Awaited<ReturnType<typeof db>>, entryId: string): Promise<RevenueEntry | null> {
@@ -186,6 +303,9 @@ export async function createRevenueEntryAction(input: unknown): Promise<Workflow
     client_id: v.clientId, reply_id: v.replyId, description: v.description, sale_date: v.saleDate, sale_amount_pence: v.saleAmountPence,
     commission_rate: v.commissionRate, payment_status: v.paymentStatus, due_date: v.dueDate, notes: v.notes,
     paid_at: v.paymentStatus === "paid" ? new Date().toISOString().slice(0, 10) : null,
+    // Only sent when chosen, so recording a sale keeps working before the Phase 4 update.
+    ...(v.contactId ? { contact_id: v.contactId } : {}),
+    ...(v.campaignId ? { campaign_id: v.campaignId } : {}),
   }).select("id").single();
   if (error || !data) return dbFail(error, "The sale couldn't be recorded.");
   const saved = await readRevenue(supabase, data.id);
@@ -214,4 +334,27 @@ export async function archiveRevenueEntryAction(entryId: unknown): Promise<Workf
   const supabase = await db();
   const { error } = await supabase.from("nrr_revenue_entries").update({ archived_at: new Date().toISOString() }).eq("id", entryId);
   return error ? dbFail(error, "The sale record couldn't be archived.") : { ok: true, data: undefined };
+}
+
+const saleLinkSchema = z.object({ contactId: id.nullable(), campaignId: id.nullable(), replyId: id.nullable() }).strict();
+
+/**
+ * Change who and what a sale is attributed to. Only the three link columns
+ * are written: the amount, rate, commission and payment status are untouched.
+ * The database refuses links that disagree with the linked reply.
+ */
+export async function linkSaleAction(entryId: unknown, links: unknown): Promise<WorkflowResult<RevenueEntry>> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!id.safeParse(entryId).success) return fail("invalid", "Invalid request.");
+  const parsed = saleLinkSchema.safeParse(links);
+  if (!parsed.success) return fail("invalid", "Choose the customer, campaign or reply.");
+  const supabase = await db();
+  const { data, error } = await supabase.from("nrr_revenue_entries").update({
+    contact_id: parsed.data.contactId, campaign_id: parsed.data.campaignId, reply_id: parsed.data.replyId,
+  }).eq("id", entryId).select("id");
+  if (error) return dbFail(error, "The attribution couldn't be saved.");
+  if (!data?.length) return fail("not_found", "The sale wasn't found.");
+  const saved = await readRevenue(supabase, entryId as string);
+  return saved ? { ok: true, data: saved } : fail("not_found", "The sale wasn't found.");
 }

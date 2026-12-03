@@ -8,6 +8,7 @@
  */
 
 import type { Nrr04Analysis } from "@/lib/integrations/nrr04-response";
+import type { LeadActivity, LeadContact } from "@/lib/replies/lead-types";
 import { LEAD_STATUS_KEYS, REPLY_CATEGORY_KEYS, type LeadStatus } from "@/lib/replies/categories";
 
 export const REPLIES_KEY = "nexai-rr:demo-replies:v1";
@@ -30,6 +31,21 @@ export interface DemoReplyRecord {
   createdAt: string;
   updatedAt: string;
   meta: { durationMs: number; completedAt: string };
+  // --- Phase 4 (optional: older records and the live database before its update don't have them) ---
+  /** The customer this reply was linked to by a person (or matched by the inbox). null/absent = not linked. */
+  contactId?: string | null;
+  /** The campaign record this reply answers. null/absent = not linked (campaignName is only the typed name). */
+  campaignId?: string | null;
+  /** "manual": pasted in by a person; "inbox": captured automatically. */
+  source?: "manual" | "inbox";
+  /** When the customer sent the reply, if known. */
+  receivedAt?: string | null;
+  contactLinkedAt?: string | null;
+  campaignLinkedAt?: string | null;
+  /** Actions a person recorded. null = not available (live database without the Phase 4 update). */
+  activities?: LeadActivity[] | null;
+  /** Live: the linked customer's record, loaded from the database. Demo: looked up from the fictional dataset. */
+  contact?: LeadContact | null;
 }
 
 type Listener = () => void;
@@ -84,6 +100,39 @@ function write(list: DemoReplyRecord[]) {
 
 export function addReply(r: DemoReplyRecord) {
   write([r, ...listReplies().filter((x) => x.id !== r.id)]);
+}
+
+/** Link (or unlink) a customer and/or campaign. Records when; changes nothing about the customer. */
+export function setReplyLinks(id: string, links: { contactId?: string | null; campaignId?: string | null; contact?: LeadContact | null }) {
+  const now = new Date().toISOString();
+  write(listReplies().map((r) => {
+    if (r.id !== id) return r;
+    const next = { ...r, updatedAt: now };
+    if (links.contactId !== undefined && links.contactId !== (r.contactId ?? null)) {
+      next.contactId = links.contactId;
+      next.contactLinkedAt = links.contactId ? now : null;
+      // A snapshot of the fictional customer, so the demo page can show it without the server-side database.
+      next.contact = links.contactId ? (links.contact?.id === links.contactId ? links.contact : null) : null;
+    }
+    if (links.campaignId !== undefined && links.campaignId !== (r.campaignId ?? null)) {
+      next.campaignId = links.campaignId;
+      next.campaignLinkedAt = links.campaignId ? now : null;
+    }
+    return next;
+  }));
+}
+
+/** Append a manual action (demo). Actions are never edited, only voided with a reason. */
+export function addReplyActivity(id: string, activity: LeadActivity) {
+  write(listReplies().map((r) => (r.id === id ? { ...r, activities: [...(r.activities ?? []), activity].slice(-200) } : r)));
+}
+
+export function voidReplyActivity(id: string, activityId: string, reason: string) {
+  const now = new Date().toISOString();
+  write(listReplies().map((r) => (r.id !== id ? r : {
+    ...r,
+    activities: (r.activities ?? []).map((a) => (a.id === activityId && !a.voidedAt ? { ...a, voidedAt: now, voidReason: reason.trim().slice(0, 500) } : a)),
+  })));
 }
 
 /** Manual status change: records history only. Triggers nothing else. */

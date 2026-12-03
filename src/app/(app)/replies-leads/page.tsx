@@ -6,7 +6,7 @@ import { IS_DEMO_MODE } from "@/lib/config";
 import { DEMO_SEGMENTS, DEMO_SEGMENT_KEYS } from "@/lib/demo/customer-database";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { listClientOptions } from "@/lib/data/contacts";
-import { listCampaignChoices, listLiveReplies } from "@/lib/data/workflow";
+import { listCampaignChoices, listLeadWorkspace, listRevenueEntries } from "@/lib/data/workflow";
 
 export const metadata: Metadata = { title: "Replies & Leads" };
 
@@ -39,16 +39,23 @@ async function LiveReplies({ searchParams }: { searchParams: PageProps<"/replies
   const staff = await requireStaff();
   const requested = (await searchParams).reply;
   const initialReplyId = typeof requested === "string" ? requested.slice(0, 64) : undefined;
-  const [clients, campaigns, replies] = await Promise.all([listClientOptions(), listCampaignChoices(), listLiveReplies()]);
+  const [clients, campaigns, workspace, sales] = await Promise.all([
+    listClientOptions(), listCampaignChoices(), listLeadWorkspace(),
+    // Related sales are a convenience on the lead: the page still works if they can't be loaded.
+    listRevenueEntries().catch(() => null),
+  ]);
   return (
     <DemoRepliesLeads
       segments={[]}
       live={{
-        initialReplies: replies,
+        initialReplies: workspace.replies,
         clients: clients.filter((c) => !c.archived).map((c) => ({ id: c.id, businessName: c.businessName })),
         campaigns,
         canEdit: canEditClients(staff.role),
         initialReplyId,
+        phase4: workspace.phase4,
+        inbound: workspace.inbound,
+        sales,
       }}
     />
   );

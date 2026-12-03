@@ -23,6 +23,7 @@ import { buildNrr04Body } from "@/lib/demo/nrr04-payload";
 import { contentFingerprint, DRAFT_CONFIRMATION_TOKEN } from "@/lib/campaigns/preparation";
 import { NRR_FIRSTNAME_MARKER } from "@/lib/campaigns/personalisation";
 import { campaignFromRow, replyFromRow, type CampaignRow, type ReplyRow } from "@/lib/data/workflow-mappers";
+import { withLeadDetails } from "@/lib/data/lead-loaders";
 import { isUuid } from "@/lib/data/supabase-clients";
 import type { PreparationRecord } from "@/lib/data/demo-campaign-store";
 import {
@@ -62,7 +63,8 @@ function later(task: () => Promise<unknown>) {
 type LiveErrorCode =
   | MakeErrorCode | keyof typeof COMMON_ERRORS | "read_only" | "in_progress" | "too_many_requests" | "contact_details"
   | "no_contacts" | "archived_client" | "unknown_analysis" | "unknown_campaign" | "not_saved" | "already_created"
-  | "attempt_uncertain" | "not_confirmed" | "temporary_marker" | "uncertain_outcome" | "not_created";
+  | "attempt_uncertain" | "not_confirmed" | "temporary_marker" | "uncertain_outcome" | "not_created"
+  | "duplicate_reply" | "unknown_inbound" | "needs_update";
 
 const ERRORS: ErrorTable<LiveErrorCode> = {
   ...COMMON_ERRORS,
@@ -85,6 +87,9 @@ const ERRORS: ErrorTable<LiveErrorCode> = {
   uncertain_outcome: [502, "The outcome is uncertain: a draft may already exist in Brevo. Check Brevo before trying again.", false],
   not_created: [502, "No Brevo draft was created.", false],
   rejected: [502, "The scenario rejected the request as invalid. Nothing was created.", false],
+  duplicate_reply: [409, "This reply has already been analysed for this client. Open the existing record, or confirm to analyse it again.", false],
+  unknown_inbound: [409, "That captured reply wasn't found, belongs to another client, or has already been handled.", false],
+  needs_update: [409, "Linking a customer or reply date needs the Phase 4 database update, which hasn't been applied yet. Nothing was sent.", false],
 };
 
 const NO_STORE = { "cache-control": "no-store" };
@@ -352,13 +357,38 @@ export async function handleLiveReply(req: Request, deps: LiveDeps = {}): Promis
   const targetSegment = input.target_segment == null || input.target_segment === "" ? null : text(input.target_segment, 1, 300);
   if (!campaignName || !replyText || (input.target_segment != null && input.target_segment !== "" && !targetSegment)) return jsonError(ERRORS, "bad_request");
   if ([campaignName, replyText, targetSegment ?? ""].some(containsContactDetails)) return jsonError(ERRORS, "contact_details");
-  const campaignId = typeof input.campaign_id === "string" && isUuid(input.campaign_id) ? input.campaign_id : null;
+  let campaignId = typeof input.campaign_id === "string" && isUuid(input.campaign_id) ? input.campaign_id : null;
+  // Phase 4 (optional). The customer is chosen by a person and is NEVER sent to NRR 04.
+  const contactId = typeof input.contact_id === "string" && isUuid(input.contact_id) ? input.contact_id : null;
+  const inboundId = typeof input.inbound_message_id === "string" && isUuid(input.inbound_message_id) ? input.inbound_message_id : null;
+  let receivedAt: string | null = null;
+  if (input.received_at != null && input.received_at !== "") {
+    const t = typeof input.received_at === "string" ? Date.parse(input.received_at) : NaN;
+    if (!Number.isFinite(t) || t > Date.now() + 86_400_000) return jsonError(ERRORS, "bad_request");
+    receivedAt = new Date(t).toISOString();
+  }
   const client = await loadClient(ctx.db, input.client_id);
   if (!client) return jsonError(ERRORS, "unknown_client");
+
+  if (inboundId) {
+    const { data: msg } = await ctx.db.from("nrr_inbound_messages").select("id, client_id, campaign_id, status").eq("id", inboundId).maybeSingle();
+    if (!msg || msg.client_id !== client.id || msg.status !== "pending_review") return jsonError(ERRORS, "unknown_inbound");
+    campaignId = campaignId ?? msg.campaign_id ?? null;
+  } else if (input.allow_duplicate !== true) {
+    // Same text already analysed for this client: don't spend an AI run or create a second lead by accident.
+    const { data: dup } = await ctx.db.from("nrr_replies").select("id, created_at").eq("client_id", client.id).eq("reply_text", replyText)
+      .is("archived_at", null).limit(1).maybeSingle();
+    if (dup) {
+      const err = (await jsonError(ERRORS, "duplicate_reply").json()) as Record<string, unknown>;
+      return Response.json({ ...err, existing: { id: dup.id, created_at: dup.created_at } }, { status: 409, headers: NO_STORE });
+    }
+  }
+
   const url = getMakeWebhookUrl("MAKE_NRR04_WEBHOOK_URL", env);
   if (!url) return jsonError(ERRORS, "not_configured");
 
   return guarded(deps.guard ?? replyGuard, ctx.userId, req, async () => {
+    // The webhook body is unchanged: business name, campaign name, reply text, optional segment, test_mode.
     const body = buildNrr04Body({ businessName: client.business_name, campaignName, replyText, targetSegment });
     const result = await callMakeWebhook(body, { url, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs ?? MAKE_TIMEOUT_MS, parse: parseNrr04Response, parseClientError: () => null });
     if (!result.ok) {
@@ -372,10 +402,19 @@ export async function handleLiveReply(req: Request, deps: LiveDeps = {}): Promis
       client_id: client.id, campaign_id: campaignId, campaign_name: campaignName, target_segment: targetSegment, reply_text: replyText,
       category: a.category, summary: a.summary, recommended_action: a.recommended_action, warnings: a.warnings.slice(0, 20),
       requires_human: true, stop_followups: true, lead_status: "awaiting_review", status_history: [{ status: "awaiting_review", at: now }],
+      // Only sent when used, so manual analysis keeps working before the Phase 4 database update.
+      ...(contactId ? { contact_id: contactId } : {}),
+      ...(receivedAt && !inboundId ? { received_at: receivedAt } : {}),
+      ...(inboundId ? { inbound_message_id: inboundId } : {}),
     }).select("*").single();
-    if (error || !saved) return jsonError(ERRORS, "not_saved");
-    const res: LiveReplyResponse = { ok: true, analysis: a, record: replyFromRow(saved as ReplyRow, client.business_name), meta: { test_mode: true, duration_ms: result.durationMs, completed_at: now } };
-    // Pasted in by the owner ("manual"): the event pipeline records no alert for it. Inbox-captured replies will use "inbox".
+    if (error || !saved) {
+      const code = (error as { code?: string } | null)?.code;
+      return jsonError(ERRORS, code === "PGRST204" || code === "42703" ? "needs_update" : code === "23503" ? "unknown_client" : code === "P0001" || code === "23505" ? "unknown_inbound" : "not_saved");
+    }
+    const base = replyFromRow(saved as ReplyRow, client.business_name);
+    const record = contactId ? (await withLeadDetails(ctx.db, [base], { single: true })).replies[0] : { ...base, activities: Object.hasOwn(saved, "source") ? [] : null };
+    const res: LiveReplyResponse = { ok: true, analysis: a, record, meta: { test_mode: true, duration_ms: result.durationMs, completed_at: now } };
+    // Pasted in or analysed by the owner ("manual"): the owner is already looking at it, so no alert is sent.
     later(() => (deps.notify?.replyAnalysed ?? notifyReplyAnalysed)(ctx.db, { id: res.record.id, clientId: client.id, category: a.category, replyText }, "manual", env));
     return ok(res);
   });

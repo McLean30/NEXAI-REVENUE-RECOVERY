@@ -99,6 +99,12 @@ export async function proxy(request: NextRequest) {
   // Server Actions verify the session themselves and return a clear error.
   const isServerAction = request.method === "POST" && request.headers.has("next-action");
 
+  // Automatic reply capture authenticates each request by signature, not by a
+  // session. Closed (as every other API route) unless explicitly enabled.
+  if (pathname === "/api/inbound/reply" && request.method === "POST" && process.env.NRR_INBOUND_REPLIES_ENABLED === "true") {
+    return response;
+  }
+
   // API routes answer with JSON (they also verify staff access themselves).
   if (!signedIn && pathname.startsWith("/api/")) {
     const res = NextResponse.json(

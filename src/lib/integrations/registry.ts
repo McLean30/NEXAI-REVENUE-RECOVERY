@@ -82,7 +82,7 @@ export const PLATFORM_INTEGRATIONS: PlannedIntegration[] = [
   { id: "supabase", name: "Supabase database & auth", provider: "Supabase", purpose: "Database, owner sign-in and Row Level Security.", milestone: "2A", status: "live" },
   { id: "brevo", name: "Brevo", provider: "Brevo", purpose: "Unsent campaign drafts (through NRR 03). The dashboard never calls Brevo directly or sends email.", milestone: 4, status: "not_connected" },
   { id: "openai", name: "OpenAI", provider: "OpenAI", purpose: "Used inside the Make.com scenarios; not called by the dashboard.", milestone: 3, status: "not_connected" },
-  { id: "inbox", name: "Reply inbox", provider: "Email inbox", purpose: "Automatic capture of campaign replies for NRR 04.", milestone: 5, status: "not_built" },
+  { id: "inbox", name: "Reply inbox", provider: "Email inbox", purpose: "Automatic capture of campaign replies for NRR 04. Prepared but not activated: no mailbox is connected, and activation needs owner approval.", milestone: 5, status: "not_built" },
 ];
 
 /** "2 Dec 2026" for a YYYY-MM-DD verification date. */

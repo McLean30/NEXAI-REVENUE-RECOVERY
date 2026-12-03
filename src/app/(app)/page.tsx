@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/ui/misc";
 import { OverviewDashboard } from "@/components/dashboard/overview-dashboard";
 import { LiveAllClients, LiveLoading } from "@/components/data/live-client-data";
 import { IS_LIVE_MODE } from "@/lib/config";
-import { listLiveCampaigns, listLiveReplies, listRevenueEntries } from "@/lib/data/workflow";
+import { listLiveCampaigns, listRepliesForReport, listRevenueEntries } from "@/lib/data/workflow";
 import { computeLiveOverview } from "@/lib/data/live-overview";
 
 export default function OverviewPage() {
@@ -34,6 +34,6 @@ export default function OverviewPage() {
 }
 
 async function LiveOverviewDashboard() {
-  const [campaigns, replies, revenue] = await Promise.all([listLiveCampaigns(), listLiveReplies(), listRevenueEntries()]);
+  const [campaigns, { replies }, revenue] = await Promise.all([listLiveCampaigns(), listRepliesForReport(), listRevenueEntries()]);
   return <OverviewDashboard live={computeLiveOverview(campaigns, replies, revenue)} />;
 }

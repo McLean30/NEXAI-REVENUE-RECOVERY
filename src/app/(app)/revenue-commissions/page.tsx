@@ -11,9 +11,10 @@ import { Suspense } from "react";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { LiveRevenue } from "@/components/revenue/live-revenue";
 import { IS_LIVE_MODE } from "@/lib/config";
+import { contactName } from "@/lib/replies/lead-types";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { listClients } from "@/lib/data/supabase-clients";
-import { listLiveReplies, listRevenueEntries } from "@/lib/data/workflow";
+import { customerNames, listCampaignChoices, listRepliesForReport, listRevenueEntries } from "@/lib/data/workflow";
 
 export const metadata: Metadata = { title: "Revenue & Commissions" };
 
@@ -23,7 +24,7 @@ const EXAMPLES = [
   { sale: 10_010, rate: 12.5 },
 ];
 
-export default function RevenueCommissionsPage() {
+export default function RevenueCommissionsPage({ searchParams }: PageProps<"/revenue-commissions">) {
   if (IS_LIVE_MODE) {
     return (
       <>
@@ -32,7 +33,7 @@ export default function RevenueCommissionsPage() {
           description="Record sales your clients confirm, verify them, and track the commission due. Commission is calculated with fixed arithmetic, never by AI."
         />
         <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
-          <LiveRevenuePage />
+          <LiveRevenuePage searchParams={searchParams} />
         </Suspense>
       </>
     );
@@ -40,14 +41,27 @@ export default function RevenueCommissionsPage() {
   return <DemoRevenuePage />;
 }
 
-async function LiveRevenuePage() {
+async function LiveRevenuePage({ searchParams }: { searchParams: PageProps<"/revenue-commissions">["searchParams"] }) {
   const staff = await requireStaff();
-  const [clients, entries, replies] = await Promise.all([listClients(), listRevenueEntries(), listLiveReplies()]);
+  const requested = (await searchParams).reply;
+  const [clients, entries, { replies, phase4 }, campaigns] = await Promise.all([listClients(), listRevenueEntries(), listRepliesForReport(), listCampaignChoices()]);
+  // Names of linked customers only, for attribution labels. Unlinked sales show "Not linked".
+  const contactIds = [...new Set([...entries.map((e) => e.contactId), ...replies.map((r) => r.contactId)].filter((v): v is string => !!v))];
+  const customers = contactIds.length ? await customerNames(contactIds).catch(() => []) : [];
   return (
     <LiveRevenue
       initial={entries}
       clients={clients.filter((c) => c.status !== "archived").map((c) => ({ id: c.id, businessName: c.businessName, commissionRate: c.commissionRate }))}
-      replies={replies.map((r) => ({ id: r.id, clientId: r.clientId, label: `${r.campaignName} · ${r.replyText.slice(0, 60)}${r.replyText.length > 60 ? "…" : ""}` }))}
+      replies={replies.map((r) => ({
+        id: r.id, clientId: r.clientId, label: `${r.campaignName} · ${r.replyText.slice(0, 60)}${r.replyText.length > 60 ? "…" : ""}`,
+        contactId: r.contactId ?? null, campaignId: r.campaignId ?? null, campaignName: r.campaignName, createdAt: r.createdAt,
+        status: r.status, analysis: { category: r.analysis.category },
+        activities: r.activities ? r.activities.map((a) => ({ kind: a.kind, voidedAt: a.voidedAt })) : null,
+      }))}
+      campaigns={campaigns.map((c) => ({ id: c.id, clientId: c.clientId, name: c.name }))}
+      customers={customers.map((c) => ({ id: c.id, clientId: c.clientId, name: contactName(c) }))}
+      phase4={phase4}
+      initialReplyId={typeof requested === "string" ? requested.slice(0, 64) : undefined}
       canEdit={canEditClients(staff.role)}
     />
   );

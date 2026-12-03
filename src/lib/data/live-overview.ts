@@ -8,6 +8,7 @@ import type { ClientSummary } from "@/lib/clients/metrics";
 import type { DemoCampaignDraft } from "./demo-campaign-store";
 import type { DemoReplyRecord } from "./demo-reply-store";
 import type { RevenueEntry } from "./workflow-mappers";
+import { attributionContext, recoveryReport, type RecoveryReport } from "@/lib/attribution/attribution";
 
 export interface LiveOverview {
   campaignDrafts: number;
@@ -18,6 +19,8 @@ export interface LiveOverview {
   outstandingCommissionPence: number;
   recentCampaigns: Campaign[];
   priorities: Priority[];
+  /** Real counts and sums only; "Not available" items are listed, never estimated. */
+  report: RecoveryReport;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -90,6 +93,7 @@ export function computeLiveOverview(campaigns: DemoCampaignDraft[], replies: Dem
     outstandingCommissionPence: verified.filter((r) => r.paymentStatus !== "paid").reduce((s, r) => s + r.commissionPence, 0),
     recentCampaigns,
     priorities: priorities.slice(0, 8),
+    report: recoveryReport(replies, revenue, attributionContext(replies, campaigns.map((c) => ({ id: c.id, name: c.campaignName })), [])),
   };
 }
 

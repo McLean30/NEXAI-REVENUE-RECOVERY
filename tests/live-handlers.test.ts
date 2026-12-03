@@ -258,7 +258,7 @@ describe("live NRR 04 (reply analysis saved as a lead)", () => {
       category: "interested", summary: AI.summary, recommended_action: AI.recommended_action, warnings: [], lead_status: "awaiting_review", note: "",
       status_history: [{ status: "awaiting_review", at: "2026-12-02T10:00:00Z" }], created_at: "2026-12-02T10:00:00Z", updated_at: "2026-12-02T10:00:00Z",
     };
-    const { db, calls } = fakeDb((c) => (c.table === "nrr_clients" ? { data: clientRow(), error: null } : { data: saved, error: null }));
+    const { db, calls } = fakeDb((c) => (c.table === "nrr_clients" ? { data: clientRow(), error: null } : c.op === "select" ? { data: null, error: null } : { data: saved, error: null }));
     const out = await (await handleLiveReply(req("/api/nrr04/analyse-reply", input), deps(db, vi.fn(async () => res(AI))))).json();
     expect(out).toMatchObject({ ok: true, record: { id: REPLY_ID, status: "awaiting_review", analysis: { category: "interested", requires_human: true, stop_followups: true } } });
     const insert = calls.find((c) => c.op === "insert")!;
@@ -292,7 +292,7 @@ describe("notification events from live handlers", () => {
       category: "interested", summary: "s", recommended_action: "a", warnings: [], lead_status: "awaiting_review", note: "",
       status_history: [], created_at: "2026-12-02T10:00:00Z", updated_at: "2026-12-02T10:00:00Z",
     };
-    const { db } = fakeDb((c) => (c.table === "nrr_clients" ? { data: clientRow(), error: null } : { data: saved, error: null }));
+    const { db } = fakeDb((c) => (c.table === "nrr_clients" ? { data: clientRow(), error: null } : c.op === "select" ? { data: null, error: null } : { data: saved, error: null }));
     const AI = { category: "interested", summary: "s", recommended_action: "a", requires_human: true, stop_followups: true, warnings: [] };
     await handleLiveReply(req("/api/nrr04/analyse-reply", { client_id: CLIENT, campaign_name: "Winter service reminder", reply_text: "Yes please.", confirmed: true }),
       deps(db, vi.fn(async () => res(AI)), { notify: { replyAnalysed } as unknown as LiveDeps["notify"] }));
