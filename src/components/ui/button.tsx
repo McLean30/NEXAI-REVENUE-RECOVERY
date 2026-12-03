@@ -7,7 +7,7 @@ type Variant = "primary" | "secondary" | "ghost" | "danger" | "success";
 type Size = "sm" | "md" | "lg" | "icon";
 
 const base =
-  "inline-flex shrink-0 select-none items-center justify-center gap-2 rounded-xl font-semibold whitespace-nowrap transition-[background-color,border-color,color,box-shadow,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand active:translate-y-px disabled:pointer-events-none disabled:opacity-55 aria-disabled:pointer-events-none aria-disabled:opacity-55";
+  "inline-flex shrink-0 select-none items-center justify-center gap-2 rounded-xl text-center leading-snug font-semibold max-w-full [&>svg]:shrink-0 transition-[background-color,border-color,color,box-shadow,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand active:translate-y-px disabled:pointer-events-none disabled:opacity-55 aria-disabled:pointer-events-none aria-disabled:opacity-55";
 
 const variants: Record<Variant, string> = {
   primary: "bg-brand text-white shadow-[0_1px_2px_rgb(22_120_220/0.25),inset_0_1px_0_rgb(255_255_255/0.12)] hover:bg-brand-600",
@@ -17,11 +17,13 @@ const variants: Record<Variant, string> = {
   success: "bg-teal-700 text-white shadow-sm hover:bg-[#055f55]",
 };
 
-// Mobile sizes are at least 44px tall for comfortable touch targets.
+// Mobile sizes are at least 44px tall for comfortable touch targets. Heights are
+// minimums so a long label can wrap inside the button on a narrow screen instead
+// of spilling out (labels still sit on one line wherever they fit).
 const sizes: Record<Size, string> = {
-  sm: "h-10 px-3 text-sm sm:h-9",
-  md: "h-11 px-4 text-sm sm:h-10",
-  lg: "h-12 px-5 text-[15px]",
+  sm: "min-h-10 px-3 py-1.5 text-sm sm:min-h-9",
+  md: "min-h-11 px-4 py-2 text-sm sm:min-h-10",
+  lg: "min-h-12 px-5 py-2.5 text-[15px]",
   icon: "size-11 sm:size-10",
 };
 

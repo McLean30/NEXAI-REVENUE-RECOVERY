@@ -23,8 +23,9 @@ interface CardHeaderProps {
 export function CardHeader({ title, description, action, icon, className, headingLevel = "h2", id }: CardHeaderProps) {
   const Heading = headingLevel;
   return (
-    <div className={cn("flex items-start justify-between gap-3 border-b border-line px-5 py-4 sm:px-6", className)}>
-      <div className="flex min-w-0 items-start gap-3">
+    // Wraps on narrow screens: the action (e.g. a badge) moves below the title instead of squeezing it.
+    <div className={cn("flex flex-wrap items-start justify-between gap-x-3 gap-y-2 border-b border-line px-5 py-4 sm:px-6", className)}>
+      <div className="flex min-w-0 flex-[1_1_15rem] items-start gap-3">
         {icon && (
           <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl bg-ice text-brand" aria-hidden>
             {icon}
@@ -37,7 +38,7 @@ export function CardHeader({ title, description, action, icon, className, headin
           {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
         </div>
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className="max-w-full shrink-0">{action}</div>}
     </div>
   );
 }

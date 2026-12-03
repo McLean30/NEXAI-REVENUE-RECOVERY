@@ -103,7 +103,7 @@ export function Nrr01AnalysisPanel({
         </p>
 
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-          <Field id={offerId} label="Approved offer (optional)" hint="Only add an offer the business has already approved. Max 200 characters.">
+          <Field id={offerId} label="Approved offer" hint="Only add an offer the business has already approved. Max 200 characters.">
             <Input
               id={offerId}
               value={offer}
