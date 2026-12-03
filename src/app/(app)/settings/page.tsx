@@ -9,7 +9,6 @@ import {
   Palette,
   ShieldCheck,
   Sparkles,
-  Users,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -33,9 +32,8 @@ interface SettingsArea {
 
 const AREAS: SettingsArea[] = [
   { icon: Building, title: "Nexai account", description: "Company details, billing contact and default commission terms.", milestone: 2 },
-  { icon: Users, title: "Team members", description: "Invite Nexai staff, assign roles (owner, admin, operator, viewer) and client access from the dashboard. Today this is done by a database administrator.", milestone: 7 },
-  { icon: Workflow, title: "Make.com connections", description: "Server-side webhooks for NRR 01–04, configured per environment.", milestone: 3 },
-  { icon: Mail, title: "Brevo connections", description: "Per-client sender details, lists and campaign draft preparation.", milestone: 4 },
+  { icon: Workflow, title: "Make.com connections", description: "The NRR 01–04 webhook addresses are set in Vercel's environment settings, not here.", milestone: 3 },
+  { icon: Mail, title: "Brevo connections", description: "Per-client sender details and lists. Today, unsent drafts are created through NRR 03 with the Nexai sender.", milestone: 4 },
   { icon: Sparkles, title: "OpenAI configuration", description: "Model choice and usage limits for analysis, copywriting and reply classification.", milestone: 3 },
   { icon: Lock, title: "Security settings", description: "Sign-in policy, multi-factor authentication, session length and audit log access.", milestone: 7 },
   { icon: Palette, title: "Branding", description: "Upload the official Nexai logo and adjust workspace branding.", milestone: 7 },
@@ -45,7 +43,7 @@ export default function SettingsPage() {
   const envStatus = getServerConfigStatus();
   return (
     <>
-      <PageHeader title="Settings" description="Workspace configuration, connections and security. Most settings arrive with the milestones that need them." />
+      <PageHeader title="Settings" description="Workspace configuration, connections, notifications and security." />
 
       <div className="space-y-6 lg:space-y-8">
         {IS_LIVE_MODE ? (
@@ -65,8 +63,8 @@ export default function SettingsPage() {
             <CardBody className="grid gap-6 lg:grid-cols-2">
               <ul className="space-y-2.5 text-sm leading-relaxed text-ink">
                 <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Client records are stored in Supabase and available on any device you sign in from.</li>
-                <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Only active Revenue Recovery staff can sign in. A Supabase account on its own grants no access.</li>
-                <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Row Level Security limits every query to the clients your role permits.</li>
+                <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Only the owner account can sign in (password only). Any other Supabase account is refused.</li>
+                <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Row Level Security protects every query in the database, not just in the dashboard.</li>
                 <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Client changes are recorded in an access-controlled audit log.</li>
                 <li className="flex gap-2.5"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-teal-700" aria-hidden />Revenue Recovery tables are prefixed nrr_ and kept separate from other Nexai applications.</li>
               </ul>
@@ -119,7 +117,7 @@ export default function SettingsPage() {
 
         <section aria-labelledby="areas-heading">
           <h2 id="areas-heading" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
-            Planned settings
+            Not yet configurable in the dashboard
           </h2>
           <ul className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
             {AREAS.map(({ icon: Icon, title, description, milestone }) => (
@@ -128,12 +126,12 @@ export default function SettingsPage() {
                   <span className="grid size-10 place-items-center rounded-xl bg-ice text-brand" aria-hidden>
                     <Icon className="size-5" />
                   </span>
-                  <Badge tone="slate">Milestone {milestone}</Badge>
+                  {!IS_LIVE_MODE && <Badge tone="slate">Milestone {milestone}</Badge>}
                 </div>
                 <h3 className="mt-4 text-[15px] font-semibold text-navy">{title}</h3>
                 <p className="mt-1 flex-1 text-sm leading-relaxed text-muted">{description}</p>
                 <p className="mt-4 flex items-center gap-1.5 text-xs font-medium text-muted">
-                  <Lock className="size-3.5" aria-hidden /> Not configurable yet
+                  <Lock className="size-3.5" aria-hidden /> Not configurable here yet
                 </p>
               </li>
             ))}
@@ -155,7 +153,6 @@ export default function SettingsPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={v.serverOnly ? "navy" : "sky"} dot={false}>{v.serverOnly ? "Server only" : "Public"}</Badge>
-                  <Badge tone="slate" dot={false}>M{v.milestone}</Badge>
                   {v.configured ? <Badge tone="teal">Provided</Badge> : <Badge tone="slate">Not set</Badge>}
                 </div>
               </li>

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { INTEGRATION_STATUS_LABELS, MAKE_SCENARIOS } from "@/lib/integrations/registry";
+import { INTEGRATION_STATUS_LABELS, MAKE_SCENARIOS, formatVerifiedOn } from "@/lib/integrations/registry";
 import { Suspense } from "react";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { DemoCampaignStudio, type ScenarioStatus } from "@/components/campaigns/demo-campaign-studio";
@@ -16,8 +16,9 @@ export default function CampaignStudioPage() {
   const statuses = MAKE_SCENARIOS.map((s) => ({
     id: s.id,
     name: s.name,
-    label: INTEGRATION_STATUS_LABELS[s.status],
-    tone: s.status === "connected_tested" || s.status === "connected_safety_tested" ? ("teal" as const) : s.status === "connected_untested" ? ("sky" as const) : ("slate" as const),
+    label: s.status === "live_tested" && s.verifiedOn ? `${INTEGRATION_STATUS_LABELS[s.status]} · ${formatVerifiedOn(s.verifiedOn)}` : INTEGRATION_STATUS_LABELS[s.status],
+    tone: s.status === "live_tested" ? ("teal" as const) : s.status === "connected_untested" ? ("sky" as const) : ("slate" as const),
+    detail: s.evidence,
   }));
   if (IS_DEMO_MODE) {
     return (

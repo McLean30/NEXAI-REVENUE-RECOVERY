@@ -52,7 +52,23 @@ export async function listLiveReplies(): Promise<DemoReplyRecord[]> {
   const { data, error } = await supabase
     .from("nrr_replies").select("*, nrr_clients(business_name)").is("archived_at", null).order("created_at", { ascending: false }).limit(500);
   if (error) throw new Error("Unable to load replies.");
-  return split<ReplyRow>(data).map(({ row, clientName }) => replyFromRow(row, clientName));
+  const rows = split<ReplyRow>(data);
+  const noteTimes = await noteSaveTimes(supabase, rows.map(({ row }) => row.id));
+  return rows.map(({ row, clientName }) => replyFromRow(row, clientName, noteTimes.get(row.id) ?? null));
+}
+
+/** Latest note-save time per reply, from the audit log (read-only). */
+export async function noteSaveTimes(supabase: Awaited<ReturnType<typeof db>>, replyIds: string[]): Promise<Map<string, string>> {
+  const times = new Map<string, string>();
+  if (replyIds.length === 0) return times;
+  // No id filter (keeps the request URL short for long lists); newest first, first hit per reply wins.
+  const wanted = new Set(replyIds);
+  const { data } = await supabase.from("nrr_audit_events").select("entity_id, occurred_at")
+    .eq("entity", "reply").eq("action", "reply_updated").order("occurred_at", { ascending: false }).limit(5000);
+  for (const e of (data ?? []) as { entity_id: string; occurred_at: string }[]) {
+    if (wanted.has(e.entity_id) && !times.has(e.entity_id)) times.set(e.entity_id, e.occurred_at);
+  }
+  return times;
 }
 
 export async function listRevenueEntries(): Promise<RevenueEntry[]> {

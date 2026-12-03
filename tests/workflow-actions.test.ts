@@ -30,6 +30,8 @@ vi.mock("@/lib/supabase/server", () => ({
         insert: (p: unknown) => ((call.op = "insert"), (call.payload = p), b),
         update: (p: unknown) => ((call.op = "update"), (call.payload = p), b),
         eq: (k: string, v: unknown) => (call.filters.push([k, v]), b),
+        order: () => b,
+        limit: () => b,
         maybeSingle: async () => result(),
         single: async () => result(),
         then: (res: (r: unknown) => unknown) => Promise.resolve(result()).then(res),

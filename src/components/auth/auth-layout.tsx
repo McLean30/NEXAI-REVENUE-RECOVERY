@@ -24,7 +24,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
         </div>
         <p className="relative flex items-center gap-2 text-sm text-[#9fb3cc]">
           <ShieldCheck className="size-4 text-[#6cd6c8]" aria-hidden />
-          Internal use by authorised Nexai staff only.
+          Private Nexai dashboard. Authorised use only.
         </p>
       </aside>
       <div className="flex flex-col">

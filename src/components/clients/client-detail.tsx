@@ -261,7 +261,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
                   </p>
                 </>
               }
-              footer="Lead-by-lead tracking arrives with the Reply Analyser."
+              footer={demo ? "Lead-by-lead tracking arrives with the Reply Analyser." : "Each lead, its status and your notes are on Replies & Leads."}
             />
             <FutureCard
               tag={tag}
@@ -319,7 +319,9 @@ export function ClientDetail({ clientId }: { clientId: string }) {
               </ol>
             )}
             <p className="border-t border-line px-5 py-3 text-xs text-muted sm:px-6">
-              Logging calls and follow-up tasks will be added in a later milestone.
+              {demo
+                ? "Logging calls and follow-up tasks will be added in a later milestone."
+                : "Shows changes to this client's record. Lead status changes and notes are on Replies & Leads; calls aren't logged here."}
             </p>
           </Card>
         </div>
@@ -405,12 +407,14 @@ function MiniStat({ label, value, detail }: { label: string; value: string; deta
 }
 
 function FutureCard({ icon: Icon, title, milestone, body, footer, tag }: { icon: LucideIcon; title: string; milestone: number | string; body: ReactNode; footer: string; tag?: ReactNode }) {
+  // Milestone tags only mean something in the demo (they describe the build plan).
+  const showMilestone = Boolean(tag);
   return (
     <Card className="flex flex-col">
       <CardHeader title={title} icon={<Icon className="size-[18px]" />} action={tag} headingLevel="h2" />
       <CardBody className="flex-1">{body}</CardBody>
       <p className="flex items-center gap-2 border-t border-line px-5 py-3 text-xs text-muted sm:px-6">
-        <span className="rounded-md bg-ice px-1.5 py-0.5 font-semibold text-brand-700">M{milestone}</span>
+        {showMilestone && <span className="rounded-md bg-ice px-1.5 py-0.5 font-semibold text-brand-700">M{milestone}</span>}
         {footer}
       </p>
     </Card>

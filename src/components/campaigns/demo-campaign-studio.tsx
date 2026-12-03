@@ -22,6 +22,7 @@ import { formatDateTime } from "@/lib/format";
 import type { DatabaseFacts, SegmentFacts } from "@/lib/campaigns/preparation";
 import { BrevoPreparation } from "./brevo-preparation";
 import { BrevoDraftCreation } from "./brevo-draft";
+import { EmailText } from "./email-text";
 import { cn } from "@/lib/utils";
 
 export interface ScenarioStatus {
@@ -29,6 +30,8 @@ export interface ScenarioStatus {
   name: string;
   label: string;
   tone: Tone;
+  /** What the verified test proved, and its limits. */
+  detail?: string;
 }
 
 export const DRAFT_STATUS_LABEL = "DEMO DRAFT — NOT APPROVED FOR SENDING";
@@ -95,7 +98,7 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
           <p className="flex gap-2 border-t border-line px-5 py-3 text-xs text-muted">
             <HardDrive className="mt-0.5 size-3.5 shrink-0" aria-hidden />
             {live
-              ? "Saved in the Revenue Recovery database: available on any device you sign in from, to staff with access to the client."
+              ? "Saved in the Revenue Recovery database, so it's the same on every device you sign in from."
               : "Demo drafts are saved in this browser only. They aren\u2019t shared between devices or people, and they never go to the database."}
           </p>
         </Card>
@@ -122,12 +125,13 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
       </div>
 
       <Card>
-        <CardHeader title="Make.com scenarios" description={live ? "Connection status" : "Connection status in this demo"} icon={<Workflow className="size-[18px]" />} />
+        <CardHeader title="Make.com scenarios" description="Last verified test results. Live connectivity isn't monitored here: a scenario switched off in Make.com still shows its last result." icon={<Workflow className="size-[18px]" />} />
         <ul className="grid divide-y divide-line sm:grid-cols-2 sm:divide-y-0 xl:grid-cols-4" data-testid="scenario-status">
           {scenarios.map((s) => (
             <li key={s.id} className="border-line p-5 sm:border-t xl:border-t-0 xl:border-l xl:first:border-l-0">
-              <Badge tone={s.tone}>{s.label}</Badge>
+              <Badge tone={s.tone} className="max-w-full whitespace-normal">{s.label}</Badge>
               <p className="mt-2 text-sm font-semibold text-navy">{s.name}</p>
+              {s.detail && <p className="mt-1 text-xs leading-relaxed text-muted">{s.detail}</p>}
             </li>
           ))}
         </ul>
@@ -159,7 +163,7 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const ids = { name: useId(), subject: useId(), email: useId(), follow: useId(), cta: useId() };
   const dirty = JSON.stringify(w) !== JSON.stringify(pickWorking(draft));
-  const flags = useMemo(() => reviewFlags(w, { approvedOffer: draft.approvedOffer, ctaUrl: draft.ctaUrl }), [w, draft.approvedOffer, draft.ctaUrl]);
+  const flags = useMemo(() => reviewFlags(w, { approvedOffer: draft.approvedOffer, ctaUrl: draft.ctaUrl, businessName: draft.clientName }), [w, draft.approvedOffer, draft.ctaUrl, draft.clientName]);
   const set = (k: keyof Working) => (e: { target: { value: string } }) => setW((cur) => ({ ...cur, [k]: e.target.value }));
 
   useEffect(() => {
@@ -381,7 +385,7 @@ function EditableText({ id, label, editing, value, onChange, rows }: { id: strin
   return editing ? (
     <Textarea id={id} aria-label={label} value={value} onChange={onChange} rows={rows} maxLength={10_000} className="font-[inherit] leading-relaxed" />
   ) : (
-    <div className="rounded-lg bg-canvas/70 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]">{value}</div>
+    <EmailText text={value} className="rounded-lg bg-canvas/70 p-3" />
   );
 }
 
@@ -423,16 +427,12 @@ function PersonalisedPreview({ emailBody, followUpEmail }: { emailBody: string; 
       <div className="mt-3 grid gap-3 xl:grid-cols-2">
         <div>
           <p className="text-xs font-semibold tracking-wide text-muted uppercase">Main email · example preview</p>
-          <div className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="preview-email">
-            {previewPersonalisation(emailBody, person.firstName)}
-          </div>
+          <EmailText mode="preview" text={previewPersonalisation(emailBody, person.firstName)} className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3" testId="preview-email" />
         </div>
         {followUpEmail && (
           <div>
             <p className="text-xs font-semibold tracking-wide text-muted uppercase">Follow-up · example preview</p>
-            <div className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="preview-followup">
-              {previewPersonalisation(followUpEmail, person.firstName)}
-            </div>
+            <EmailText mode="preview" text={previewPersonalisation(followUpEmail, person.firstName)} className="mt-1 rounded-lg border border-dashed border-line bg-canvas/60 p-3" testId="preview-followup" />
           </div>
         )}
       </div>

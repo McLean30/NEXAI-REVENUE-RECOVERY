@@ -42,7 +42,7 @@ describe("Brevo first-name placeholder", () => {
       `${T} {{ unknown }}`,
     ]) {
       const flags = reviewFlags({ ...clean, emailBody: `Hello ${other},` }, { approvedOffer: null, ctaUrl: null });
-      expect(flags.map((f) => f.message), other).toContain("Contains a placeholder that needs replacing.");
+      expect(flags.some((f) => /(unresolved|unsupported first-name) placeholder/.test(f.message)), other).toBe(true);
     }
   });
 

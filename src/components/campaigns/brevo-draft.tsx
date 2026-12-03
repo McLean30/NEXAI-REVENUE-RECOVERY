@@ -14,6 +14,7 @@ import {
 import { matchSegmentIn } from "@/lib/demo/segment-match";
 import type { DraftResponse } from "@/lib/integrations/nrr03-draft-handler";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { EmailText } from "./email-text";
 
 const CLIENT_TIMEOUT_MS = 65_000;
 
@@ -216,7 +217,7 @@ export function BrevoDraftCreation({ draft, editing, dirty, segments, database }
             </dl>
             <div>
               <p className="text-xs font-semibold tracking-wide text-muted uppercase">Email content (as stored, with the Brevo first-name placeholder)</p>
-              <div className="mt-1 max-h-64 overflow-auto rounded-lg bg-surface p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="draft-confirm-email">{draft.emailBody}</div>
+              <div className="mt-1 max-h-64 overflow-auto rounded-lg bg-surface p-3"><EmailText text={draft.emailBody} testId="draft-confirm-email" /></div>
             </div>
             {phase.kind === "loading" ? (
               <Loading startedAt={phase.startedAt} />

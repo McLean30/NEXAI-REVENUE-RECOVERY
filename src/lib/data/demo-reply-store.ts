@@ -24,6 +24,8 @@ export interface DemoReplyRecord {
   /** Always starts at awaiting_review, whatever the AI category. */
   status: LeadStatus;
   note: string;
+  /** When the private note was last saved (null if never). */
+  noteSavedAt?: string | null;
   history: { status: LeadStatus; at: string }[];
   createdAt: string;
   updatedAt: string;
@@ -91,7 +93,8 @@ export function setReplyStatus(id: string, status: LeadStatus) {
 }
 
 export function setReplyNote(id: string, note: string) {
-  write(listReplies().map((r) => (r.id === id ? { ...r, note: note.slice(0, 2000), updatedAt: new Date().toISOString() } : r)));
+  const now = new Date().toISOString();
+  write(listReplies().map((r) => (r.id === id ? { ...r, note: note.slice(0, 2000), noteSavedAt: now, updatedAt: now } : r)));
 }
 
 export function deleteReply(id: string) {

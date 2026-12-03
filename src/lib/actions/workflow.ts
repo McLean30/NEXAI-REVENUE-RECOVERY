@@ -107,7 +107,9 @@ async function readReply(supabase: Awaited<ReturnType<typeof db>>, replyId: stri
   const { data } = await supabase.from("nrr_replies").select("*, nrr_clients(business_name)").eq("id", replyId).maybeSingle();
   if (!data) return null;
   const { nrr_clients: client, ...row } = data as ReplyRow & { nrr_clients: { business_name: string } | null };
-  return replyFromRow(row as ReplyRow, client?.business_name ?? "");
+  const { data: lastNote } = await supabase.from("nrr_audit_events").select("occurred_at")
+    .eq("entity", "reply").eq("action", "reply_updated").eq("entity_id", replyId).order("occurred_at", { ascending: false }).limit(1).maybeSingle();
+  return replyFromRow(row as ReplyRow, client?.business_name ?? "", lastNote?.occurred_at ?? null);
 }
 
 /** Manual lead status: records history only. Triggers no email, contact update or automation. */

@@ -236,7 +236,7 @@ export function ClientForm({ repository, client, demoMode }: ClientFormProps) {
         </Field>
       </FormSection>
 
-      <FormSection icon={<NotebookPen className="size-[18px]" />} title="Internal notes" description="Visible to Nexai staff only. Never shared with the client or their customers.">
+      <FormSection icon={<NotebookPen className="size-[18px]" />} title="Internal notes" description="Private to Nexai. Never shared with the client or their customers.">
         <Field id={id("internalNotes")} label="Internal notes" error={errors.internalNotes} className="md:col-span-2">
           <Textarea {...ctl("internalNotes")} value={values.internalNotes} onChange={(e) => setField("internalNotes", e.target.value)} rows={4} placeholder="Preferences, agreements, reminders…" />
         </Field>

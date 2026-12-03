@@ -9,6 +9,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Textarea } from "@/components/ui/form-controls";
 import { AnalysisResults, LoadingNotice, type AnalysisMeta } from "@/components/contacts/demo/nrr01-analysis-panel";
 import { containsContactDetails } from "@/lib/integrations/contact-details";
+import { BRAND_TONE_MAX, RECOMMENDED_BRAND_TONE } from "@/lib/campaigns/writing-style";
 import type { Nrr01Analysis } from "@/lib/integrations/nrr01-response";
 import type { LiveAnalyseResponse, LiveCampaignResponse } from "@/lib/integrations/live-handlers";
 
@@ -187,7 +188,8 @@ function ErrorBox({ title, error, onRetry }: { title: string; error: { code: str
 
 function CreateLiveCampaignDraft({ clientId, analysisId }: { clientId: string; analysisId: string }) {
   const router = useRouter();
-  const [brandTone, setBrandTone] = useState("");
+  // Pre-filled with the recommended writing brief; edit it to suit the client.
+  const [brandTone, setBrandTone] = useState(RECOMMENDED_BRAND_TONE);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const inFlight = useRef(false);
   const toneId = useId();
@@ -217,9 +219,14 @@ function CreateLiveCampaignDraft({ clientId, analysisId }: { clientId: string; a
         NRR 02 turns this saved analysis into campaign copy you can review and edit in Campaign Studio. It sends only the business details, target
         segment, strategy and brand tone. The draft is saved for this client and is <strong>not approved for sending</strong>.
       </p>
-      <Field id={toneId} label="Brand tone" required hint="e.g. friendly, local and reassuring; no hard sell." error={contactProblem || undefined}>
-        <Textarea id={toneId} rows={2} value={brandTone} maxLength={1000} onChange={(e) => setBrandTone(e.target.value)} disabled={loading} />
+      <Field id={toneId} label="Brand tone and writing style" required
+        hint={`Sent to NRR 02 as the brand tone. Pre-filled with Nexai's recommended plain, conversational style; adjust it for this client. ${brandTone.length}/${BRAND_TONE_MAX} characters.`}
+        error={contactProblem || undefined}>
+        <Textarea id={toneId} rows={6} value={brandTone} maxLength={BRAND_TONE_MAX} onChange={(e) => setBrandTone(e.target.value)} disabled={loading} />
       </Field>
+      {brandTone !== RECOMMENDED_BRAND_TONE && (
+        <Button variant="ghost" size="sm" onClick={() => setBrandTone(RECOMMENDED_BRAND_TONE)} disabled={loading}>Restore recommended style</Button>
+      )}
       <Button onClick={create} disabled={!canCreate} loading={loading} icon={<PenLine className="size-4" aria-hidden />}>
         {loading ? "Creating…" : "Create Campaign Draft"}
       </Button>

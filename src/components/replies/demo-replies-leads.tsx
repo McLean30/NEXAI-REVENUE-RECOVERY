@@ -157,7 +157,7 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
                   <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
                   <Input id={ids.q} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search replies" className="pl-9" />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
                   <div>
                     <label htmlFor={ids.cat} className="sr-only">Filter by category</label>
                     <Select id={ids.cat} name="category" value={cat} onChange={(e) => setCat(e.target.value)}>
@@ -196,7 +196,9 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
                         </span>
                         <span className="mt-1.5 block truncate text-sm text-ink">{r.replyText}</span>
                         <span className="mt-0.5 block truncate text-xs text-muted">
-                          {r.status === "awaiting_review" ? "Human review pending" : "Reviewed by a person"} · {formatDateTime(r.createdAt)}
+                          {r.status === "awaiting_review"
+                            ? `Analysed ${formatDateTime(r.createdAt)} · awaiting review`
+                            : `Status updated ${formatDateTime(lastStatusAt(r))}`}
                         </span>
                       </button>
                     </li>
@@ -206,7 +208,7 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
               <p className="flex gap-2 border-t border-line px-4 py-3 text-xs text-muted">
                 {live ? <Database className="mt-0.5 size-3.5 shrink-0" aria-hidden /> : <HardDrive className="mt-0.5 size-3.5 shrink-0" aria-hidden />}
                 {live
-                  ? "Replies, statuses and notes are saved in the database and visible to staff with access to this client."
+                  ? "Replies, statuses and notes are saved in the database, so they're the same on every device you sign in from."
                   : "Demo replies and statuses are saved in this browser only. They aren\u2019t shared between devices or people and never go to the database."}
               </p>
             </Card>
@@ -328,7 +330,7 @@ function AnalyseReplyForm({ clientId, clientName, segments, live, campaigns, onS
             <Input id={ids.camp} list={ids.list} value={campaignName} maxLength={200} onChange={(e) => setCampaignName(e.target.value)} placeholder="e.g. Winter Boiler Service Reminder" disabled={loading} autoComplete="off" />
             <datalist id={ids.list}>{[...new Set(campaignNames)].map((n) => <option key={n} value={n} />)}</datalist>
           </Field>
-          <Field id={ids.seg} label="Target segment (optional)">
+          <Field id={ids.seg} label="Target segment">
             <Select id={ids.seg} value={segment} onChange={(e) => setSegment(e.target.value)} disabled={loading}>
               <option value="">None</option>
               {segments.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -465,6 +467,11 @@ function ReplyDetail({ record: r, backend, canEdit, onDeleted }: { record: DemoR
         <CardBody className="space-y-4">
           <fieldset>
             <legend className="text-sm font-semibold text-navy">Lead status</legend>
+            <p className="mt-0.5 text-xs text-muted" data-testid="status-since">
+              {r.history.length > 1
+                ? <>Set to &ldquo;{LEAD_STATUS_LABELS[r.status]}&rdquo; on {formatDateTime(lastStatusAt(r))}. Reply analysed {formatDateTime(r.createdAt)}.</>
+                : <>Reply analysed {formatDateTime(r.createdAt)}. No one has changed the status yet.</>}
+            </p>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {LEAD_STATUS_KEYS.map((s) => (
                 <label key={s} className={cn("flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm", r.status === s ? "border-brand/40 bg-ice/60" : "border-line")}>
@@ -490,14 +497,22 @@ function ReplyDetail({ record: r, backend, canEdit, onDeleted }: { record: DemoR
           <div>
             <label htmlFor={noteId} className="text-sm font-semibold text-navy">Private note (optional)</label>
             <Textarea id={noteId} className="mt-1.5" rows={3} maxLength={2000} value={note} disabled={!canEdit} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Called the client on Friday; they'll ring the customer." />
-            <div className="mt-2 flex justify-end">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-muted" data-testid="note-saved">
+                {r.note ? (r.noteSavedAt ? `Last saved ${formatDateTime(r.noteSavedAt)}` : "Saved") : "No note saved yet"}
+              </span>
               <Button variant="secondary" size="sm" disabled={!canEdit || busy || note === r.note} onClick={() => run(() => backend.setNote(r.id, note), { title: "Note saved" })}>Save note</Button>
             </div>
           </div>
           <div>
             <p className="text-xs font-semibold tracking-wide text-muted uppercase">History</p>
             <ol className="mt-1 space-y-1 text-sm text-ink" data-testid="status-history">
-              {r.history.map((h, i) => <li key={i}>{formatDateTime(h.at)} — {LEAD_STATUS_LABELS[h.status]}</li>)}
+              {r.history.map((h, i) => (
+                <li key={i} className="flex flex-col sm:flex-row sm:gap-2">
+                  <span className="shrink-0 text-muted tabular-nums">{formatDateTime(h.at)}</span>
+                  <span>{i === 0 ? `Reply analysed by NRR 04 · ${LEAD_STATUS_LABELS[h.status]}` : `Status changed to ${LEAD_STATUS_LABELS[h.status]}`}</span>
+                </li>
+              ))}
             </ol>
           </div>
           <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted">
@@ -530,6 +545,11 @@ function ReplyDetail({ record: r, backend, canEdit, onDeleted }: { record: DemoR
       />
     </div>
   );
+}
+
+/** When the current status was set (the latest history entry; the analysis time if never changed). */
+function lastStatusAt(r: DemoReplyRecord): string {
+  return r.history.length ? r.history[r.history.length - 1].at : r.createdAt;
 }
 
 function Block({ letter, title, icon, children, testId }: { letter: string; title: string; icon: ReactNode; children: ReactNode; testId: string }) {

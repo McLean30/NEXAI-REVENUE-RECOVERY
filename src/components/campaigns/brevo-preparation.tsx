@@ -13,6 +13,7 @@ import {
 import { matchSegmentIn } from "@/lib/demo/segment-match";
 import type { PrepareResponse } from "@/lib/integrations/nrr03-handler";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { EmailText } from "./email-text";
 
 const CLIENT_TIMEOUT_MS = 65_000;
 
@@ -174,9 +175,9 @@ export function BrevoPreparation({
         </dl>
         <details className="rounded-xl border border-line bg-canvas/50">
           <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-navy">Main email and follow-up</summary>
-          <div className="space-y-3 border-t border-line px-4 py-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]">
-            <p>{draft.emailBody}</p>
-            {draft.followUpEmail && <p className="border-t border-line pt-3">{draft.followUpEmail}</p>}
+          <div className="space-y-3 border-t border-line px-4 py-3">
+            <EmailText text={draft.emailBody} />
+            {draft.followUpEmail && <EmailText text={draft.followUpEmail} className="border-t border-line pt-3" />}
           </div>
         </details>
 
@@ -207,10 +208,10 @@ export function BrevoPreparation({
             </dl>
             <div>
               <p className="text-xs font-semibold tracking-wide text-muted uppercase">Email content</p>
-              <div className="mt-1 max-h-64 overflow-auto rounded-lg bg-surface p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]">{draft.emailBody}</div>
+              <div className="mt-1 max-h-64 overflow-auto rounded-lg bg-surface p-3"><EmailText text={draft.emailBody} /></div>
             </div>
             <p className="text-xs text-muted">
-              NRR 03 runs in test mode and checks approval and eligibility. {live ? "Without final approval, expect it to block preparation." : "With no verified-eligible contacts and no approval, expect it to block preparation."}
+              NRR 03 runs in test mode and checks approval and eligibility. {live ? "Without final approval, expect it to block preparation." : "With no verified-eligible contacts and no approval, expect it to block preparation."}{" "}
               No contacts or names are sent.
             </p>
             {phase.kind === "loading" ? (
@@ -262,9 +263,12 @@ function PreparationResult({ record }: { record: PreparationRecord }) {
         <p className="flex items-start gap-2 font-bold"><ShieldAlert className="mt-0.5 size-5 shrink-0" aria-hidden />{BLOCKED_MESSAGE}</p>
         <p className="mt-1 text-sm">This is an expected safety block from NRR 03, not a system error. Nothing was created, sent or scheduled.</p>
         {record.reasons.length > 0 && (
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
-            {record.reasons.map((r, i) => <li key={i} className="[overflow-wrap:anywhere]">{r}</li>)}
-          </ul>
+          <div className="mt-2 text-sm">
+            <p className="text-xs font-semibold tracking-wide uppercase">NRR 03&rsquo;s own message (from Make.com)</p>
+            <ul className="mt-1 list-disc space-y-1 pl-5" data-testid="preparation-reasons">
+              {record.reasons.map((r, i) => <li key={i} className="[overflow-wrap:anywhere]">{r}</li>)}
+            </ul>
+          </div>
         )}
         <p className="mt-2 text-xs">Checked {formatDateTime(record.at)} · {Math.round(record.durationMs / 1000)}s · HTTP {record.httpStatus} · test mode</p>
       </div>

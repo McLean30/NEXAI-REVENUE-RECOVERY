@@ -152,6 +152,33 @@ describe("Replies & Leads (demo)", () => {
     expect(screen.queryByRole("button", { name: /send|email|schedule|reply to customer|sync|brevo/i })).toBeNull();
   });
 
+  it("distinguishes when a reply was analysed from when a person changed its status or saved a note", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-02T22:09:00Z") });
+    stubFetch(success("interested"));
+    renderPage();
+    await analyse();
+    await screen.findByTestId("reply-detail");
+    expect(screen.getByTestId("status-since").textContent).toMatch(/Reply analysed 2 Dec 2026, 22:09\. No one has changed the status yet\./);
+    expect(screen.getByTestId("note-saved").textContent).toBe("No note saved yet");
+    expect(screen.getByTestId("reply-list").textContent).toMatch(/Analysed 2 Dec 2026, 22:09 · awaiting review/);
+
+    vi.setSystemTime(new Date("2026-12-02T22:12:17Z"));
+    fireEvent.click(screen.getByRole("radio", { name: /Contact required/ }));
+    await waitFor(() => expect(screen.getByTestId("status-since").textContent).toMatch(/Set to “Contact required” on 2 Dec 2026, 22:12\. Reply analysed 2 Dec 2026, 22:09\./));
+    expect(screen.getByTestId("reply-list").textContent).toMatch(/Status updated 2 Dec 2026, 22:12/);
+    const history = screen.getByTestId("status-history").textContent!;
+    expect(history).toMatch(/2 Dec 2026, 22:09Reply analysed by NRR 04 · Awaiting review/);
+    expect(history).toMatch(/2 Dec 2026, 22:12Status changed to Contact required/);
+
+    vi.setSystemTime(new Date("2026-12-02T22:13:00Z"));
+    fireEvent.change(screen.getByLabelText(/Private note/), { target: { value: "Rang the client." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() => expect(screen.getByTestId("note-saved").textContent).toBe("Last saved 2 Dec 2026, 22:13"));
+    // The analysis time and status history are unchanged by saving a note.
+    expect(screen.getByTestId("status-history").querySelectorAll("li")).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
   it("searches and filters, and deletes only after confirmation", async () => {
     stubFetch(success("interested"));
     renderPage();

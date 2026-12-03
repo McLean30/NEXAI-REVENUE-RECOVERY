@@ -23,7 +23,7 @@ function draft(over: Partial<DemoCampaignDraft> = {}): DemoCampaignDraft {
     targetSegmentSource: "nrr02",
     subjectLines: ["Is your boiler ready for winter?", "A quick reminder about your boiler service"],
     subject: "Is your boiler ready for winter?",
-    emailBody: "Hello,\n\nIt has been a while since your last boiler service.",
+    emailBody: "Hello,\n\nIt has been a while since your last boiler service.\n\nKind regards,\nABC Plumbing & Heating",
     followUpEmail: "Hello again,\n\nJust a gentle reminder.",
     callToAction: "Reply to arrange a convenient time",
     warnings: ["Marketing eligibility is unverified."],
@@ -244,7 +244,7 @@ describe("Brevo Campaign Preparation (NRR 03, test mode)", () => {
 
 describe("Brevo first-name placeholder in Campaign Studio", () => {
   const T = '{{ contact.FIRSTNAME|default:"there" }}';
-  const withToken = () => draft({ emailBody: `Hello ${T},\n\nIt has been a while since your last boiler service.`, followUpEmail: `Hello ${T},\n\nJust a gentle reminder.` });
+  const withToken = () => draft({ emailBody: `Hello ${T},\n\nIt has been a while since your last boiler service.\n\nKind regards,\nABC Plumbing & Heating`, followUpEmail: `Hello ${T},\n\nJust a gentle reminder.` });
 
   it("shows the stored placeholder, an example-name preview for Sarah and for no first name, and no placeholder warning", () => {
     saveDraft(withToken());
@@ -257,7 +257,7 @@ describe("Brevo first-name placeholder in Campaign Studio", () => {
     fireEvent.click(within(preview).getByRole("radio", { name: "Customer with no first name" }));
     expect(screen.getByTestId("preview-email").textContent!.startsWith("Hello there,")).toBe(true);
     expect(screen.getByTestId("review-flags-none")).toBeInTheDocument();
-    expect(listDrafts()[0].emailBody).toBe(`Hello ${T},\n\nIt has been a while since your last boiler service.`);
+    expect(listDrafts()[0].emailBody).toBe(`Hello ${T},\n\nIt has been a while since your last boiler service.\n\nKind regards,\nABC Plumbing & Heating`);
   });
 
   it("keeps the exact placeholder through edit, save and reopen", () => {
@@ -294,7 +294,7 @@ describe("Brevo first-name placeholder in Campaign Studio", () => {
 describe("Create Brevo Draft (Milestone 7, test mode)", () => {
   afterEach(() => vi.unstubAllGlobals());
   const T = '{{ contact.FIRSTNAME|default:"there" }}';
-  const tokenDraft = () => draft({ emailBody: `Hello ${T},\n\nIt has been a while since your last boiler service.` });
+  const tokenDraft = () => draft({ emailBody: `Hello ${T},\n\nIt has been a while since your last boiler service.\n\nKind regards,\nABC Plumbing & Heating` });
   const created = { ok: true, outcome: "created", draft: { campaign_id: "123456", campaign_name: "Winter boiler service reminder", campaign_status: "draft", provider: "brevo", test_mode: true, sent: false, scheduled: false, recipients_attached: false }, meta: { test_mode: true, http_status: 200, duration_ms: 3000, completed_at: "2026-11-30T12:00:00.000Z", sent_fields: [], response_fields: [] } };
   const stub = (body: unknown, status = 200) => { const f = vi.fn(async () => new Response(JSON.stringify(body), { status })); vi.stubGlobal("fetch", f); return f; };
   const openConfirm = () => fireEvent.click(within(screen.getByTestId("brevo-draft")).getByRole("button", { name: "Create Brevo Draft" }));
@@ -335,7 +335,7 @@ describe("Create Brevo Draft (Milestone 7, test mode)", () => {
     const ok = await screen.findByTestId("draft-created");
     expect(f).toHaveBeenCalledTimes(1);
     const sent = JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body));
-    expect(sent).toMatchObject({ confirmation: "create-unsent-brevo-draft", draft: { email_body: `Hello ${T},\n\nIt has been a while since your last boiler service.` } });
+    expect(sent).toMatchObject({ confirmation: "create-unsent-brevo-draft", draft: { email_body: `Hello ${T},\n\nIt has been a while since your last boiler service.\n\nKind regards,\nABC Plumbing & Heating` } });
     expect(JSON.stringify(sent)).not.toMatch(/human_approved|draft_only|human_draft_approved|test_mode|recipient/);
     for (const t of ["Brevo draft created successfully", "123456", "Draft", "info@nexai-digital.com", "Test mode", "No recipients were attached.", "No emails were sent or scheduled."]) expect(ok.textContent).toContain(t);
     expect(listDrafts()[0].brevoDraft).toMatchObject({ campaignId: "123456", status: "draft", sent: false });

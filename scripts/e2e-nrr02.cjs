@@ -133,8 +133,10 @@ const mock = http.createServer((req, res) => {
   check("no send/schedule/approve/import/activate controls", (await main.getByRole("button", { name: /send|schedule|approve|import|activate/i }).count()) === 0);
   const scen = (await main.getByTestId("scenario-status").innerText()).split("\n").filter(Boolean);
   const statusOf = (id) => scen[scen.findIndex((l) => l.startsWith(id)) - 1];
-  check("scenario statuses: NRR 01/02 tested, NRR 03 safety block tested, NRR 04 awaiting live test",
-    statusOf("NRR 01") === "Connected · tested" && statusOf("NRR 02") === "Connected · tested" && statusOf("NRR 03") === "Connected · safety block tested" && statusOf("NRR 04") === "Connected · awaiting live test", scen.join(" | "));
+  const TESTED = "Tested from the live dashboard · 2 Dec 2026";
+  check("scenario statuses: all four verified from the live dashboard, with evidence",
+    ["NRR 01", "NRR 02", "NRR 03", "NRR 04"].every((id) => statusOf(id) === TESTED), scen.join(" | "));
+  check("NRR 04 status doesn't claim automatic email capture", /pasted/.test(scen.join(" ")) && /isn't built yet/.test(scen.join(" ")));
 
   // Brevo first-name placeholder: stored exactly, previewed only.
   const TOKEN = '{{ contact.FIRSTNAME|default:"there" }}';

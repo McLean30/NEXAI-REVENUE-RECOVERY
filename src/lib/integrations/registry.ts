@@ -1,28 +1,24 @@
 /**
- * Planned external integrations.
+ * Integration statuses shown in the dashboard. DESCRIPTIVE ONLY: nothing here
+ * calls Make.com or Brevo, and no status is checked in real time.
  *
- * This file is DESCRIPTIVE ONLY. Live integrations, demo mode only, aggregate
- * fictional data only: NRR 01 (Milestone 3, nrr01-*.ts) and NRR 02
- * (Milestone 4, nrr02-*.ts), NRR 03 in TEST MODE (Milestone 5, nrr03-*.ts:
- * safety block or simulated draft only), NRR 04 (Milestone 6, nrr04-*.ts:
- * reply analysis only, no outbound action). Nothing calls Brevo directly, and
- * BREVO_API_KEY is never read. Nothing calls OpenAI, Gmail or Outlook.
- * Mark a scenario "connected_tested" only after a successful real Make.com run.
- * Integrations:
- *
- *  - run exclusively on the server (Route Handlers / Server Actions);
- *  - read secrets from server-only environment variables, never NEXT_PUBLIC_*;
- *  - be scoped per client via `integration_references` in the database;
- *  - require explicit human approval before any email can be sent.
+ * A status records verified test EVIDENCE, kept separate from:
+ *  - live dashboard operation (the app runs on real saved data);
+ *  - integration test mode (every NRR call is sent with test_mode: true);
+ *  - real-time connectivity (not monitored: a scenario switched off in Make.com
+ *    still shows its last test result here);
+ *  - features not built yet (e.g. automatic capture of email replies).
+ * Update a status only after a real run proves it, and record what was proven.
  */
 
-export type IntegrationStatus = "not_connected" | "connected_untested" | "connected_tested" | "connected_safety_tested";
+export type IntegrationStatus = "live_tested" | "connected_untested" | "not_connected" | "live" | "not_built";
 
 export const INTEGRATION_STATUS_LABELS: Record<IntegrationStatus, string> = {
-  connected_tested: "Connected · tested",
-  connected_safety_tested: "Connected · safety block tested",
-  connected_untested: "Connected · awaiting live test",
+  live_tested: "Tested from the live dashboard",
+  connected_untested: "Configured · not yet tested",
   not_connected: "Not connected",
+  live: "Live",
+  not_built: "Not built yet",
 };
 
 export interface PlannedIntegration {
@@ -32,6 +28,10 @@ export interface PlannedIntegration {
   purpose: string;
   milestone: number | string;
   status: IntegrationStatus;
+  /** Date of the verified test (YYYY-MM-DD), when status is live_tested. */
+  verifiedOn?: string;
+  /** Exactly what the test proved, and its limits. */
+  evidence?: string;
   notes?: string;
 }
 
@@ -42,46 +42,55 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     provider: "Make.com",
     purpose: "Analyses business information and aggregated customer segments to recommend campaign opportunities.",
     milestone: 3,
-    status: "connected_tested",
-    notes: "Fictional demo data only: Customer Databases → Analyse Customer Database. Real Make.com run verified.",
+    status: "live_tested",
+    verifiedOn: "2026-12-02",
+    evidence: "Analysed a client database from the live dashboard (aggregate counts only, test mode) and saved the result.",
   },
   {
     id: "nrr-02",
     name: "NRR 02 – AI Campaign Creator",
     provider: "Make.com",
-    purpose: "Generates professional campaign email content from approved business information and strategy.",
+    purpose: "Writes campaign email drafts from a saved analysis, the business details and the brand tone.",
     milestone: 4,
-    status: "connected_tested",
-    notes: "Fictional demo data only: after an analysis, Create Campaign Draft. Real Make.com run verified.",
+    status: "live_tested",
+    verifiedOn: "2026-12-02",
+    evidence: "Created and saved a campaign draft from the live dashboard (test mode). Drafts are never approved for sending.",
   },
   {
     id: "nrr-03",
     name: "NRR 03 – Brevo Campaign Manager",
     provider: "Make.com",
-    purpose: "Prepares approved email campaign drafts for Brevo.",
+    purpose: "Checks campaigns in test mode and creates unsent, recipient-free Brevo drafts.",
     milestone: 4,
-    status: "connected_safety_tested",
-    notes: "TEST MODE only: Campaign Studio → Prepare Campaign. Live run verified the expected safety block (no approval, eligibility unverified). Never creates a real Brevo campaign.",
+    status: "live_tested",
+    verifiedOn: "2026-12-02",
+    evidence: "Returned the expected safety block, then created one unsent Brevo draft with no recipients. It cannot send or schedule.",
   },
   {
     id: "nrr-04",
     name: "NRR 04 – AI Reply Analyser",
     provider: "Make.com",
-    purpose: "Classifies incoming replies so interested customers can be handed to the business owner.",
+    purpose: "Classifies a customer reply and suggests a next step for a person to take.",
     milestone: 6,
-    status: "connected_untested",
-    notes: "Fictional demo replies only: Replies & Leads → Analyse Customer Reply. Analysis only; never replies to customers. Awaiting a live dashboard test.",
+    status: "live_tested",
+    verifiedOn: "2026-12-02",
+    evidence: "Analysed a reply pasted into the live dashboard. Automatic capture of email replies isn't built yet; it never replies to customers.",
   },
 ];
 
 export const PLATFORM_INTEGRATIONS: PlannedIntegration[] = [
-  { id: "supabase", name: "Supabase database & auth", provider: "Supabase", purpose: "Secure multi-client database, staff authentication and Row Level Security.", milestone: "2A", status: "not_connected" },
-  { id: "brevo", name: "Brevo", provider: "Brevo", purpose: "Campaign drafts, approved sending and unsubscribe handling.", milestone: 4, status: "not_connected" },
-  { id: "openai", name: "OpenAI", provider: "OpenAI", purpose: "Model configuration for analysis, copywriting and reply classification.", milestone: 3, status: "not_connected" },
-  { id: "inbox", name: "Reply inbox", provider: "Email inbox", purpose: "Receiving campaign replies for classification.", milestone: 5, status: "not_connected" },
+  { id: "supabase", name: "Supabase database & auth", provider: "Supabase", purpose: "Database, owner sign-in and Row Level Security.", milestone: "2A", status: "live" },
+  { id: "brevo", name: "Brevo", provider: "Brevo", purpose: "Unsent campaign drafts (through NRR 03). The dashboard never calls Brevo directly or sends email.", milestone: 4, status: "not_connected" },
+  { id: "openai", name: "OpenAI", provider: "OpenAI", purpose: "Used inside the Make.com scenarios; not called by the dashboard.", milestone: 3, status: "not_connected" },
+  { id: "inbox", name: "Reply inbox", provider: "Email inbox", purpose: "Automatic capture of campaign replies for NRR 04.", milestone: 5, status: "not_built" },
 ];
 
-/** AI reply categories the NRR 04 analyser will use (Milestone 5). */
+/** "2 Dec 2026" for a YYYY-MM-DD verification date. */
+export function formatVerifiedOn(date: string): string {
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+}
+
+/** Reply categories (descriptive list). */
 export const REPLY_CATEGORIES = [
   "Interested",
   "Pricing Question",

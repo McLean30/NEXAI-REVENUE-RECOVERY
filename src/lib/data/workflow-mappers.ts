@@ -58,7 +58,12 @@ export interface ReplyRow {
   status_history: unknown; created_at: string; updated_at: string;
 }
 
-export function replyFromRow(row: ReplyRow, clientName: string): DemoReplyRecord {
+/**
+ * `noteSavedAt`: when the private note was last saved. There's no column for it;
+ * it comes from the audit log ('reply_updated' events, the only reply update
+ * that isn't a status change or archive).
+ */
+export function replyFromRow(row: ReplyRow, clientName: string, noteSavedAt: string | null = null): DemoReplyRecord {
   const category = ((REPLY_CATEGORY_KEYS as readonly string[]).includes(row.category) ? row.category : "other") as ReplyCategory;
   const status = ((LEAD_STATUS_KEYS as readonly string[]).includes(row.lead_status) ? row.lead_status : "awaiting_review") as LeadStatus;
   const history = Array.isArray(row.status_history)
@@ -74,6 +79,7 @@ export function replyFromRow(row: ReplyRow, clientName: string): DemoReplyRecord
     analysis: { category, summary: row.summary, recommended_action: row.recommended_action, requires_human: true, stop_followups: true, warnings: strList(row.warnings) },
     status,
     note: row.note,
+    noteSavedAt: row.note ? noteSavedAt : null,
     history: history.length ? history : [{ status: "awaiting_review", at: row.created_at }],
     createdAt: row.created_at,
     updatedAt: row.updated_at,

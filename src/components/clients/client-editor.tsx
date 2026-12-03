@@ -17,7 +17,7 @@ export function ClientEditor({ clientId }: { clientId?: string }) {
       <>
         <PageHeader
           title="Add client"
-          description="Set up a new client business. You can add campaigns and customer data in later milestones."
+          description="Set up a new client business. Once it's saved, you can import its customer database and create campaigns."
           breadcrumbs={[{ label: "Clients", href: "/clients" }, { label: "Add client" }]}
         />
         {canEdit ? <ClientForm repository={repository} demoMode={demoMode} /> : <ReadOnlyNotice />}

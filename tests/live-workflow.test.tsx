@@ -76,6 +76,12 @@ describe("row mappers", () => {
     expect(r.history).toHaveLength(1);
   });
 
+  it("carries the note's save time from the audit log, only when there is a note", () => {
+    expect(replyFromRow(replyRow({ note: "Rang the client." }), "Client A", "2026-12-02T22:12:31Z").noteSavedAt).toBe("2026-12-02T22:12:31Z");
+    expect(replyFromRow(replyRow({ note: "" }), "Client A", "2026-12-02T22:12:31Z").noteSavedAt).toBeNull();
+    expect(replyFromRow(replyRow({ note: "x" }), "Client A").noteSavedAt).toBeNull();
+  });
+
   it("converts numeric strings from the database for revenue", () => {
     const e = revenueFromRow({
       id: "x", client_id: A, reply_id: null, description: "d", sale_date: "2026-12-01", sale_amount_pence: "123455", commission_rate: "7.50",
@@ -291,6 +297,28 @@ describe("Campaign Studio (live)", () => {
 
 describe("NRR 01 panel (live)", () => {
   const base = { clientId: A, clientName: "Client A", verifiedEligible: 0, latest: null, canEdit: true };
+
+  it("pre-fills NRR 02's brand tone with the editable writing brief and sends it in the existing field", async () => {
+    const { RECOMMENDED_BRAND_TONE } = await import("@/lib/campaigns/writing-style");
+    const f = vi.fn(async () => new Response(JSON.stringify({ ok: false, code: "unavailable", message: "Try later." }), { status: 503 }));
+    vi.stubGlobal("fetch", f);
+    const latest = {
+      id: "22222222-2222-4222-8222-222222222222", targetCustomer: "Homeowners", campaignGoal: "Book services", approvedOffer: null,
+      meta: { completed_at: "2026-12-02T21:52:02Z", duration_ms: 9000, segments_sent: 4, contacts_summarised: 200 },
+      analysis: { recommended_segment: "Past customers", reasoning: "r", campaign_strategy: "s", subject_lines: ["S"], email_draft: "E", follow_up_draft: null, call_to_action: "C", warnings: [] },
+    };
+    render(<LiveAnalysisPanel {...base} totalContacts={200} latest={latest} />);
+    const tone = screen.getByLabelText(/Brand tone and writing style/) as HTMLTextAreaElement;
+    expect(tone.value).toBe(RECOMMENDED_BRAND_TONE);
+    fireEvent.change(tone, { target: { value: "Friendly and local." } });
+    fireEvent.click(screen.getByRole("button", { name: "Restore recommended style" }));
+    expect(tone.value).toBe(RECOMMENDED_BRAND_TONE);
+    fireEvent.click(screen.getByRole("button", { name: "Create Campaign Draft" }));
+    await waitFor(() => expect(f).toHaveBeenCalled());
+    const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(Object.keys(body).sort()).toEqual(["analysis_id", "brand_tone", "client_id"]); // request contract unchanged
+    expect(body.brand_tone).toBe(RECOMMENDED_BRAND_TONE);
+  });
 
   it("asks for an import when the client has no contacts, and calls nothing", () => {
     const f = vi.fn();
