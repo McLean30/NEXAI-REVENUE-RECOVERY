@@ -8,6 +8,11 @@ import "server-only";
  *   send data elsewhere. Local mock servers are allowed only when
  *   NRR_TEST_ALLOW_LOCAL_WEBHOOK=1 (automated tests).
  * - Redirects are refused; responses are size- and time-limited.
+ * - Optional request authentication: when MAKE_WEBHOOK_API_KEY is set, every
+ *   call carries it in the `x-make-apikey` header, which Make.com checks when
+ *   the webhook has "API key authentication" turned on. Unset = unchanged
+ *   behaviour. A set but malformed key fails closed (nothing is sent). The key
+ *   is never logged or returned.
  */
 
 import { MAX_RESPONSE_BYTES } from "./parse-ai-json";
@@ -46,6 +51,19 @@ export function getMakeWebhookUrl(name: string, env: Record<string, string | und
   return null;
 }
 
+/** Header Make.com reads for webhook API-key authentication. */
+export const MAKE_API_KEY_HEADER = "x-make-apikey";
+
+/**
+ * The optional webhook API key. `null` = not configured (no header sent);
+ * `false` = configured but unusable, so the caller must not send the request.
+ */
+export function getMakeApiKey(env: Record<string, string | undefined> = process.env): string | null | false {
+  const raw = env.MAKE_WEBHOOK_API_KEY?.trim();
+  if (!raw) return null;
+  return /^[\x21-\x7e]{16,256}$/.test(raw) ? raw : false;
+}
+
 export async function callMakeWebhook<T>(
   body: unknown,
   opts: {
@@ -56,17 +74,23 @@ export async function callMakeWebhook<T>(
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
     now?: () => number;
+    /** Environment to read MAKE_WEBHOOK_API_KEY from (tests); defaults to process.env. */
+    env?: Record<string, string | undefined>;
   },
 ): Promise<MakeCallResult<T>> {
   const now = opts.now ?? Date.now;
   const started = now();
   const done = <R extends object>(r: R) => ({ ...r, durationMs: now() - started });
+  const apiKey = getMakeApiKey(opts.env);
+  if (apiKey === false) return done({ ok: false as const, code: "not_configured" as const });
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/plain;q=0.9" };
+  if (apiKey) headers[MAKE_API_KEY_HEADER] = apiKey;
   const isTimeout = (e: unknown) => ["TimeoutError", "AbortError"].includes((e as { name?: string })?.name ?? "");
   let res: Response;
   try {
     res = await (opts.fetchImpl ?? fetch)(opts.url, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/plain;q=0.9" },
+      headers,
       body: JSON.stringify(body),
       redirect: "error",
       cache: "no-store",

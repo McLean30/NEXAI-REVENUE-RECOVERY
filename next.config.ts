@@ -6,6 +6,11 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+  // HTTPS only for two years (Vercel serves HTTPS; this makes browsers refuse plain HTTP).
+  { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
+  // Restrictions that don't affect Next.js scripts or styles: no framing, no plugins,
+  // no <base> hijacking, and forms (including Server Actions) post only to this site.
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'" },
 ];
 
 const nextConfig: NextConfig = {
