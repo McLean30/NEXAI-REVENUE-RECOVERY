@@ -9,7 +9,7 @@ import { SUPPRESSION_REASONS } from "./eligibility";
  *
  * This is a record of the owner's review of evidence, not a legal
  * certification. It follows the ICO's direct-marketing guidance as
- * understood when it was written; see docs/phase2-eligibility-rules.md.
+ * understood when it was written; see docs/phase2-import-and-eligibility.md.
  */
 
 export const BULK_ACTIONS = ["record_evidence", "verify_eligible", "mark_pending_review", "mark_ineligible", "suppress"] as const;

@@ -4,6 +4,12 @@ Manual rollbacks for the live-mode migrations. They are **not** migrations: the
 Supabase CLI never runs this folder. Run one only after deciding to undo a
 migration, in the Supabase SQL Editor, in this order:
 
+0. `20261203120000_nrr_import_eligibility_review.rollback.sql` (Phase 2; refuses
+   to run once phone-only contacts, bulk reviews, Phase 2 evidence values or
+   Excel/provenance imports exist; the enum value `corporate_subscriber` stays
+   because PostgreSQL can't remove enum values). Tested locally: all migrations,
+   then this rollback, gives the same schema as before Phase 2 apart from that
+   enum value; existing contacts are kept.
 1. `20261202140000_nrr_push_notifications.rollback.sql` (push devices,
    preferences and notification history are removed; the audit table keeps its
    wider list of entity types so no audit history is deleted)

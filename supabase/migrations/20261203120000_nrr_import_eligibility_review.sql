@@ -25,7 +25,8 @@
 --      circumstances don't match the shared evidence, require the owner, check
 --      the reviewed count hasn't changed, and record a batch + audit trail.
 --
--- ROLLBACK: see docs/phase2-migration-notes.md. Every object added here is
+-- ROLLBACK: supabase/rollbacks/20261203120000_nrr_import_eligibility_review.rollback.sql
+-- (tested; see docs/phase2-import-and-eligibility.md). Every object added here is
 -- named nrr_* and can be dropped; the enum value cannot be removed by
 -- PostgreSQL but is harmless if unused. Re-tightening email to NOT NULL is only
 -- possible while no phone-only contacts exist.

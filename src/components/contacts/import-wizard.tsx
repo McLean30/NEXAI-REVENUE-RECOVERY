@@ -74,12 +74,14 @@ async function sha256Hex(buf: ArrayBuffer): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Every row of a CSV, as text. Blank lines are kept so row numbers match the spreadsheet. */
-function parseCsv(file: File, useWorker = typeof Worker !== "undefined"): Promise<{ rows: string[][]; error?: string }> {
+/**
+ * Every row of a CSV, as text. Blank lines are kept so row numbers match the spreadsheet.
+ * Parsed on the main thread: a background worker that fails to start never reports back,
+ * which left the page stuck on "Reading file…". Files are capped at 5 MB, which parses quickly.
+ */
+function parseCsv(file: File): Promise<{ rows: string[][]; error?: string }> {
   return new Promise((resolve) => {
     Papa.parse<string[]>(file, {
-      // A background worker keeps the page responsive with large files.
-      worker: useWorker,
       skipEmptyLines: false,
       complete: (res) => {
         const rows = (res.data as string[][]).map((r) => r.map((v) => String(v ?? "")));
@@ -87,9 +89,7 @@ function parseCsv(file: File, useWorker = typeof Worker !== "undefined"): Promis
         while (rows.length && rows[rows.length - 1].every((v) => !v.trim())) rows.pop();
         resolve(rows.length ? { rows } : { rows: [], error: "The file is empty." });
       },
-      error: () =>
-        // If the worker can't start in this browser, parse on the main thread instead.
-        useWorker ? parseCsv(file, false).then(resolve) : resolve({ rows: [], error: "This file couldn't be read as CSV." }),
+      error: () => resolve({ rows: [], error: "This file couldn't be read as CSV." }),
     });
   });
 }
@@ -838,6 +838,8 @@ const CONFIDENCE_STYLES = {
   low: "bg-[#fff8ea] text-[#6b3d00]",
 } as const;
 
+const NAME_TARGETS = new Set<ColumnTarget>(["full_name", "first_name", "last_name", "__additional", "__ignore"]);
+
 function targetLabel(t: ColumnTarget): string {
   if (t === "__ignore") return "Exclude";
   if (t === "__additional") return "Additional information";
@@ -859,7 +861,10 @@ function MappingRow({
           </p>
           {analysis && (
             <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
-              <span className="rounded-full bg-canvas px-2 py-0.5 text-navy">{KIND_LABELS[analysis.kind]}</span>
+              {/* Capitalised two-word values (e.g. "Bathroom repair") look like names; don't contradict a non-name mapping. */}
+              {!((analysis.kind === "full_name" || analysis.kind === "name") && !NAME_TARGETS.has(value)) && (
+                <span className="rounded-full bg-canvas px-2 py-0.5 text-navy">{KIND_LABELS[analysis.kind]}</span>
+              )}
               {analysis.kind !== "empty" && <span className="rounded-full bg-canvas px-2 py-0.5 text-navy">{Math.round(analysis.filled * 100)}% filled</span>}
               {changed ? (
                 <span className="rounded-full bg-canvas px-2 py-0.5 font-semibold text-navy">Your choice</span>
@@ -968,7 +973,7 @@ function HealthReport({
     <section aria-labelledby="health-title" className="rounded-2xl border border-line p-4">
       <h3 id="health-title" className="text-sm font-semibold text-navy">Database health report</h3>
       <p className="mt-0.5 text-xs text-muted">Actual counts from this file. Nothing has been saved yet.</p>
-      <ul className="mt-3 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
+      <ul className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
         {lines.map((l) => (
           <li key={l.label} className="flex items-center justify-between gap-3 border-b border-line/60 py-1.5">
             <span className={cn("flex min-w-0 items-center gap-2", l.warn && l.value > 0 ? "text-[#8a4b00]" : "text-ink")}>
