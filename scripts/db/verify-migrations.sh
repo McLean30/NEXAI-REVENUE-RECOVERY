@@ -18,7 +18,7 @@ for f in supabase/migrations/*.sql; do
 done
 # Each RLS test always ends by raising NRR_RLS_REPORT (which rolls it back).
 STATUS=0
-for t in scripts/db/nrr-rls-test.sql scripts/db/nrr-contacts-rls-test.sql scripts/db/nrr-workflow-rls-test.sql scripts/db/nrr-owner-access-test.sql scripts/db/nrr-push-rls-test.sql scripts/db/nrr-phase2-test.sql scripts/db/nrr-phase3-test.sql; do
+for t in scripts/db/nrr-rls-test.sql scripts/db/nrr-contacts-rls-test.sql scripts/db/nrr-workflow-rls-test.sql scripts/db/nrr-owner-access-test.sql scripts/db/nrr-push-rls-test.sql scripts/db/nrr-phase2-test.sql scripts/db/nrr-phase3-test.sql scripts/db/nrr-phase4-test.sql; do
   OUT=$(psql "$DB_URL" -q -f "$t" 2>&1 || true)
   REPORT=$(echo "$OUT" | grep -o 'NRR_RLS_REPORT.*' || true)
   echo "$t: ${REPORT:-$OUT}"

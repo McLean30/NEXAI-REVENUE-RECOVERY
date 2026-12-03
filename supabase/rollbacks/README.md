@@ -4,6 +4,12 @@ Manual rollbacks for the live-mode migrations. They are **not** migrations: the
 Supabase CLI never runs this folder. Run one only after deciding to undo a
 migration, in the Supabase SQL Editor, in this order:
 
+000. `20261205120000_nrr_reply_attribution.rollback.sql` (Phase 4; run first. It
+   refuses to run once lead actions, captured inbound messages, customer or
+   campaign links on replies or sales, or Phase 4 audit entries exist. It
+   restores the Phase 2 audit rule and policy, so run it before the Phase 2
+   rollback. Tested locally: all migrations, then this rollback, gives the same
+   schema as Phase 3.)
 00. `20261204120000_nrr_campaign_edit_tracking.rollback.sql` (Phase 3; removes the
    `content_edited_at` column and its trigger only. Campaign content is kept and
    the app falls back to showing "Updated" instead of "Edited". It doesn't
