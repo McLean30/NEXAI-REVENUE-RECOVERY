@@ -17,10 +17,16 @@
  * a signed-in session to show anything.
  */
 
-const VERSION = "nrr-sw-v1";
+const VERSION = "nrr-sw-v2";
 const STATIC_CACHE = `${VERSION}-static`;
 const OFFLINE_URL = "/offline.html";
-const PRECACHE = [OFFLINE_URL, "/icons/icon-192.png", "/icons/icon-512.png", "/brand/nexai-mark.png"];
+// Large notification icon: the full-colour Nexai app icon.
+const NOTIFICATION_ICON = "/icons/icon-192.png";
+// Android small icon (status bar / notification header): a WHITE silhouette on a
+// TRANSPARENT background. Android uses only its alpha channel; an opaque or
+// full-colour image shows as a plain white circle.
+const NOTIFICATION_BADGE = "/icons/notification-badge-96.png";
+const PRECACHE = [OFFLINE_URL, NOTIFICATION_ICON, NOTIFICATION_BADGE, "/icons/icon-512.png", "/brand/nexai-mark.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting()));
@@ -85,8 +91,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
+      icon: NOTIFICATION_ICON,
+      badge: NOTIFICATION_BADGE,
       tag: typeof data.tag === "string" ? data.tag.slice(0, 64) : undefined,
       data: { url: safePath(data.url) },
     }),

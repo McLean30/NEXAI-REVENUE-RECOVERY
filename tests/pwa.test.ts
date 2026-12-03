@@ -4,6 +4,7 @@ vi.mock("next/font/google", () => {
   return { Inter: font, Montserrat: font, Plus_Jakarta_Sans: font };
 });
 import { readFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
 import { runInNewContext } from "node:vm";
 import manifest from "@/app/manifest";
 import { isPublicPath, safeNextPath } from "@/lib/auth/paths";
@@ -50,6 +51,57 @@ describe("icons from the official Nexai logo", () => {
   });
   it("all home-screen icons are square, opaque navy (no transparent corners)", () => {
     for (const f of ["icon-192", "icon-512", "maskable-192", "maskable-512"]) expect(pngInfo(`public/icons/${f}.png`).colourType).toBe(2);
+  });
+});
+
+describe("Android notification badge (small icon)", () => {
+  // Android renders the badge from its alpha channel only.
+  const { PNG } = (() => {
+    return {
+      PNG: (path: string) => {
+        const buf = readFileSync(path);
+        const width = buf.readUInt32BE(16), height = buf.readUInt32BE(20), colourType = buf[25], bitDepth = buf[24];
+        const chunks: Buffer[] = [];
+        for (let i = 8; i < buf.length;) {
+          const len = buf.readUInt32BE(i); const type = buf.toString("ascii", i + 4, i + 8);
+          if (type === "IDAT") chunks.push(buf.subarray(i + 8, i + 8 + len));
+          i += 12 + len;
+        }
+        const raw = inflateSync(Buffer.concat(chunks));
+        const bpp = 4, stride = width * bpp, px = Buffer.alloc(height * stride);
+        for (let y = 0; y < height; y++) {
+          const f = raw[y * (stride + 1)], line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+          for (let x = 0; x < stride; x++) {
+            const a = x >= bpp ? px[y * stride + x - bpp] : 0, b = y > 0 ? px[(y - 1) * stride + x] : 0, c = x >= bpp && y > 0 ? px[(y - 1) * stride + x - bpp] : 0;
+            const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+            const pred = f === 0 ? 0 : f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >> 1 : pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+            px[y * stride + x] = (line[x] + pred) & 255;
+          }
+        }
+        return { width, height, colourType, bitDepth, px };
+      },
+    };
+  })();
+
+  it("is a 96×96 RGBA image: white silhouette, transparent background", () => {
+    const img = PNG("public/icons/notification-badge-96.png");
+    expect([img.width, img.height, img.colourType, img.bitDepth]).toEqual([96, 96, 6, 8]);
+    let transparent = 0, visible = 0, coloured = 0;
+    for (let i = 0; i < img.px.length; i += 4) {
+      const [r, g, b, a] = img.px.subarray(i, i + 4);
+      if (a === 0) transparent++;
+      else { visible++; if (r !== 255 || g !== 255 || b !== 255) coloured++; }
+    }
+    expect(coloured).toBe(0); // monochrome: every visible pixel is white
+    expect(transparent / (96 * 96)).toBeGreaterThan(0.6); // mostly transparent, not a filled square or circle
+    expect(visible / (96 * 96)).toBeGreaterThan(0.08); // but a real, visible shape
+    // corners are empty (so it can't render as a filled square)
+    for (const [x, y] of [[0, 0], [95, 0], [0, 95], [95, 95]]) expect(img.px[(y * 96 + x) * 4 + 3]).toBe(0);
+  });
+
+  it("is publicly reachable before sign-in and precached by the service worker", () => {
+    expect(isPublicPath("/icons/notification-badge-96.png")).toBe(true);
+    expect(readFileSync("public/sw.js", "utf8")).toContain('"/icons/notification-badge-96.png"');
   });
 });
 
@@ -126,7 +178,7 @@ describe("service worker: caching", () => {
     const sw = loadServiceWorker();
     await sw.dispatch("install", {});
     const cached = [...sw.store.values()].flatMap((m) => [...m.keys()]).map((u) => new URL(u).pathname).sort();
-    expect(cached).toEqual(["/brand/nexai-mark.png", "/icons/icon-192.png", "/icons/icon-512.png", "/offline.html"]);
+    expect(cached).toEqual(["/brand/nexai-mark.png", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/notification-badge-96.png", "/offline.html"]);
   });
 
   it.each([
@@ -171,6 +223,15 @@ describe("service worker: caching", () => {
 });
 
 describe("service worker: notifications", () => {
+  it("uses the full-colour icon as the large image and the monochrome silhouette as the Android badge", async () => {
+    const sw = loadServiceWorker();
+    await sw.dispatch("push", { data: { json: () => ({ title: "T", body: "B", url: "/" }) } });
+    const opts = (sw.showNotification.mock.calls[0] as unknown as [string, { icon: string; badge: string }])[1];
+    expect(opts.icon).toBe("/icons/icon-192.png");
+    expect(opts.badge).toBe("/icons/notification-badge-96.png");
+    expect(opts.badge).not.toBe(opts.icon);
+  });
+
   it("shows the pushed notification with the Nexai icon", async () => {
     const sw = loadServiceWorker();
     await sw.dispatch("push", { data: { json: () => ({ title: "Nexai Revenue Recovery", body: "New interested lead — tap to review.", url: "/replies-leads?reply=1", tag: "x" }) } });
@@ -208,11 +269,11 @@ describe("service worker: notifications", () => {
 describe("service worker: updates", () => {
   it("activates new versions immediately and deletes old caches", async () => {
     const sw = loadServiceWorker();
-    sw.store.set("nrr-sw-v0-static", new Map([["https://dash.test/old", "x"]]));
+    sw.store.set("nrr-sw-v1-static", new Map([["https://dash.test/old", "x"]]));
     await sw.dispatch("install", {});
     await sw.dispatch("activate", {});
     expect(sw.self.skipWaiting).toHaveBeenCalled();
     expect(sw.self.clients.claim).toHaveBeenCalled();
-    expect([...sw.store.keys()]).toEqual(["nrr-sw-v1-static"]);
+    expect([...sw.store.keys()]).toEqual(["nrr-sw-v2-static"]);
   });
 });
