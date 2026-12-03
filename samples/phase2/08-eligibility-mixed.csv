@@ -1,0 +1,10 @@
+Customer Name,Email,Mobile,Service,Last Service Date,Marketing Consent,Consent Date,Consent Source,Customer Type
+Will Walsh,will@mixed.example,07700 900401,Boiler service,10/01/2024,Yes,10/01/2024,Booking form tick box v2,Residential
+Zara Young,zara@mixed.example,07700 900402,Power flush,11/02/2024,Yes,,,Residential
+Ava Ahmed,ava@mixed.example,,Bathroom repair,12/03/2024,Soft opt-in,,Invoice footer,Residential
+Ben Brown,ben@mixed.example,,Radiator repair,13/04/2024,Unsubscribed,,,Residential
+Chloe Clarke,chloe@mixed.example,,Boiler service,14/05/2024,No,,,Residential
+Dev Davies,dev@mixed.example,,,,,,,Residential
+Ella Evans,accounts@evans-holdings.example,,Boiler installation,15/06/2024,,,,Commercial
+Finn Fraser,finn@mixed.example,,Boiler service,16/07/2024,maybe,,,Residential
+Grace Green,,07700 900409,Emergency call-out,17/08/2024,Unsubscribed,,,Residential

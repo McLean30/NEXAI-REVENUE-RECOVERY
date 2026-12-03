@@ -35,16 +35,16 @@ export interface ContactFieldDef {
 }
 
 export const CONTACT_FIELDS: ContactFieldDef[] = [
-  { key: "email", label: "Email address", description: "Required. One per customer.", kind: "email", aliases: ["email", "emailaddress", "e-mail", "customeremail", "mail", "emailaddr", "contactemail"] },
+  { key: "email", label: "Email address", description: "One per customer. Customers without one can be kept by telephone.", kind: "email", aliases: ["email", "emailaddress", "e-mail", "customeremail", "mail", "emailaddr", "contactemail", "clientemail", "emails"] },
   { key: "first_name", label: "First name", description: "", kind: "text", maxLength: 100, aliases: ["firstname", "forename", "givenname", "first"] },
   { key: "last_name", label: "Last name", description: "", kind: "text", maxLength: 100, aliases: ["lastname", "surname", "familyname", "last"] },
-  { key: "full_name", label: "Full name (split into first/last)", description: "Used when there is a single name column.", kind: "text", maxLength: 200, aliases: ["name", "customername", "fullname", "clientname", "contactname", "customer"] },
-  { key: "customer_reference", label: "Customer reference", description: "The client's own ID for the customer.", kind: "text", maxLength: 100, aliases: ["customerref", "customerreference", "customerid", "reference", "ref", "accountnumber", "accountno", "customernumber", "clientid", "id", "customerno"] },
-  { key: "phone", label: "Telephone", description: "", kind: "text", maxLength: 40, aliases: ["phone", "telephone", "tel", "mobile", "phonenumber", "contactnumber", "mobilenumber", "telephonenumber"] },
-  { key: "previous_service", label: "Previous service or product", description: "What they bought or had done.", kind: "text", maxLength: 200, aliases: ["lastjob", "service", "lastservice", "previousservice", "jobtype", "product", "lastproduct", "treatment", "servicetype", "lastpurchaseitem", "previousproduct", "job"] },
+  { key: "full_name", label: "Full name (split into first/last)", description: "Used when there is a single name column.", kind: "text", maxLength: 200, aliases: ["name", "customername", "fullname", "clientname", "contactname", "customer", "client", "contact"] },
+  { key: "customer_reference", label: "Customer reference", description: "The client's own ID for the customer.", kind: "text", maxLength: 100, aliases: ["customerref", "customerreference", "customerid", "reference", "ref", "accountnumber", "accountno", "customernumber", "clientid", "id", "customerno", "accountref", "custref", "customercode", "clientref", "clientreference", "accountid", "custno", "customerid"] },
+  { key: "phone", label: "Telephone", description: "", kind: "text", maxLength: 40, aliases: ["mobile", "phone", "telephone", "tel", "phonenumber", "contactnumber", "mobilenumber", "telephonenumber", "mobilephone", "phoneno", "telno", "landline", "cell", "mob"] },
+  { key: "previous_service", label: "Previous service or product", description: "What they bought or had done.", kind: "text", maxLength: 200, aliases: ["lastjob", "service", "lastservice", "previousservice", "jobtype", "product", "lastproduct", "treatment", "servicetype", "lastpurchaseitem", "previousproduct", "job", "previouswork", "workdone", "lastwork", "services", "servicesprovided", "jobdescription", "itempurchased", "treatmenttype", "purchase", "lastworkdone"] },
   { key: "previous_category", label: "Purchase category", description: "Broad category of the last purchase.", kind: "text", maxLength: 120, aliases: ["category", "servicecategory", "productcategory", "purchasecategory", "previouscategory", "jobcategory"] },
   { key: "customer_type", label: "Customer type", description: "e.g. Residential, Commercial, New, Returning.", kind: "text", maxLength: 60, aliases: ["customertype", "type", "accounttype", "clienttype"] },
-  { key: "last_purchase_date", label: "Last purchase date", description: "Never estimated: blank if unknown.", kind: "date", aliases: ["lastpurchase", "lastpurchasedate", "servicedate", "lastvisit", "lastappointment", "lastjobdate", "lastorderdate", "dateoflastservice", "lastservicedate", "lastbooking", "purchasedate", "lastvisitdate", "jobdate"] },
+  { key: "last_purchase_date", label: "Last purchase date", description: "Never estimated: blank if unknown.", kind: "date", aliases: ["lastpurchase", "lastpurchasedate", "servicedate", "lastvisit", "lastappointment", "lastjobdate", "lastorderdate", "dateoflastservice", "lastservicedate", "lastbooking", "purchasedate", "lastvisitdate", "jobdate", "lastinvoice", "lastinvoicedate", "invoicedate", "lastorder", "lastworkdate", "lastjobdate", "datelastseen", "lastseen"] },
   { key: "notes", label: "Customer notes", description: "", kind: "text", maxLength: 2000, aliases: ["notes", "note", "comments", "comment", "customernotes"] },
   { key: "marketing_consent", label: "Marketing consent status", description: "e.g. Yes / No / Unsubscribed / Soft opt-in.", kind: "consent", aliases: ["marketingconsent", "consent", "optin", "marketingoptin", "emailconsent", "subscribed", "marketing", "marketingstatus", "emailoptin", "newsletter", "emailmarketing", "consentstatus"] },
   { key: "consent_date", label: "Consent date", description: "", kind: "date", aliases: ["consentdate", "optindate", "dateofconsent", "consentgiven", "subscribeddate"] },
@@ -56,8 +56,11 @@ export const CONTACT_FIELDS: ContactFieldDef[] = [
 export const FIELD_BY_KEY = Object.fromEntries(CONTACT_FIELDS.map((f) => [f.key, f])) as Record<ContactFieldKey, ContactFieldDef>;
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
-export const MAX_ROWS = 10_000;
+/** Per import. One import is committed in a single transaction, so it stays within the database time limit. */
+export const MAX_ROWS = 5_000;
 export const MAX_COLUMNS = 100;
+/** Rows in the file including blank lines (keeps spreadsheet row numbers within range). */
+export const MAX_FILE_ROWS = 10_000;
 export const MAX_ADDITIONAL_FIELDS = 20;
 export const IMPORT_BATCH_SIZE = 500;
 
@@ -103,7 +106,9 @@ export function checkMapping(mapping: ColumnTarget[]): MappingProblem[] {
   const problems: MappingProblem[] = [];
   const counts = new Map<ColumnTarget, number>();
   for (const t of mapping) counts.set(t, (counts.get(t) ?? 0) + 1);
-  if (!counts.has("email")) problems.push({ code: "no_email", message: "Choose which column contains the email address." });
+  if (!counts.has("email") && !counts.has("phone")) {
+    problems.push({ code: "no_email", message: "Choose which column contains the email address (or, if the file has no emails, the telephone number)." });
+  }
   for (const [t, n] of counts) {
     if (t !== "__ignore" && t !== "__additional" && n > 1) {
       problems.push({ code: "duplicate_target", message: `"${FIELD_BY_KEY[t].label}" is mapped from ${n} columns. Map each field from one column only.` });

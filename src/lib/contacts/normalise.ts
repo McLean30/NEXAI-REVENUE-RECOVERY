@@ -43,12 +43,16 @@ function expandYear(y: number, today: Date): number {
   return y <= yy ? 2000 + y : 1900 + y;
 }
 
+export type DateOrder = "dmy" | "mdy";
+
 /**
- * Parse a date as written in UK business exports. Numeric dates are read as
- * day-month-year (UK convention). Returns `{ ok: true, value: null }` for blank.
- * Dates in the future are rejected (these fields record past events).
+ * Parse a date as written in business exports. Numeric dates like 03/04/2025
+ * are read in the given order: day-month-year (UK, the default) or
+ * month-day-year. The importer asks the user to choose whenever a file has
+ * dates that could be read either way. Returns `{ ok: true, value: null }`
+ * for blank. Dates in the future are rejected (these fields record past events).
  */
-export function parseUkDate(raw: string, today: Date = new Date()): DateParse {
+export function parseUkDate(raw: string, today: Date = new Date(), order: DateOrder = "dmy"): DateParse {
   const s = raw.trim();
   if (!s) return { ok: true, value: null };
   let out: string | null = null;
@@ -57,7 +61,7 @@ export function parseUkDate(raw: string, today: Date = new Date()): DateParse {
   if ((m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/))) {
     out = iso(+m[1], +m[2], +m[3]);
   } else if ((m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/))) {
-    out = iso(expandYear(+m[3], today), +m[2], +m[1]);
+    out = order === "dmy" ? iso(expandYear(+m[3], today), +m[2], +m[1]) : iso(expandYear(+m[3], today), +m[1], +m[2]);
   } else if ((m = s.match(/^(\d{1,2})(?:st|nd|rd|th)?[\s-]+([A-Za-z]{3,9})\.?,?[\s-]+(\d{2}|\d{4})$/))) {
     const month = MONTHS[m[2].toLowerCase()];
     out = month ? iso(expandYear(+m[3], today), month, +m[1]) : null;
@@ -84,10 +88,83 @@ export function parseConsentSignal(raw: string): ConsentSignal {
   return "unrecognised";
 }
 
-/** Split "Jane Smith" into first/last. A single word becomes the first name. */
+/**
+ * Split "Jane Smith" into first/last. A single word becomes the first name.
+ * "Smith, Jane" (surname first) is understood, and a leading title such as
+ * "Mr" or "Dr" is dropped. Spelling and capitalisation are kept as written.
+ */
 export function splitFullName(full: string): { first: string | null; last: string | null } {
-  const parts = full.trim().split(/\s+/).filter(Boolean);
+  let s = full.trim().replace(/\s+/g, " ");
+  const comma = s.match(/^([^,]+),\s*(.+)$/);
+  if (comma) {
+    const given = comma[2].replace(/^(mr|mrs|ms|miss|mx|dr|prof|rev)\.?\s+/i, "").trim();
+    return { first: given.split(" ")[0] || null, last: comma[1].trim() || null };
+  }
+  s = s.replace(/^(mr|mrs|ms|miss|mx|dr|prof|rev)\.?\s+(?=\S)/i, "");
+  const parts = s.split(" ").filter(Boolean);
   if (parts.length === 0) return { first: null, last: null };
   if (parts.length === 1) return { first: parts[0], last: null };
   return { first: parts[0], last: parts.slice(1).join(" ") };
+}
+
+export type NumericDateKind = "blank" | "unambiguous" | "dmy_only" | "mdy_only" | "ambiguous" | "unreadable";
+
+/**
+ * How a date cell could be read: "ambiguous" means both day-month and
+ * month-day give a real date (03/04/2025); "dmy_only" / "mdy_only" mean only
+ * one order is possible (25/04/2025, 04/25/2025). ISO and written-month dates
+ * are "unambiguous".
+ */
+export function classifyDate(raw: string): NumericDateKind {
+  const s = raw.trim();
+  if (!s) return "blank";
+  const m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/);
+  if (!m) {
+    const far = new Date(Date.UTC(9999, 0, 1));
+    return parseUkDate(s, far).ok ? "unambiguous" : "unreadable";
+  }
+  const a = +m[1], b = +m[2];
+  const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+  const dmy = iso(y, b, a) !== null;
+  const mdy = iso(y, a, b) !== null;
+  if (dmy && mdy) return a === b ? "unambiguous" : "ambiguous";
+  if (dmy) return "dmy_only";
+  if (mdy) return "mdy_only";
+  return "unreadable";
+}
+
+export type PhoneParse =
+  | { ok: true; value: string | null; kind: "uk_mobile" | "uk_landline" | "international" | "blank" }
+  | { ok: false; reason: "invalid_phone" };
+
+/**
+ * Normalise a telephone number. UK numbers (07…, +44 7…, 0044…, (01234) 567 890)
+ * become international format, e.g. +447700900123, so the same number written
+ * differently is recognised as the same. Other international numbers keep
+ * their +country code. Anything else is reported, never guessed.
+ */
+export function normalisePhone(raw: string): PhoneParse {
+  const s = raw.trim();
+  if (!s) return { ok: true, value: null, kind: "blank" };
+  // Drop extensions and labels such as "ext 12" or "(mobile)".
+  const main = s.replace(/\s*(ext\.?|extension|x)\s*\d+\s*$/i, "").replace(/\((mobile|home|work|office)\)/gi, "");
+  if (/[a-wyz]/i.test(main)) return { ok: false, reason: "invalid_phone" };
+  let digits = main.replace(/[^\d+]/g, "");
+  if (digits.indexOf("+") > 0 || (digits.match(/\+/g) ?? []).length > 1) return { ok: false, reason: "invalid_phone" };
+  if (digits.startsWith("00")) digits = "+" + digits.slice(2);
+  // Spreadsheets often drop the leading 0 of UK mobiles (7700900123).
+  if (/^7\d{9}$/.test(digits)) digits = "0" + digits;
+  if (digits.startsWith("+44")) digits = "0" + digits.slice(3).replace(/^0/, "");
+  else if (/^44\d{10}$/.test(digits)) digits = "0" + digits.slice(2);
+  if (digits.startsWith("+")) {
+    return /^\+[1-9]\d{7,14}$/.test(digits) ? { ok: true, value: digits, kind: "international" } : { ok: false, reason: "invalid_phone" };
+  }
+  if (!/^0\d{9,10}$/.test(digits)) return { ok: false, reason: "invalid_phone" };
+  const national = digits.slice(1);
+  return { ok: true, value: "+44" + national, kind: national.startsWith("7") ? "uk_mobile" : "uk_landline" };
+}
+
+/** Lower-case letters only, for comparing names ("O'Brien, Ann" ~ "ann obrien"). */
+export function nameKey(first: string | null, last: string | null): string {
+  return [first, last].filter(Boolean).join(" ").toLowerCase().normalize("NFKD").replace(/[^a-z ]/g, "").split(/\s+/).filter(Boolean).sort().join(" ");
 }
