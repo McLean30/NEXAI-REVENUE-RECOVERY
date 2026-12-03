@@ -17,9 +17,10 @@ import { DemoCustomerDatabase } from "@/components/contacts/demo/demo-customer-d
 import { LiveAnalysisPanel, type ShownAnalysis } from "@/components/contacts/live-analysis-panel";
 import { IS_LIVE_MODE } from "@/lib/config";
 import { getLatestAnalysis } from "@/lib/data/workflow";
+import { segmentFactsFromPayload } from "@/lib/campaigns/analysis-view";
 import { asAnalysis } from "@/lib/integrations/nrr01-response";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
-import { getContactStats, listClientOptions, listContacts, listImports, PAGE_SIZE } from "@/lib/data/contacts";
+import { getContactStats, listClientOptions, listContacts, listImports, getAnalysisPayload, PAGE_SIZE } from "@/lib/data/contacts";
 import { EFFECTIVE_ELIGIBILITY } from "@/lib/contacts/eligibility";
 import { ACTIVITY_OPTIONS, type SegmentFilters } from "@/lib/contacts/segments";
 import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
@@ -100,10 +101,15 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
     getLatestAnalysis(client.id),
   ]);
   const savedResult = saved ? asAnalysis(saved.result) : null;
+  // Older analyses didn't store their segment figures: show today's aggregate figures instead, labelled as current.
+  const current = saved && savedResult && !saved.segments ? await getAnalysisPayload(client.id) : null;
   const latest: ShownAnalysis | null = saved && savedResult
     ? {
         id: saved.id, analysis: savedResult, targetCustomer: saved.targetCustomer, campaignGoal: saved.campaignGoal, approvedOffer: saved.approvedOffer,
         meta: { completed_at: saved.createdAt, duration_ms: saved.durationMs, segments_sent: saved.segmentsSent, contacts_summarised: saved.contactsSummarised },
+        segments: saved.segments ?? segmentFactsFromPayload(current?.customer_segments ?? []),
+        segmentsAsOf: saved.segments ? "analysis" : "current",
+        purchaseDateKnown: saved.purchaseDateKnown ?? current?.database_summary.purchase_date_known_contacts ?? null,
       }
     : null;
   const query = (p: number) => {
@@ -161,6 +167,7 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
         totalContacts={stats?.total ?? 0}
         verifiedEligible={stats?.marketing_eligible ?? 0}
         latest={latest}
+        savedUnreadable={Boolean(saved && !savedResult)}
         canEdit={canEdit && !client.archived}
       />
 

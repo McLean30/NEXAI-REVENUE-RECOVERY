@@ -2,6 +2,7 @@ import "server-only";
 import { requireStaff } from "@/lib/auth/staff";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { DatabaseFacts } from "@/lib/campaigns/preparation";
+import { segmentFactsFromPayload, type SegmentFact } from "@/lib/campaigns/analysis-view";
 import type { ContactStats } from "@/lib/contacts/types";
 import type { DemoCampaignDraft } from "./demo-campaign-store";
 import type { DemoReplyRecord } from "./demo-reply-store";
@@ -89,6 +90,9 @@ export interface SavedAnalysis {
   createdAt: string;
   segmentsSent: number;
   contactsSummarised: number;
+  /** Aggregate figures stored with the analysis (null for analyses saved before they were recorded). */
+  purchaseDateKnown: number | null;
+  segments: SegmentFact[] | null;
 }
 
 /** The most recent NRR 01 analysis saved for a client, or null. */
@@ -106,6 +110,9 @@ export async function getLatestAnalysis(clientId: string): Promise<SavedAnalysis
     result: data.result, durationMs: data.duration_ms ?? 0, createdAt: data.created_at,
     segmentsSent: Number(data.input_summary?.segments_sent ?? 0),
     contactsSummarised: Number(data.input_summary?.database_summary?.total_contacts ?? 0),
+    purchaseDateKnown: typeof data.input_summary?.database_summary?.purchase_date_known_contacts === "number"
+      ? data.input_summary.database_summary.purchase_date_known_contacts : null,
+    segments: Array.isArray(data.input_summary?.customer_segments) ? segmentFactsFromPayload(data.input_summary.customer_segments) : null,
   };
 }
 

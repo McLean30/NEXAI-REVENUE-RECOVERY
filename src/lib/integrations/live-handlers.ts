@@ -15,7 +15,7 @@ import { notifyCampaignError, notifyReplyAnalysed } from "@/lib/push/events";
  * NRR 03 and only to create an UNSENT draft after an explicit confirmation.
  */
 
-import { buildCustomerAnalysisPayload, type AnalysisAggregates } from "@/lib/contacts/analysis";
+import { buildCustomerAnalysisPayload, type AnalysisAggregates, type CustomerAnalysisPayload } from "@/lib/contacts/analysis";
 import { cleanOffer } from "@/lib/demo/nrr01-payload";
 import { buildNrr02Body } from "@/lib/demo/nrr02-payload";
 import { buildNrr03Body, buildNrr03DraftCreationBody, type Nrr03DraftInput, type Nrr03Facts } from "@/lib/demo/nrr03-payload";
@@ -146,7 +146,12 @@ export interface LiveAnalyseResponse {
   ok: true;
   analysis: Nrr01Analysis;
   analysis_id: string;
-  meta: { test_mode: true; segments_sent: number; contacts_summarised: number; verified_eligible_contacts: number; duration_ms: number; completed_at: string };
+  meta: {
+    test_mode: true; segments_sent: number; contacts_summarised: number; verified_eligible_contacts: number; duration_ms: number; completed_at: string;
+    /** Aggregate figures sent with this analysis (no personal data). */
+    purchase_date_known_contacts: number;
+    customer_segments: CustomerAnalysisPayload["customer_segments"];
+  };
 }
 
 export async function handleLiveAnalyse(req: Request, deps: LiveDeps = {}): Promise<Response> {
@@ -193,7 +198,8 @@ export async function handleLiveAnalyse(req: Request, deps: LiveDeps = {}): Prom
     if (!result.ok) return jsonError(ERRORS, result.code, { missing: result.missing });
     const { data: saved, error: saveError } = await ctx.db.from("nrr_campaign_analyses").insert({
       client_id: client.id, target_customer: targetCustomer, campaign_goal: campaignGoal, approved_offer: offer,
-      input_summary: { database_summary: payload.database_summary, segments_sent: payload.customer_segments.length },
+      // Aggregate counts only (the same figures sent to NRR 01), so the dashboard can show verified segment sizes later.
+      input_summary: { database_summary: payload.database_summary, segments_sent: payload.customer_segments.length, customer_segments: payload.customer_segments },
       result: result.data, duration_ms: result.durationMs,
     }).select("id").single();
     if (saveError || !saved) return jsonError(ERRORS, "not_saved");
@@ -202,6 +208,7 @@ export async function handleLiveAnalyse(req: Request, deps: LiveDeps = {}): Prom
       meta: {
         test_mode: true, segments_sent: payload.customer_segments.length, contacts_summarised: aggregates.total,
         verified_eligible_contacts: payload.database_summary.marketing_eligible_contacts, duration_ms: result.durationMs, completed_at: new Date().toISOString(),
+        purchase_date_known_contacts: payload.database_summary.purchase_date_known_contacts, customer_segments: payload.customer_segments,
       },
     };
     return ok(res);

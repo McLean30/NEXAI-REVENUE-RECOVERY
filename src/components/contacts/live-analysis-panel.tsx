@@ -7,7 +7,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input, Textarea } from "@/components/ui/form-controls";
-import { AnalysisResults, LoadingNotice, type AnalysisMeta } from "@/components/contacts/demo/nrr01-analysis-panel";
+import { LoadingNotice } from "@/components/contacts/demo/nrr01-analysis-panel";
+import { AnalysisResults, type AnalysisMeta } from "@/components/contacts/analysis-results";
+import { segmentFactsFromPayload, type SegmentFact } from "@/lib/campaigns/analysis-view";
 import { containsContactDetails } from "@/lib/integrations/contact-details";
 import { BRAND_TONE_MAX, RECOMMENDED_BRAND_TONE } from "@/lib/campaigns/writing-style";
 import type { Nrr01Analysis } from "@/lib/integrations/nrr01-response";
@@ -23,6 +25,10 @@ export interface ShownAnalysis {
   targetCustomer: string;
   campaignGoal: string;
   approvedOffer: string | null;
+  /** Aggregate segment figures for this analysis (absent → segment counts aren't shown). */
+  segments?: SegmentFact[];
+  segmentsAsOf?: "analysis" | "current";
+  purchaseDateKnown?: number | null;
 }
 
 interface Failure { ok: false; code: string; message: string; retry_after_seconds?: number; missing_fields?: string[] }
@@ -71,8 +77,10 @@ type Phase = { kind: "idle" } | { kind: "loading"; startedAt: number } | { kind:
  * (no names, emails or individual records), calls NRR 01 and saves the
  * result before returning it. Nothing is sent to customers.
  */
-export function LiveAnalysisPanel({ clientId, clientName, totalContacts, verifiedEligible, latest, canEdit }: {
+export function LiveAnalysisPanel({ clientId, clientName, totalContacts, verifiedEligible, latest, canEdit, savedUnreadable = false }: {
   clientId: string; clientName: string; totalContacts: number; verifiedEligible: number; latest: ShownAnalysis | null; canEdit: boolean;
+  /** A saved analysis exists but its stored result isn't in the expected shape. */
+  savedUnreadable?: boolean;
 }) {
   const [shown, setShown] = useState<ShownAnalysis | null>(latest);
   const [targetCustomer, setTargetCustomer] = useState(latest?.targetCustomer ?? "");
@@ -102,6 +110,8 @@ export function LiveAnalysisPanel({ clientId, clientName, totalContacts, verifie
     setShown({
       id: r.data.analysis_id, analysis: r.data.analysis, meta: r.data.meta,
       targetCustomer: targetCustomer.trim(), campaignGoal: campaignGoal.trim(), approvedOffer: offer.trim() || null,
+      segments: segmentFactsFromPayload(r.data.meta.customer_segments), segmentsAsOf: "analysis",
+      purchaseDateKnown: typeof r.data.meta.purchase_date_known_contacts === "number" ? r.data.meta.purchase_date_known_contacts : null,
     });
     setPhase({ kind: "idle" });
   }
@@ -147,6 +157,11 @@ export function LiveAnalysisPanel({ clientId, clientName, totalContacts, verifie
           </>
         )}
 
+        {savedUnreadable && !shown && (
+          <p className="rounded-lg bg-canvas px-3 py-2 text-sm text-muted" data-testid="analysis-unreadable">
+            The latest saved analysis couldn&rsquo;t be displayed because its content isn&rsquo;t in the expected format. It hasn&rsquo;t been changed or deleted. Run a new analysis to continue.
+          </p>
+        )}
         {phase.kind === "loading" && <LoadingNotice startedAt={phase.startedAt} />}
         {phase.kind === "error" && <ErrorBox title="Analysis not completed" error={phase} onRetry={analyse} />}
 
@@ -157,7 +172,10 @@ export function LiveAnalysisPanel({ clientId, clientName, totalContacts, verifie
                 Showing the latest saved analysis for this client{shown.targetCustomer ? ` (target: ${shown.targetCustomer})` : ""}.
               </p>
             )}
-            <AnalysisResults analysis={shown.analysis} meta={shown.meta} totalContacts={totalContacts} verifiedEligible={verifiedEligible} live />
+            <AnalysisResults
+              analysis={shown.analysis} meta={shown.meta} totalContacts={totalContacts} verifiedEligible={verifiedEligible} live clientId={clientId}
+              facts={{ segments: shown.segments, segmentsAsOf: shown.segmentsAsOf, purchaseDateKnown: shown.purchaseDateKnown, approvedOffer: shown.approvedOffer }}
+            />
             {canEdit && <CreateLiveCampaignDraft key={shown.id} clientId={clientId} analysisId={shown.id} />}
           </>
         )}

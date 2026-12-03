@@ -1,11 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import {
-  AlertTriangle, Bot, Clock, FileText, Lightbulb, Loader2, Mail, MailPlus, MousePointerClick, PenLine, RotateCcw, ShieldAlert,
-  Sparkles, Target, Type,
-} from "lucide-react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { AlertTriangle, Bot, Clock, Loader2, PenLine, RotateCcw, Sparkles } from "lucide-react";
+import { AnalysisResults } from "@/components/contacts/analysis-results";
+import type { SegmentFact } from "@/lib/campaigns/analysis-view";
 import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -13,7 +12,6 @@ import { Field, Input } from "@/components/ui/form-controls";
 import type { AnalyseResponse } from "@/lib/integrations/nrr01-handler";
 import type { CampaignResponse } from "@/lib/integrations/nrr02-handler";
 import { loadAnalysis, newDraftId, saveAnalysis, saveDraft, subscribe, type DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
-import type { Nrr01Analysis } from "@/lib/integrations/nrr01-response";
 
 type Success = Extract<AnalyseResponse, { ok: true }>;
 type Failure = Extract<AnalyseResponse, { ok: false }>;
@@ -33,8 +31,8 @@ const FALLBACK: Record<number, Pick<Failure, "code" | "message" | "retryable">> 
 };
 
 export function Nrr01AnalysisPanel({
-  clientId, totalContacts, verifiedEligible, payloadPreview,
-}: { clientId: string; totalContacts: number; verifiedEligible: number; payloadPreview: string }) {
+  clientId, totalContacts, verifiedEligible, payloadPreview, segments = [],
+}: { clientId: string; totalContacts: number; verifiedEligible: number; payloadPreview: string; segments?: SegmentFact[] }) {
   const [state, setState] = useState<State>({ kind: "idle" });
   const [offer, setOffer] = useState("");
   const inFlight = useRef(false);
@@ -147,7 +145,10 @@ export function Nrr01AnalysisPanel({
             {shown.restored && (
               <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted">Showing your latest analysis from this browser. Run it again for a fresh one.</p>
             )}
-            <AnalysisResults analysis={shown.result.analysis} meta={shown.result.meta} totalContacts={totalContacts} verifiedEligible={verifiedEligible} />
+            <AnalysisResults
+              analysis={shown.result.analysis} meta={shown.result.meta} totalContacts={totalContacts} verifiedEligible={verifiedEligible}
+              facts={{ segments, segmentsAsOf: "current", approvedOffer: shown.offer }} clientId={clientId}
+            />
             <CreateCampaignDraft clientId={clientId} result={shown.result} />
           </>
         )}
@@ -179,88 +180,7 @@ export function LoadingNotice({ startedAt, text = "AI is analysing customer segm
   );
 }
 
-function Section({ letter, title, icon, children, className, testId }: { letter: string; title: string; icon: ReactNode; children: ReactNode; className?: string; testId?: string }) {
-  return (
-    <section className={`rounded-xl border border-line bg-surface p-4 sm:p-5 ${className ?? ""}`} data-testid={testId}>
-      <h4 className="mb-2.5 flex items-center gap-2 text-sm font-bold text-navy">
-        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-ice text-brand" aria-hidden>{icon}</span>
-        <span className="sr-only">{letter}. </span>
-        {title}
-      </h4>
-      {children}
-    </section>
-  );
-}
-
-const prose = "text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]";
-
-export type AnalysisMeta = Pick<Success["meta"], "completed_at" | "duration_ms" | "segments_sent" | "contacts_summarised">;
-
-export function AnalysisResults({
-  analysis: a, meta, totalContacts, verifiedEligible, live = false,
-}: { analysis: Nrr01Analysis; meta: AnalysisMeta; totalContacts: number; verifiedEligible: number; live?: boolean }) {
-  return (
-    <div className="space-y-4" data-testid="analysis-results">
-      <div className="flex flex-col gap-2 rounded-xl border border-[#fbdca4] bg-[#fff6e5] p-4 text-[#6b3a00]">
-        <p className="flex items-center gap-2 font-bold"><Sparkles className="size-4 shrink-0" aria-hidden />AI-generated recommendations — human review required</p>
-        <p className="flex gap-2 text-sm">
-          <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>
-            <strong>Sending is not authorised.</strong> {verifiedEligible} of {totalContacts} {live ? "" : "fictional "}contacts are verified eligible for marketing.
-            These drafts are for review only: this dashboard cannot send, schedule or approve campaigns, and the AI cannot change eligibility.
-          </span>
-        </p>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Section letter="A" title="Recommended customer segment" icon={<Target className="size-4" />} className="border-brand/30 bg-ice/40 lg:col-span-2" testId="result-segment">
-          <p className="text-base font-semibold text-navy [overflow-wrap:anywhere]">{a.recommended_segment}</p>
-        </Section>
-        <Section letter="B" title="AI reasoning" icon={<Lightbulb className="size-4" />} testId="result-reasoning">
-          <p className={prose}>{a.reasoning}</p>
-        </Section>
-        <Section letter="C" title="Campaign strategy" icon={<FileText className="size-4" />} testId="result-strategy">
-          <p className={prose}>{a.campaign_strategy}</p>
-        </Section>
-        <Section letter="D" title="Email subject lines" icon={<Type className="size-4" />} className="lg:col-span-2" testId="result-subjects">
-          <ol className="space-y-2">
-            {a.subject_lines.map((s, i) => (
-              <li key={i} className="flex gap-3 rounded-lg bg-canvas/70 px-3 py-2 text-sm text-ink">
-                <span className="font-bold text-brand tabular-nums">{i + 1}</span>
-                <span className="[overflow-wrap:anywhere]">{s}</span>
-              </li>
-            ))}
-          </ol>
-        </Section>
-        <Section letter="E" title="Suggested email" icon={<Mail className="size-4" />} testId="result-email">
-          <div className={`${prose} rounded-lg bg-canvas/70 p-3`}>{a.email_draft}</div>
-        </Section>
-        <Section letter="F" title="Optional follow-up" icon={<MailPlus className="size-4" />} testId="result-followup">
-          {a.follow_up_draft ? <div className={`${prose} rounded-lg bg-canvas/70 p-3`}>{a.follow_up_draft}</div> : <p className="text-sm text-muted">No follow-up suggested.</p>}
-        </Section>
-        <Section letter="G" title="Call to action" icon={<MousePointerClick className="size-4" />} testId="result-cta">
-          <p className={`${prose} font-semibold text-navy`}>{a.call_to_action}</p>
-        </Section>
-        <Section letter="H" title="Warnings and risks" icon={<AlertTriangle className="size-4" />} className="border-[#fbdca4]" testId="result-warnings">
-          <ul className="space-y-2">
-            <li className="flex gap-2 text-sm font-semibold text-[#8a4b00]"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-              {!live || verifiedEligible === 0
-                ? "No contacts are verified eligible. Do not send any campaign."
-                : "Only verified-eligible, unsuppressed contacts may ever be contacted, and only after explicit human approval. Nothing is sent from this dashboard."}
-            </li>
-            {a.warnings.map((w, i) => (
-              <li key={i} className="flex gap-2 text-sm text-ink"><AlertTriangle className="mt-0.5 size-4 shrink-0 text-[#e69100]" aria-hidden /><span className="[overflow-wrap:anywhere]">{w}</span></li>
-            ))}
-          </ul>
-        </Section>
-      </div>
-      <p className="text-xs text-muted">
-        Generated {new Date(meta.completed_at).toLocaleString("en-GB")} in {Math.round(meta.duration_ms / 1000)}s from {meta.segments_sent} aggregate segments
-        ({meta.contacts_summarised} {live ? "" : "fictional "}contacts) · test mode. {live ? "Saved in the database." : "The latest analysis is kept in this browser only."}
-      </p>
-    </div>
-  );
-}
+export { AnalysisResults, type AnalysisMeta } from "@/components/contacts/analysis-results";
 
 // --- NRR 02: explicit "Create Campaign Draft" -------------------------------
 
@@ -325,6 +245,7 @@ function CreateCampaignDraft({ clientId, result }: { clientId: string; result: S
           ctaUrl: null,
           createdAt: now,
           updatedAt: now,
+          editedAt: null,
           source: { nrr02CompletedAt: data.meta.completed_at, nrr02DurationMs: data.meta.duration_ms, responseFields: data.meta.response_fields },
         };
         try {

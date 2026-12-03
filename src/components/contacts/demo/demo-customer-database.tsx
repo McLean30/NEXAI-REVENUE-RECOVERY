@@ -17,6 +17,7 @@ import {
 } from "@/lib/demo/customer-database";
 import { buildNrr01DemoPayload, toNrr01WebhookBody } from "@/lib/demo/nrr01-payload";
 import { Nrr01AnalysisPanel } from "./nrr01-analysis-panel";
+import { segmentFactsFromPayload } from "@/lib/campaigns/analysis-view";
 import { formatDate, formatNumber } from "@/lib/format";
 
 export const DEMO_PAGE_SIZE = 25;
@@ -222,6 +223,7 @@ export function DemoCustomerDatabase({ params }: { params: Params }) {
         totalContacts={stats.total}
         verifiedEligible={stats.byIndicator.eligible}
         payloadPreview={JSON.stringify(toNrr01WebhookBody(payload), null, 2)}
+        segments={segmentFactsFromPayload(payload.customer_segments)}
       />
     </div>
   );
