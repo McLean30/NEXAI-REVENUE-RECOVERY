@@ -83,18 +83,45 @@ export function createDemoCampaignBackend(segments: SegmentFacts[], database: Da
   };
 }
 
-/** Live backend: an in-memory copy of the server data, kept in step with each saved change. */
-export function createLiveCampaignBackend(initial: DemoCampaignDraft[], factsByClient: Record<string, DatabaseFacts>): CampaignBackend {
-  let drafts = [...initial].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+export interface LiveCampaignBackend extends CampaignBackend {
+  /**
+   * Bring in the latest server data (a new render of the page). The server
+   * decides which campaigns exist; a copy changed here since is kept when it is
+   * newer, and a campaign discarded here stays hidden. Returns whether anything
+   * changed. Idempotent for the same input.
+   */
+  sync(serverDrafts: DemoCampaignDraft[], factsByClient: Record<string, DatabaseFacts>, opts?: { notify?: boolean }): boolean;
+}
+
+const byNewest = (a: DemoCampaignDraft, b: DemoCampaignDraft) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
+
+/** Live backend: an in-memory copy of the server data, kept in step with each saved change and each new server render. */
+export function createLiveCampaignBackend(initial: DemoCampaignDraft[], initialFacts: Record<string, DatabaseFacts>): LiveCampaignBackend {
+  let drafts = [...initial].sort(byNewest);
+  let factsByClient = initialFacts;
+  const discarded = new Set<string>();
   const listeners = new Set<() => void>();
   const set = (next: DemoCampaignDraft[]) => {
-    drafts = [...next].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    drafts = [...next].sort(byNewest);
     listeners.forEach((l) => l());
   };
   const replace = (d: DemoCampaignDraft) => set(drafts.map((x) => (x.id === d.id ? d : x)));
   const emptyFacts: DatabaseFacts = { total: 0, verifiedEligible: 0, unverified: 0, ineligible: 0 };
   return {
     mode: "live",
+    sync(serverDrafts, facts, opts) {
+      factsByClient = facts;
+      const local = new Map(drafts.map((d) => [d.id, d]));
+      const next = serverDrafts
+        .filter((d) => !discarded.has(d.id))
+        .map((d) => { const mine = local.get(d.id); return mine && mine.updatedAt > d.updatedAt ? mine : d; })
+        .sort(byNewest);
+      const same = next.length === drafts.length && next.every((d, i) => d === drafts[i]);
+      if (same) return false;
+      drafts = next;
+      if (opts?.notify !== false) listeners.forEach((l) => l());
+      return true;
+    },
     subscribe(l) {
       listeners.add(l);
       return () => listeners.delete(l);
@@ -109,6 +136,7 @@ export function createLiveCampaignBackend(initial: DemoCampaignDraft[], factsByC
     async discard(draft) {
       const res = await archiveCampaignAction(draft.id);
       if (!res.ok) throw new Error(res.message);
+      discarded.add(draft.id);
       set(drafts.filter((d) => d.id !== draft.id));
     },
     recordResult(draft, patch) {

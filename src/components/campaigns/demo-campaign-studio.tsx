@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import {
   AlertTriangle, ArrowLeft, CalendarDays, ClipboardCheck, FileText, HardDrive, Mail, MailPlus, MousePointerClick, PenLine,
-  Save, ShieldAlert, Smartphone, Sparkles, Trash2, Type, Workflow, X, ChevronLeft, ChevronRight,
+  Save, ShieldAlert, Smartphone, Sparkles, Trash2, Type, Workflow, X, ChevronLeft, ChevronRight, Loader2,
 } from "lucide-react";
 import { Badge, type Tone } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -50,13 +50,29 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
   const drafts = useSyncExternalStore(backend.subscribe, backend.getSnapshot, backend.getServerSnapshot);
   const params = useSearchParams();
   const router = useRouter();
-  const requested = params.get("draft");
+  const requested = params.get("draft") || null;
   // Phase 6: one client at a time when there are several (?client=…); a linked draft always opens.
   const clients = [...new Map(drafts.map((d) => [d.clientId, d.clientName])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const requestedDraft = drafts.find((d) => d.id === requested) ?? null;
   const clientFilter = requestedDraft?.clientId ?? params.get("client") ?? "";
   const visible = clientFilter ? drafts.filter((d) => d.clientId === clientFilter) : drafts;
-  const selected = requestedDraft ?? visible[0] ?? null;
+  // A requested campaign opens exactly; it never silently falls back to another one.
+  const selected = requested ? requestedDraft : visible[0] ?? null;
+  const missing = !!requested && !requestedDraft;
+  // Live: a campaign saved elsewhere may not be in this page's data yet, so fetch the latest once.
+  const [refreshedFor, setRefreshedFor] = useState<string | null>(null);
+  const [refreshing, startRefresh] = useTransition();
+  const needsRefresh = live && missing && !!requested && refreshedFor !== requested;
+  const attempted = useRef(new Set<string>());
+  useEffect(() => {
+    if (!needsRefresh || !requested || attempted.current.has(requested)) return;
+    attempted.current.add(requested);
+    startRefresh(() => {
+      setRefreshedFor(requested);
+      router.refresh();
+    });
+  }, [needsRefresh, requested, router]);
+  const opening = live && missing && (refreshedFor !== requested || refreshing);
   const position = selected ? visible.findIndex((d) => d.id === selected.id) : -1;
   const nav = { prev: position > 0 ? visible[position - 1] : null, next: position >= 0 && position < visible.length - 1 ? visible[position + 1] : null, position, count: visible.length };
 
@@ -139,6 +155,19 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
             nav={nav}
             onDiscarded={() => router.replace("/campaign-studio", { scroll: false })}
           />
+        ) : opening ? (
+          <Card data-testid="draft-opening">
+            <p className="flex items-center gap-2 p-6 text-sm text-muted"><Loader2 className="size-4 animate-spin" aria-hidden /> Opening campaign…</p>
+          </Card>
+        ) : missing ? (
+          <Card data-testid="draft-missing">
+            <EmptyState
+              icon={<PenLine className="size-6" />}
+              title="This campaign isn't available"
+              description="It may have been discarded, or it isn't one you can see. Choose a campaign from the list instead."
+              action={<ButtonLink href="/campaign-studio" variant="secondary" icon={<ArrowLeft className="size-4" aria-hidden />}>Show all campaigns</ButtonLink>}
+            />
+          </Card>
         ) : (
           <Card>
             <EmptyState
