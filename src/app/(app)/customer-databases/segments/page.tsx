@@ -10,6 +10,9 @@ import { CustomerDatabasesPlaceholder } from "@/components/contacts/customer-dat
 import { IS_LIVE_MODE } from "@/lib/config";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { getAnalysisPayload, listClientOptions, listSegments } from "@/lib/data/contacts";
+import { getSegmentWorkspace } from "@/lib/data/segments";
+import { SegmentWorkspace } from "@/components/segments/segment-workspace";
+import { SEGMENT_BASES, type SegmentBasis } from "@/lib/segmentation/engine";
 
 export const metadata: Metadata = { title: "Customer segments" };
 
@@ -19,7 +22,7 @@ export default function SegmentsPage({ searchParams }: PageProps<"/customer-data
     <>
       <PageHeader
         title="Customer segments"
-        description="Group a client's customers using the data that actually exists. Unknown values are never guessed."
+        description="Customer groups built from what each customer actually bought. Unknown values are never guessed, and being in a group never makes anyone eligible for marketing."
         breadcrumbs={[{ label: "Customer Databases", href: "/customer-databases" }, { label: "Segments" }]}
       />
       <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
@@ -39,7 +42,9 @@ async function Segments({ searchParams }: { searchParams: PageProps<"/customer-d
   const requested = Array.isArray(params.client) ? params.client[0] : params.client;
   const client = clients.find((c) => c.id === requested) ?? clients.find((c) => !c.archived) ?? clients[0];
   const canEdit = canEditClients(staff.role);
-  const [segments, payload] = await Promise.all([listSegments(client.id), getAnalysisPayload(client.id)]);
+  const requestedBasis = Array.isArray(params.basis) ? params.basis[0] : params.basis;
+  const basis = SEGMENT_BASES.includes(requestedBasis as SegmentBasis) ? (requestedBasis as SegmentBasis) : undefined;
+  const [segments, payload, workspace] = await Promise.all([listSegments(client.id), getAnalysisPayload(client.id), getSegmentWorkspace(client.id, basis)]);
 
   return (
     <div className="space-y-6 lg:space-y-8">
@@ -48,10 +53,18 @@ async function Segments({ searchParams }: { searchParams: PageProps<"/customer-d
         <ButtonLink href={`/customer-databases?client=${client.id}`} variant="secondary">Back to contacts</ButtonLink>
       </Card>
 
+      {workspace.ready ? (
+        <SegmentWorkspace key={`${client.id}-${basis ?? ""}`} clientId={client.id} workspace={workspace} canEdit={canEdit} />
+      ) : (
+        <Card className="p-5 text-sm text-muted" data-testid="segments-not-ready">
+          Customer groups and segment campaigns need the Phase 6 database update, which hasn&apos;t been applied yet. The filter segments below keep working.
+        </Card>
+      )}
+
       <SegmentBuilder key={client.id} clientId={client.id} canEdit={canEdit} />
 
       <Card>
-        <CardHeader title="Saved segments" description="Counts are recalculated from current records each time" icon={<Bookmark className="size-[18px]" />} />
+        <CardHeader title="Filter segments" description="Saved filters (from earlier phases). Counts are recalculated from current records each time" icon={<Bookmark className="size-[18px]" />} />
         <SavedSegments segments={segments} canEdit={canEdit} />
       </Card>
 

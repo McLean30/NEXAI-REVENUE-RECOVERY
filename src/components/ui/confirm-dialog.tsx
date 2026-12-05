@@ -13,6 +13,8 @@ interface ConfirmDialogProps {
   loading?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Optional form fields shown under the description (e.g. a reason). */
+  children?: ReactNode;
 }
 
 /**
@@ -30,6 +32,7 @@ export function ConfirmDialog({
   loading,
   onConfirm,
   onCancel,
+  children,
 }: ConfirmDialogProps) {
   const titleId = useId();
   const descId = useId();
@@ -48,7 +51,7 @@ export function ConfirmDialog({
         e.preventDefault();
         onCancel();
       } else if (e.key === "Tab" && panelRef.current) {
-        const focusables = panelRef.current.querySelectorAll<HTMLElement>("button:not([disabled])");
+        const focusables = panelRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled])");
         if (focusables.length === 0) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
@@ -97,6 +100,7 @@ export function ConfirmDialog({
             </div>
           </div>
         </div>
+        {children && <div className="mt-4">{children}</div>}
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button ref={cancelRef} variant="secondary" onClick={onCancel} disabled={loading}>
             Cancel

@@ -162,12 +162,10 @@ export async function listEligibilityBatches(clientId: string, limit = 20): Prom
 export async function listSegments(clientId: string): Promise<SegmentRecord[]> {
   if (!isUuid(clientId)) return [];
   const supabase = await db();
-  const { data, error } = await supabase
-    .from("nrr_segments")
-    .select("id, name, description, filters, created_at")
-    .eq("client_id", clientId)
-    .is("archived_at", null)
-    .order("created_at", { ascending: true });
+  const base = () => supabase.from("nrr_segments").select("id, name, description, filters, created_at").eq("client_id", clientId).is("archived_at", null);
+  // Phase 6 membership segments are listed separately; before that update there is no kind column.
+  let { data, error } = await base().eq("kind", "filter").order("created_at", { ascending: true });
+  if (error?.code === "42703" || error?.code === "PGRST204") ({ data, error } = await base().order("created_at", { ascending: true }));
   if (error) throw new Error("Unable to load segments.");
   return Promise.all(
     (data as Omit<SegmentRecord, "total" | "eligible">[]).map(async (s) => {

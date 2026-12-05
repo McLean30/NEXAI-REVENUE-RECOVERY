@@ -388,3 +388,38 @@ export function strategyForSegment(input: { name: string; ruleText: string; oppo
   const goal = input.goal?.trim() ? ` Business goal: ${input.goal.trim()}` : "";
   return `Audience: ${input.name} (${input.ruleText.replace(/ Matching ignores.*$/, "")}). Approach: ${approach[input.opportunity]} Write only about what this group bought; don't mention other services as if they had bought them.${goal}`.slice(0, 3000);
 }
+
+/* ------------------------------------------- linking NRR 01's recommendation */
+
+/**
+ * Match NRR 01's free-text recommended segment to one of the client's real
+ * segments. Deterministic: an exact or contained name/value wins, otherwise
+ * the segment whose name or values share the most words (at least half of
+ * that name's words). Returns null rather than guessing.
+ */
+export function matchRecommendation<T extends { id: string; name: string; valueLabels?: string[] }>(segments: readonly T[], text: string): T | null {
+  const t = normaliseValue(text);
+  if (!t) return null;
+  const names = (s: T) => [s.name, ...(s.valueLabels ?? [])].map(normaliseValue).filter(Boolean);
+  const exact = segments.find((s) => names(s).some((n) => n === t));
+  if (exact) return exact;
+  const contained = segments
+    .map((s) => ({ s, len: Math.max(0, ...names(s).filter((n) => ` ${t} `.includes(` ${n} `)).map((n) => n.length)) }))
+    .filter((x) => x.len > 0)
+    .sort((a, b) => b.len - a.len);
+  if (contained.length) return contained[0].s;
+  const words = new Set(t.split(" ").filter((w) => w.length > 2 && !STOP_WORDS.has(w)));
+  let best: { s: T; score: number } | null = null;
+  for (const s of segments) {
+    for (const n of names(s)) {
+      const ws = n.split(" ").filter((w) => w.length > 2 && !STOP_WORDS.has(w));
+      if (!ws.length) continue;
+      const hit = ws.filter((w) => words.has(w)).length;
+      const score = hit / ws.length;
+      if (hit > 0 && score >= 0.5 && (!best || score > best.score)) best = { s, score };
+    }
+  }
+  return best?.s ?? null;
+}
+
+const STOP_WORDS = new Set(["customer", "client", "the", "and", "with", "who", "for", "past", "previou", "recent", "lapsed", "dormant", "inactive", "segment"]);

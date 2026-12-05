@@ -153,3 +153,24 @@ describe("rules", () => {
     expect(s).not.toMatch(/\d{2,}|@/);
   });
 });
+
+import { matchRecommendation } from "@/lib/segmentation/engine";
+
+describe("linking NRR 01's recommendation to real segments", () => {
+  const segs = [
+    { id: "w", name: "Professional Website customers", valueLabels: ["Professional Website"] },
+    { id: "s", name: "Custom Business Software customers", valueLabels: ["Custom Business Software"] },
+    { id: "a", name: "AI Agents & Automation customers", valueLabels: ["AI Agents & Automation"] },
+  ];
+  it("matches names, values and prose", () => {
+    expect(matchRecommendation(segs, "Professional Website customers")?.id).toBe("w");
+    expect(matchRecommendation(segs, "Dormant professional website customers (24+ months)")?.id).toBe("w");
+    expect(matchRecommendation(segs, "Lapsed customers who bought AI agents and automation")?.id).toBe("a");
+    expect(matchRecommendation(segs, "Long-dormant custom business software customers")?.id).toBe("s");
+  });
+  it("returns null instead of guessing", () => {
+    expect(matchRecommendation(segs, "Boiler servicing customers")).toBeNull();
+    expect(matchRecommendation(segs, "Recent customers")).toBeNull();
+    expect(matchRecommendation([], "Website")).toBeNull();
+  });
+});
