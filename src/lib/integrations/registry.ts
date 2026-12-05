@@ -85,6 +85,15 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     status: "not_connected",
     notes: "The dashboard side is built. The Make.com scenario is still to be created; until then the CSV export is the fallback.",
   },
+  {
+    id: "nrr-06",
+    name: "NRR 06 – Brevo Clean-up",
+    provider: "Make.com",
+    purpose: "Optional: after a client is deleted, removes the Brevo lists and unsent drafts NRR created for it. Never deletes contacts.",
+    milestone: "Client deletion",
+    status: "not_connected",
+    notes: "Not built in Make.com. Until it is, deleted clients' Brevo items are listed for manual removal.",
+  },
 ];
 
 export const PLATFORM_INTEGRATIONS: PlannedIntegration[] = [

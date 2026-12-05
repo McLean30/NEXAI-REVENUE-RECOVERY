@@ -83,6 +83,7 @@ export function getServerConfigStatus(): ConfigStatus[] {
     { key: "BREVO_API_KEY", label: "Brevo API key", configured: has("BREVO_API_KEY"), serverOnly: true, milestone: "4" },
     { key: "MAKE_NRR04_WEBHOOK_URL", label: "Make.com NRR 04 webhook", configured: has("MAKE_NRR04_WEBHOOK_URL"), serverOnly: true, milestone: "5" },
     { key: "MAKE_NRR05_WEBHOOK_URL", label: "Make.com NRR 05 Brevo audience sync webhook", configured: has("MAKE_NRR05_WEBHOOK_URL"), serverOnly: true, milestone: "Phase 6" },
+    { key: "MAKE_NRR06_WEBHOOK_URL", label: "Make.com NRR 06 Brevo clean-up webhook (optional)", configured: has("MAKE_NRR06_WEBHOOK_URL"), serverOnly: true, milestone: "Client deletion" },
     { key: "MAKE_WEBHOOK_API_KEY", label: "Make.com webhook API key (optional; sent as x-make-apikey)", configured: has("MAKE_WEBHOOK_API_KEY"), serverOnly: true, milestone: "Security" },
   ];
 }

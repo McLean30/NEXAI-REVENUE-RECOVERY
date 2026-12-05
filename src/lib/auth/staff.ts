@@ -32,3 +32,8 @@ export async function requireStaff(): Promise<StaffMember> {
 export function canEditClients(role: NrrStaffRole): boolean {
   return role !== "viewer";
 }
+
+/** Permanent client deletion: owner and admin only (the database checks this too). */
+export function canDeleteClients(role: NrrStaffRole): boolean {
+  return role === "owner" || role === "admin";
+}

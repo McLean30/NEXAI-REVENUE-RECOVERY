@@ -11,6 +11,8 @@ interface ConfirmDialogProps {
   confirmVariant?: "primary" | "danger" | "success";
   icon?: ReactNode;
   loading?: boolean;
+  /** Keep the confirm button disabled (e.g. until a typed confirmation matches). */
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   /** Optional form fields shown under the description (e.g. a reason). */
@@ -30,6 +32,7 @@ export function ConfirmDialog({
   confirmVariant = "primary",
   icon,
   loading,
+  confirmDisabled,
   onConfirm,
   onCancel,
   children,
@@ -83,7 +86,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
-        className="safe-bottom relative w-full animate-toast-in rounded-t-3xl border border-line bg-surface p-6 shadow-pop sm:max-w-md sm:rounded-3xl"
+        className="safe-bottom relative max-h-[92dvh] w-full animate-toast-in overflow-y-auto rounded-t-3xl border border-line bg-surface p-6 shadow-pop sm:max-w-md sm:rounded-3xl"
       >
         <div className="flex items-start gap-4">
           {icon && (
@@ -105,7 +108,7 @@ export function ConfirmDialog({
           <Button ref={cancelRef} variant="secondary" onClick={onCancel} disabled={loading}>
             Cancel
           </Button>
-          <Button variant={confirmVariant} onClick={onConfirm} loading={loading}>
+          <Button variant={confirmVariant} onClick={onConfirm} loading={loading} disabled={confirmDisabled}>
             {confirmLabel}
           </Button>
         </div>

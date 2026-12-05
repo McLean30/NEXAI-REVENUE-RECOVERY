@@ -1,6 +1,6 @@
 import "server-only";
 import type { ReactNode } from "react";
-import { canEditClients, requireStaff } from "@/lib/auth/staff";
+import { canDeleteClients, canEditClients, requireStaff } from "@/lib/auth/staff";
 import { LiveClientDataProvider } from "@/lib/data/client-data";
 import { getClient, listClientActivity, listClients } from "@/lib/data/supabase-clients";
 import { listLiveCampaigns, listLiveReplies, listRevenueEntries } from "@/lib/data/workflow";
@@ -40,6 +40,7 @@ export async function LiveOneClient({ clientId, withActivity = false, children }
   return (
     <LiveClientDataProvider
       clients={client ? [client] : []} activity={activity} campaigns={figures.campaigns} summaries={figures.summaries} canEdit={canEditClients(staff.role)}
+      canDelete={canDeleteClients(staff.role)}
     >
       {children}
     </LiveClientDataProvider>

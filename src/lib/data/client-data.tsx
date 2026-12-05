@@ -23,6 +23,8 @@ export interface ClientDataValue {
   priorities: Priority[];
   repository: ClientRepository;
   canEdit: boolean;
+  /** Live only: owner/admin may permanently delete a client. */
+  canDelete?: boolean;
   /** Live only: per-client figures from saved replies and sales, used instead of the demo calculation. */
   summaries?: Record<string, ClientSummary>;
 }
@@ -83,6 +85,7 @@ interface LiveProps {
   summaries?: Record<string, ClientSummary>;
   activity?: ActivityEvent[];
   canEdit?: boolean;
+  canDelete?: boolean;
   loading?: boolean;
   children: ReactNode;
 }
@@ -91,7 +94,7 @@ interface LiveProps {
 const NO_CAMPAIGNS: Campaign[] = [];
 const NO_SUMMARIES: Record<string, ClientSummary> = {};
 
-export function LiveClientDataProvider({ clients = [], activity = [], campaigns = NO_CAMPAIGNS, summaries = NO_SUMMARIES, canEdit = false, loading = false, children }: LiveProps) {
+export function LiveClientDataProvider({ clients = [], activity = [], campaigns = NO_CAMPAIGNS, summaries = NO_SUMMARIES, canEdit = false, canDelete = false, loading = false, children }: LiveProps) {
   const router = useRouter();
   const repository = useMemo<ClientRepository>(
     () => ({
@@ -115,8 +118,8 @@ export function LiveClientDataProvider({ clients = [], activity = [], campaigns 
     [router],
   );
   const value = useMemo<ClientDataValue>(
-    () => ({ mode: "live", ready: !loading, clients, activity, campaigns, performance: [], priorities: [], repository, canEdit, summaries }),
-    [loading, clients, activity, campaigns, summaries, repository, canEdit],
+    () => ({ mode: "live", ready: !loading, clients, activity, campaigns, performance: [], priorities: [], repository, canEdit, canDelete, summaries }),
+    [loading, clients, activity, campaigns, summaries, repository, canEdit, canDelete],
   );
   return <ClientDataContext value={value}>{children}</ClientDataContext>;
 }

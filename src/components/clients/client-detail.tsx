@@ -32,6 +32,7 @@ import { Breadcrumbs, EmptyState, Skeleton } from "@/components/ui/misc";
 import { useToast } from "@/components/ui/toast";
 import { summariseClient } from "@/lib/clients/metrics";
 import { useClientData } from "@/lib/data/client-data";
+import { DeleteClientButton } from "./delete-client";
 import { displayUrl, formatDate, formatDateTime, formatNumber, formatPence, formatPercent } from "@/lib/format";
 import { CLIENT_STATUS_LABELS, type ActivityType } from "@/lib/types/domain";
 import { cn, initials } from "@/lib/utils";
@@ -48,7 +49,7 @@ const ACTIVITY_ICONS: Record<ActivityType, LucideIcon> = {
 };
 
 export function ClientDetail({ clientId }: { clientId: string }) {
-  const { ready, clients, activity, campaigns: allCampaigns, performance, repository, mode, canEdit, summaries } = useClientData();
+  const { ready, clients, activity, campaigns: allCampaigns, performance, repository, mode, canEdit, canDelete, summaries } = useClientData();
   const demo = mode === "demo";
   const tag = demo ? <DemoTag /> : undefined;
   const { toast } = useToast();
@@ -152,6 +153,11 @@ export function ClientDetail({ clientId }: { clientId: string }) {
             <Button variant="secondary" onClick={() => setDialog("archive")} icon={<Archive className="size-4" aria-hidden />}>
               Archive
             </Button>
+          )}
+          {mode === "live" && canDelete && (
+            <div className="col-span-2 sm:col-span-1">
+              <DeleteClientButton clientId={client.id} businessName={client.businessName} />
+            </div>
           )}
         </div>
         ) : (
