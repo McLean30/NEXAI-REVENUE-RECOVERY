@@ -17,6 +17,16 @@
   - searches and filters its members;
   - excludes members (with a reason) and includes them again.
 - Exclusions survive recalculation.
+- **"How the numbers add up"** explains overlaps:
+  - the number of unique customers;
+  - how many customers are in exactly one group, and how many are in more than one;
+  - why the group sizes add up to more than the database total;
+  - which group combinations those customers fall into.
+- **Fictional Nexai Digital data (200 unique customers):**
+  - groups: Professional Website 74, Custom Business Software 50, AI Agents & Automation 43, Other Digital Services 35, more than one service 6, service missing 4;
+  - the groups add up to 212 because the 6 multi-service customers are each counted 3 times (two services plus "more than one service"): 4 are Website + AI, and 2 are Software + Website;
+  - 194 customers are in exactly one group;
+  - every count matches an independent recount of the raw records.
 - Each segment shows its total and its eligible, unverified, ineligible and suppressed counts, plus the latest purchase and a recommended opportunity.
 - **Eligibility is calculated separately from segment membership.** Being in a segment never makes anyone eligible, and suppression always wins.
 - The older filter segments still work and are listed as "Filter segments".
@@ -32,21 +42,27 @@
 - Older, unlinked campaigns behave exactly as before.
 
 **Audience (Campaign Studio → each campaign).**
-- Shows the campaign, its target segment, the counts by eligibility, the people you excluded, the overlaps with other draft campaigns, and the Brevo draft status.
-- **Reviewed audience export:**
-  - Owner or admin only, after a confirmation tick.
-  - Downloads a CSV (EMAIL, FIRSTNAME, LASTNAME) of that segment's **verified eligible, non-excluded** members only.
-  - People already covered by an overlapping campaign can optionally be left out. Campaigns that already have a Brevo draft are ticked by default.
-  - The counts are recorded on the campaign.
-  - The CSV is never uploaded and never attached to Brevo. You import it into a new, dedicated Brevo list yourself.
+- Shows the campaign, its target segment, the counts by eligibility, the people you excluded, the overlaps with other draft campaigns, the campaign's Brevo list and the Brevo draft status.
+- **Recipients are always:**
+  - this segment's **verified eligible, non-excluded** members only;
+  - one per email address;
+  - without people from the overlapping campaigns you tick. Campaigns that already have a Brevo list or draft are ticked by default, so nobody is emailed twice.
+- **Sync audience to Brevo (NRR 05; the main path):**
+  - owner or admin only, after a confirmation tick;
+  - sends the recipients to a Make.com scenario that fills the campaign's **own** Brevo list. There is one folder per client and one list per campaign; the list name ends with the campaign id.
+  - The first sync creates the list. Later syncs replace its contacts, so people who are no longer eligible drop out.
+  - The list id and counts (no personal data) are recorded on the campaign. A database rule stops two campaigns from sharing a list.
+  - It never sends, schedules or changes a Brevo campaign. You choose the list as the draft's recipients in Brevo and send it yourself.
+  - Contract for the Make scenario: `docs/nrr05-audience-sync-contract.md`. The scenario isn't built yet; until `MAKE_NRR05_WEBHOOK_URL` is set, the panel says so and shows the CSV.
+- **CSV export (optional fallback):** the same recipients as a CSV (EMAIL, FIRSTNAME, LASTNAME) for a manual Brevo import. It is never uploaded.
 - An unlinked campaign has no audience. **No campaign ever falls back to the whole database.**
 
 **Campaign Studio.**
-- Client filter, segment badges, status badges ("Brevo draft", "Audience reviewed"), previous/next navigation, and the linked segment and strategy on the overview.
+- Client filter, segment badges, status badges ("Brevo draft", "Brevo list ready", "Audience reviewed"), previous/next navigation, and the linked segment and strategy on the overview.
 - The Phase 3 editing, checks and previews are unchanged.
 
 **Not changed:**
-- the Make.com scenarios and the NRR 01–04 contracts;
+- the Make.com scenarios and the NRR 01–04 contracts (NRR 01 and 02 still never receive names or email addresses);
 - the Brevo draft records (including draft 2);
 - reply capture (still off);
 - the Marketing HQ `hq_*` tables;
@@ -64,7 +80,9 @@
   - row level security per client: view to read, manage to change;
   - excluded rows can't be deleted;
   - exclusions and re-inclusions are audited by contact id only.
-- **`nrr_campaigns`:** adds `segment_id` (nullable; it can't change once set), `campaign_strategy` and `audience`. All existing campaigns keep `segment_id = null`.
+- **`nrr_campaigns`:**
+  - adds `segment_id` (nullable; it can't change once set), `campaign_strategy` and `audience` (the last CSV export and Brevo sync, ids and counts only). All existing campaigns keep `segment_id = null`;
+  - a unique index stops two campaigns from recording the same Brevo list.
 - **New functions** (all SECURITY INVOKER, so RLS applies; not executable by `anon`):
   - `nrr_segmentation_facts`
   - `nrr_segment_apply_membership`
@@ -76,7 +94,7 @@
 
 **Verified locally** (PostgreSQL with the Supabase stub):
 - all migrations apply in order;
-- 10 SQL suites pass, **351 checks** (41 for Phase 6);
+- 10 SQL suites pass, **354 checks** (44 for Phase 6);
 - the Phase 6 rollback removes every Phase 6 object and its migration row;
 - the migration then re-applies cleanly.
 
@@ -86,21 +104,22 @@
 
 ## 3. Deployment steps (each needs the owner's approval)
 
-1. Review the branch `claude/phase-6-segmentation` (3 commits on top of `main`).
+1. Review the branch `claude/phase-6-segmentation` on its Vercel Preview.
 2. **Backup:** take a fresh logical backup, as in `phase5-migration-and-backup-plan.md` §2, and verify it.
 3. **Apply** `20261207120000_nrr_segment_campaigns.sql` to the live project. Then check:
    - `select count(*) from nrr_segments where kind = 'filter'` equals the previous segment count;
    - `select count(*) from nrr_campaigns where segment_id is not null` returns 0;
    - the security advisor shows no new warnings.
 4. Open a preview deployment from the branch and run the checklist below.
-5. Merge to `main`. Production deploys after you review it.
-6. Leave `nrr_backup_20261203` until you approve removing it.
+5. **NRR 05:** ChatGPT builds the Make scenario from `docs/nrr05-audience-sync-contract.md`. Then add `MAKE_NRR05_WEBHOOK_URL` in Vercel (Preview first), with your approval, and test it with the fictional client.
+6. Merge to `main`. Production deploys after you review it.
+7. Leave `nrr_backup_20261203` until you approve removing it.
 
 ## 4. Manual checklist (on a preview, using the fictional Nexai Digital client)
 
 1. **Segments page:**
    - shows the suggested groups from `previous_service`;
-   - the counts add up to the database total, apart from customers counted in more than one group;
+   - "How the numbers add up" shows 200 unique customers, 194 in one group and 6 in more than one, with group sizes adding up to 212;
    - the limitations (empty category and type fields, unknown eligibility) are listed.
 2. **Save a segment:**
    - save "Professional Website";
@@ -120,9 +139,11 @@
    - counts match the segment page;
    - eligible excludes suppressed and unverified customers;
    - while every fictional contact is unverified, the export is unavailable ("No member of this segment is verified eligible").
-7. **Export:** only after verifying a few fictional contacts in a **test-only** copy:
-   - confirm the CSV holds those contacts only and has the 3 columns;
-   - import it into a new Brevo list by hand if you want to test.
-   Nothing should send.
+7. **Brevo sync:** once NRR 05 exists, and only after verifying a few fictional contacts in a **test-only** copy:
+   - sync one campaign. Brevo shows a folder "NRR | Nexai Digital" with one list for that campaign, holding only those contacts;
+   - sync again: the same list is reused, not duplicated;
+   - sync a second campaign whose segment overlaps. The shared people are left out by default, and it gets its own list;
+   - no campaign changes, and nothing is sent or scheduled.
+   The CSV fallback should hold the same contacts, with the 3 columns.
 8. **NRR 03:** prepare a Brevo draft for the segment campaign. Make receives the segment's counts, and the draft is created unsent. Draft 2 is untouched.
 9. **Regression:** check that clients, imports, eligibility review, the existing campaigns, replies, leads, revenue and reports all still work. Check every page on an Android phone.

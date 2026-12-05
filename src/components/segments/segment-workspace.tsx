@@ -38,6 +38,7 @@ export function SegmentWorkspace({ clientId, workspace, canEdit }: { clientId: s
               </ul>
             </div>
           )}
+          {result.suggestions.length > 0 && <CountsExplained result={result} />}
           {result.suggestions.length === 0 ? (
             <p className="text-sm text-muted">No groups can be suggested from this client&rsquo;s records yet.</p>
           ) : (
@@ -48,6 +49,48 @@ export function SegmentWorkspace({ clientId, workspace, canEdit }: { clientId: s
         </CardBody>
       </Card>
     </div>
+  );
+}
+
+/** Why group sizes can add up to more than the number of customers. */
+function CountsExplained({ result }: { result: NonNullable<Workspace["result"]> }) {
+  const r = result.reconciliation;
+  const word = BASIS_LABELS[result.basis];
+  const missingGroup = result.suggestions.find((s) => s.rule.match === "missing");
+  const multiGroup = result.suggestions.find((s) => s.rule.match === "multiple");
+  return (
+    <details className="rounded-xl border border-line bg-canvas p-4" data-testid="segment-reconciliation" open={r.groupedMoreThanOnce > 0}>
+      <summary className="flex cursor-pointer items-center gap-2 font-semibold text-navy"><Layers className="size-4" aria-hidden /> How the numbers add up</summary>
+      <ul className="mt-3 space-y-1.5 text-sm text-ink">
+        <li><strong>{formatNumber(r.unique)}</strong> unique customers. Every eligibility and audience count counts each person once.</li>
+        <li><strong>{formatNumber(r.groupedOnce)}</strong> are in exactly one group.</li>
+        {r.groupedMoreThanOnce > 0 && (
+          <li data-testid="reconciliation-overlap">
+            <strong>{formatNumber(r.groupedMoreThanOnce)}</strong> are in more than one group, so the group sizes add up to <strong>{formatNumber(r.sumOfGroups)}</strong>
+            {" "}({formatNumber(r.extraCounts)} more than the {formatNumber(r.unique - r.ungrouped)} customers they cover).
+          </li>
+        )}
+        {r.multiValue > 0 && (
+          <li>
+            {formatNumber(r.multiValue)} {r.multiValue === 1 ? "customer has" : "customers have"} more than one {word.singular} recorded. They are counted in each matching group
+            {multiGroup ? <> and again in &ldquo;{multiGroup.name}&rdquo;</> : null}.
+          </li>
+        )}
+        {r.missing > 0 && <li>{formatNumber(r.missing)} {r.missing === 1 ? "customer has" : "customers have"} no {word.singular} recorded{missingGroup ? <> and {r.missing === 1 ? "is" : "are"} only in &ldquo;{missingGroup.name}&rdquo;</> : null}.</li>}
+        {r.ungrouped > 0 && <li>{formatNumber(r.ungrouped)} {r.ungrouped === 1 ? "customer isn't" : "customers aren't"} in any suggested group.</li>}
+      </ul>
+      {r.combinations.length > 0 && (
+        <div className="mt-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted">Customers in more than one group</p>
+          <ul className="mt-1 space-y-1 text-sm text-ink" data-testid="reconciliation-combinations">
+            {r.combinations.slice(0, 12).map((c) => <li key={c.keys.join("|")}>{c.names.join(" + ")}: <strong>{formatNumber(c.count)}</strong></li>)}
+          </ul>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-muted">
+        Being in two groups never means two emails: when a campaign&rsquo;s audience is prepared, people already in another campaign&rsquo;s Brevo list or draft are left out by default, and every address is included once.
+      </p>
+    </details>
   );
 }
 

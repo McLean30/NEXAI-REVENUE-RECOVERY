@@ -55,6 +55,8 @@ export interface DemoCampaignDraft {
   campaignStrategy?: string;
   /** Phase 6: counts from the last reviewed audience export (no personal data). */
   audienceExport?: import("@/lib/segmentation/audience").AudienceRecord | null;
+  /** Phase 6: the campaign's own Brevo list, when NRR 05 has prepared it. */
+  audienceSync?: import("@/lib/segmentation/audience").BrevoSyncRecord | null;
 }
 
 export interface BrevoDraftRecord {

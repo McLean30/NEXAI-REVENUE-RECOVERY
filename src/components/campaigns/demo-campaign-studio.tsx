@@ -114,7 +114,8 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
                         {d.segmentId
                           ? <Badge tone="violet" className="max-w-full truncate" dot={false}>{d.segmentName ?? d.targetSegment}</Badge>
                           : <Badge tone="slate" dot={false}>No segment linked</Badge>}
-                        {d.brevoDraft ? <Badge tone="teal" dot={false}>Brevo draft</Badge> : d.audienceExport ? <Badge tone="blue" dot={false}>Audience reviewed</Badge> : <Badge tone="amber" dot={false}>Draft</Badge>}
+                        {d.brevoDraft ? <Badge tone="teal" dot={false}>Brevo draft</Badge> : d.audienceSync ? <Badge tone="blue" dot={false}>Brevo list ready</Badge> : d.audienceExport ? <Badge tone="blue" dot={false}>Audience reviewed</Badge> : <Badge tone="amber" dot={false}>Draft</Badge>}
+                        {d.brevoDraft && d.audienceSync && <Badge tone="blue" dot={false}>Brevo list ready</Badge>}
                       </span>
                     )}
                   </Link>

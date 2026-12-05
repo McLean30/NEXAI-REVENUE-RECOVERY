@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StaffAccess } from "@/lib/auth/resolve-access";
 import { handleLiveCampaign, handleLivePrepare, type LiveDeps } from "@/lib/integrations/live-handlers";
 import { createAnalysisGuard } from "@/lib/integrations/analysis-guard";
@@ -155,8 +155,8 @@ describe("campaign mapper keeps the segment link", () => {
     brevo_created_at: null, brevo_content_fingerprint: null, brevo_attempt: null, created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z",
   } as CampaignRow;
   it("maps segment, strategy and the last audience record; older rows stay unlinked", () => {
-    const d = campaignFromRow({ ...base, segment_id: SEG_SOFT, campaign_strategy: "S", audience: { recipients: 4 } }, "C");
-    expect(d).toMatchObject({ segmentId: SEG_SOFT, campaignStrategy: "S", audienceExport: { recipients: 4 } });
+    const d = campaignFromRow({ ...base, segment_id: SEG_SOFT, campaign_strategy: "S", audience: { csv_export: { exported_at: "2026-12-05T10:00:00Z", recipients: 4 } } }, "C");
+    expect(d).toMatchObject({ segmentId: SEG_SOFT, campaignStrategy: "S", audienceExport: { recipients: 4 }, audienceSync: null });
     expect(campaignFromRow(base, "C")).toMatchObject({ segmentId: null, audienceExport: null });
   });
 });
@@ -167,8 +167,9 @@ const state: {
   access: StaffAccess;
   tables: Record<string, unknown>;
   rpc: Record<string, { data: unknown; error: { code: string; message?: string } | null }>;
-  writes: { table: string; op: string; payload: unknown }[];
-} = { access: { status: "unauthenticated" }, tables: {}, rpc: {}, writes: [] };
+  writes: { table: string; op: string; payload: unknown; filters: unknown[][] }[];
+  errors: Record<string, { code: string; message?: string }>;
+} = { access: { status: "unauthenticated" }, tables: {}, rpc: {}, writes: [], errors: {} };
 
 vi.mock("@/lib/config", async (orig) => ({ ...(await orig<object>()), IS_LIVE_MODE: true, IS_DEMO_MODE: false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -177,15 +178,18 @@ vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServerClient: async () => ({
     from: (table: string) => {
       let op = "select"; let payload: unknown = null;
+      const filters: unknown[][] = [];
       const result = () => {
-        if (op !== "select") state.writes.push({ table, op, payload });
+        if (op !== "select") state.writes.push({ table, op, payload, filters });
         const v = state.tables[`${table}:${op}`] ?? state.tables[table];
-        return Promise.resolve({ data: v ?? null, error: null });
+        const error = state.errors[`${table}:${op}`] ?? null;
+        return Promise.resolve({ data: error ? null : v ?? null, error });
       };
       const b: Record<string, unknown> = {};
       const chain = () => b;
+      const filter = (kind: string) => (...a: unknown[]) => { filters.push([kind, ...a]); return b; };
       Object.assign(b, {
-        select: chain, eq: chain, is: chain, not: chain, in: chain, order: chain, limit: chain, range: chain,
+        select: chain, eq: filter("eq"), is: filter("is"), not: chain, in: chain, order: chain, limit: chain, range: chain,
         insert: (p: unknown) => { op = "insert"; payload = p; return b; },
         update: (p: unknown) => { op = "update"; payload = p; return b; },
         maybeSingle: result, single: result,
@@ -205,7 +209,7 @@ const campaignActions = await import("@/lib/actions/segment-campaigns");
 const segmentActions = await import("@/lib/actions/segments");
 
 beforeEach(() => {
-  state.access = staff("owner"); state.tables = {}; state.rpc = {}; state.writes = [];
+  state.access = staff("owner"); state.tables = {}; state.rpc = {}; state.writes = []; state.errors = {};
 });
 
 const draftInput = {
@@ -245,17 +249,17 @@ describe("audience export", () => {
     expect(r).toMatchObject({ ok: false, code: "invalid" });
   });
   it("exports eligible members only and records the counts on the campaign", async () => {
-    state.tables = { nrr_campaigns: { id: CAMPAIGN_ID, name: "Website refresh!", client_id: CLIENT, segment_id: SEG_WEB, audience: null, nrr_segments: { name: "Website customers", archived_at: null } } };
+    state.tables = { nrr_campaigns: { id: CAMPAIGN_ID, name: "Website refresh!", client_id: CLIENT, status: "draft", segment_id: SEG_WEB, audience: null, nrr_segments: { name: "Website customers", archived_at: null } } };
     state.rpc = {
       nrr_campaign_audience: { data: audience, error: null },
       nrr_campaign_audience_export: { data: [{ email: "a@example.test", first_name: "A", last_name: null }], error: null },
     };
     const r = await campaignActions.exportCampaignAudienceAction({ campaignId: CAMPAIGN_ID, skipCampaignIds: ["99999999-9999-4999-8999-999999999999"], confirmed: true });
     expect(r).toMatchObject({ ok: true, data: { recipients: 1, fileName: "Website-refresh-reviewed-audience.csv" } });
-    expect(state.writes[0]).toMatchObject({ table: "nrr_campaigns", op: "update", payload: { audience: { recipients: 1, eligible_now: 2, left_out_overlap: 1, segment_total: 74, segment_id: SEG_WEB } } });
+    expect(state.writes[0]).toMatchObject({ table: "nrr_campaigns", op: "update", payload: { audience: { csv_export: { recipients: 1, eligible_now: 2, left_out_overlap: 1, segment_total: 74, segment_id: SEG_WEB } } } });
   });
   it("says so when nobody is verified eligible", async () => {
-    state.tables = { nrr_campaigns: { id: CAMPAIGN_ID, name: "W", client_id: CLIENT, segment_id: SEG_WEB, nrr_segments: { name: "W", archived_at: null } } };
+    state.tables = { nrr_campaigns: { id: CAMPAIGN_ID, name: "W", client_id: CLIENT, status: "draft", segment_id: SEG_WEB, nrr_segments: { name: "W", archived_at: null } } };
     state.rpc = { nrr_campaign_audience: { data: { ...audience, eligible: 0 }, error: null }, nrr_campaign_audience_export: { data: [], error: null } };
     expect(await campaignActions.exportCampaignAudienceAction({ campaignId: CAMPAIGN_ID, skipCampaignIds: [], confirmed: true })).toMatchObject({ ok: false, code: "empty" });
     expect(state.writes).toHaveLength(0);
@@ -295,5 +299,109 @@ describe("segment actions", () => {
     state.tables = { "nrr_segments:insert": null };
     const r = await segmentActions.createSegmentAction({ clientId: CLIENT, name: "Website customers", rule: { version: 1, basis: "service", match: "missing" } });
     expect(r).toMatchObject({ ok: false, code: "not_ready" });
+  });
+});
+
+/* ------------------------------------------------------- NRR 05 audience sync */
+
+describe("Brevo audience sync (NRR 05)", () => {
+  const HOOK = "https://hook.eu1.make.com/n5";
+  const OTHER = "99999999-9999-4999-8999-999999999999";
+  const audience = { total: 74, eligible: 3, unverified: 69, ineligible: 0, suppressed: 2, excluded: 1, overlaps: [{ campaign_id: OTHER, campaign_name: "Software", has_brevo_draft: false, has_synced_audience: true, overlap_total: 4, overlap_eligible: 1 }] };
+  const camp = (extra: Record<string, unknown> = {}) => ({ id: CAMPAIGN_ID, name: "Website refresh", client_id: CLIENT, status: "draft", segment_id: SEG_WEB, audience: null, nrr_segments: { name: "Website customers", archived_at: null }, ...extra });
+  // What the database export returns: eligible, non-excluded members only (verified in SQL).
+  const exported = [
+    { email: "Ann@Example.test", first_name: "Ann", last_name: "Lee" },
+    { email: "ann@example.test", first_name: "Ann", last_name: "Lee" },
+    { email: "bob@example.test", first_name: null, last_name: "Ray" },
+  ];
+  const input = { campaignId: CAMPAIGN_ID, skipCampaignIds: [OTHER], confirmed: true };
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const okReply = (body: Record<string, unknown>) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  const sent = () => JSON.parse((fetchMock.mock.calls[0] as [URL, RequestInit])[1].body as string);
+
+  beforeEach(() => {
+    process.env.MAKE_NRR05_WEBHOOK_URL = HOOK;
+    fetchMock = vi.fn(async (_u: unknown, init: RequestInit) => okReply({ ok: true, sync_id: JSON.parse(init.body as string).sync_id, brevo_list_id: 41, list_name: "NRR | Nexai Digital | Website refresh", contacts_received: 2 }));
+    vi.stubGlobal("fetch", fetchMock);
+    state.tables = { nrr_campaigns: camp(), nrr_clients: { business_name: "Nexai Digital" }, "nrr_campaigns:update": [{ id: CAMPAIGN_ID }] };
+    state.rpc = { nrr_campaign_audience: { data: audience, error: null }, nrr_campaign_audience_export: { data: exported, error: null } };
+  });
+  afterEach(() => { delete process.env.MAKE_NRR05_WEBHOOK_URL; vi.unstubAllGlobals(); });
+
+  it("sends only the reviewed recipients, once per address, to the campaign's own new list, with no-send instructions", async () => {
+    const r = await campaignActions.syncCampaignAudienceAction(input);
+    expect(r).toEqual({ ok: true, data: { recipients: 2, listId: 41, listName: "NRR | Nexai Digital | Website refresh" } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(HOOK);
+    const body = sent();
+    expect(body).toMatchObject({
+      contract: "nrr05.audience_sync.v1", list_action: "create_list", brevo_list_id: null, client_id: CLIENT, campaign_id: CAMPAIGN_ID, segment_id: SEG_WEB,
+      contact_count: 2, send_emails: false, schedule_emails: false, modify_campaigns: false, folder_name: "NRR | Nexai Digital",
+      contacts: [{ email: "ann@example.test", attributes: { FIRSTNAME: "Ann", LASTNAME: "Lee" } }, { email: "bob@example.test", attributes: { FIRSTNAME: "", LASTNAME: "Ray" } }],
+    });
+    expect(body.list_name).toMatch(/^NRR \| Nexai Digital \| Website refresh \| Website customers \| 33333333$/);
+    // Exactly the export the database prepared for this campaign, with the overlaps the owner chose to skip.
+    expect(state.writes).toHaveLength(1);
+    const w = state.writes[0];
+    expect(w).toMatchObject({ table: "nrr_campaigns", op: "update", payload: { audience: { brevo_sync: { list_id: 41, recipients: 2, eligible_now: 3, left_out_overlap: 1, skipped_campaigns: 1, contacts_received: 2, segment_id: SEG_WEB } } } });
+    expect(w.filters).toContainEqual(["is", "audience->brevo_sync", null]);
+    expect(JSON.stringify(w.payload)).not.toMatch(/@/); // only ids and counts are stored
+  });
+
+  it("re-syncs into the same list and keeps the CSV record", async () => {
+    const prev = { sync_id: "s0", synced_at: "2026-12-04T10:00:00Z", list_id: 41, list_name: "NRR | Old", folder_name: "NRR | Nexai Digital", recipients: 1 };
+    const csv = { exported_at: "2026-12-03T10:00:00Z", recipients: 1 };
+    state.tables.nrr_campaigns = camp({ audience: { brevo_sync: prev, csv_export: csv } });
+    const r = await campaignActions.syncCampaignAudienceAction(input);
+    expect(r.ok).toBe(true);
+    expect(sent()).toMatchObject({ list_action: "replace_list", brevo_list_id: 41, list_name: "NRR | Old" });
+    expect(state.writes[0].payload).toMatchObject({ audience: { csv_export: csv, brevo_sync: { list_id: 41 } } });
+    expect(state.writes[0].filters).toContainEqual(["eq", "audience->brevo_sync->>list_id", "41"]);
+  });
+
+  it("refuses a reply that used a different list when re-syncing, and records nothing", async () => {
+    state.tables.nrr_campaigns = camp({ audience: { brevo_sync: { list_id: 41, list_name: "L", folder_name: "F" } } });
+    fetchMock.mockImplementation(async (_u: unknown, init: RequestInit) => okReply({ ok: true, sync_id: JSON.parse(init.body as string).sync_id, brevo_list_id: 42 }));
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "incomplete_response" });
+    expect(state.writes).toHaveLength(0);
+  });
+
+  it("never syncs an unlinked campaign, for non-owners, without confirmation, or when nobody is eligible", async () => {
+    state.tables.nrr_campaigns = camp({ segment_id: null });
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "invalid" });
+    state.tables.nrr_campaigns = camp();
+    state.access = staff("operator");
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "forbidden" });
+    state.access = staff("owner");
+    expect(await campaignActions.syncCampaignAudienceAction({ ...input, confirmed: false })).toMatchObject({ ok: false, code: "invalid" });
+    state.tables.nrr_campaigns = camp({ status: "sent" });
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "invalid" });
+    state.tables.nrr_campaigns = camp();
+    state.rpc.nrr_campaign_audience_export = { data: [], error: null };
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "empty" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(state.writes).toHaveLength(0);
+  });
+
+  it("falls back to the CSV when the webhook isn't configured (nothing is sent)", async () => {
+    delete process.env.MAKE_NRR05_WEBHOOK_URL;
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "not_configured" });
+    const view = await campaignActions.getCampaignAudienceAction(CAMPAIGN_ID);
+    expect(view).toMatchObject({ ok: true, data: { syncConfigured: false, lastSync: null, overlaps: [{ hasSyncedAudience: true }] } });
+    expect((await campaignActions.exportCampaignAudienceAction(input)).ok).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports Make.com failures and list clashes without recording a list", async () => {
+    fetchMock.mockResolvedValue(new Response("down", { status: 503 }));
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "unavailable" });
+    expect(state.writes).toHaveLength(0);
+    fetchMock.mockImplementation(async (_u: unknown, init: RequestInit) => okReply({ ok: true, sync_id: JSON.parse(init.body as string).sync_id, brevo_list_id: 41 }));
+    state.errors["nrr_campaigns:update"] = { code: "23505" };
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "list_in_use" });
+    delete state.errors["nrr_campaigns:update"];
+    state.tables["nrr_campaigns:update"] = [];
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "conflict" });
   });
 });

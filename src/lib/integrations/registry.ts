@@ -76,6 +76,15 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     verifiedOn: "2026-12-02",
     evidence: "Analysed a reply pasted into the live dashboard. Automatic capture of email replies isn't built yet; it never replies to customers.",
   },
+  {
+    id: "nrr-05",
+    name: "NRR 05 – Brevo Audience Sync",
+    provider: "Make.com",
+    purpose: "Puts a reviewed segment campaign's verified eligible recipients into that campaign's own Brevo list. Never sends or schedules.",
+    milestone: "Phase 6",
+    status: "not_connected",
+    notes: "The dashboard side is built. The Make.com scenario is still to be created; until then the CSV export is the fallback.",
+  },
 ];
 
 export const PLATFORM_INTEGRATIONS: PlannedIntegration[] = [

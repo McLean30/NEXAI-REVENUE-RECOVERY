@@ -269,6 +269,52 @@ export interface SegmentationResult {
   /** Original spelling for every normalised key (most common spelling wins). */
   labels: Record<string, string>;
   limitations: string[];
+  /** How the group totals relate to the number of unique customers. */
+  reconciliation: Reconciliation;
+}
+
+export interface Reconciliation {
+  /** Distinct customers in the database. */
+  unique: number;
+  singleValue: number;
+  multiValue: number;
+  missing: number;
+  /** Customers in exactly one suggested group / in two or more / in none. */
+  groupedOnce: number;
+  groupedMoreThanOnce: number;
+  ungrouped: number;
+  /** Sum of all suggested group sizes, and how much of it is double counting. */
+  sumOfGroups: number;
+  extraCounts: number;
+  /** Which groups the multi-group customers fall into (most common first). */
+  combinations: { keys: string[]; names: string[]; count: number }[];
+}
+
+/** Explains why group sizes can add up to more than the number of customers. */
+export function reconcile(contacts: readonly SegmentationContact[], basis: SegmentBasis, suggestions: readonly Pick<SegmentSuggestion, "key" | "name" | "memberIds">[]): Reconciliation {
+  const ids = [...new Set(contacts.map((c) => c.id))];
+  const byId = new Map(contacts.map((c) => [c.id, c]));
+  const groupsOf = new Map<string, string[]>(ids.map((id) => [id, []]));
+  for (const s of suggestions) for (const id of new Set(s.memberIds)) groupsOf.get(id)?.push(s.key);
+  let single = 0, multi = 0, missing = 0, once = 0, more = 0, none = 0;
+  const combos = new Map<string, number>();
+  for (const id of ids) {
+    const n = valuesOf(byId.get(id)!, basis).length;
+    if (n === 0) missing += 1; else if (n === 1) single += 1; else multi += 1;
+    const g = groupsOf.get(id)!;
+    if (g.length === 0) none += 1;
+    else if (g.length === 1) once += 1;
+    else { more += 1; const k = [...g].sort().join("\u0000"); combos.set(k, (combos.get(k) ?? 0) + 1); }
+  }
+  const names = new Map(suggestions.map((s) => [s.key, s.name]));
+  const sumOfGroups = suggestions.reduce((t, s) => t + new Set(s.memberIds).size, 0);
+  return {
+    unique: ids.length, singleValue: single, multiValue: multi, missing,
+    groupedOnce: once, groupedMoreThanOnce: more, ungrouped: none,
+    sumOfGroups, extraCounts: sumOfGroups - (ids.length - none),
+    combinations: [...combos].map(([k, count]) => { const keys = k.split("\u0000"); return { keys, names: keys.map((x) => names.get(x) ?? x), count }; })
+      .sort((a, b) => b.count - a.count || a.names.join().localeCompare(b.names.join())),
+  };
 }
 
 /** The best field to group by: the one recorded for the most customers (ties: service, category, type). */
@@ -345,7 +391,11 @@ export function suggestSegments(
     }
   }
 
-  return { basis, total: contacts.length, coverage, distinctValues: keys.length, suggestions, overlaps, labels, limitations: limitationsFor(contacts, basis, coverage, keys.length, multi, min, big.length) };
+  return {
+    basis, total: contacts.length, coverage, distinctValues: keys.length, suggestions, overlaps, labels,
+    limitations: limitationsFor(contacts, basis, coverage, keys.length, multi, min, big.length),
+    reconciliation: reconcile(contacts, basis, suggestions),
+  };
 }
 
 function limitationsFor(

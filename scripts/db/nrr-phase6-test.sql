@@ -171,6 +171,18 @@ begin
   select content_edited_at is null into ok from public.nrr_campaigns where id = camp_web;
   if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[audience counted as edit]'; end if;
 
+  -- 14b. NRR 05: a synced campaign is flagged in overlaps, and a Brevo list can belong to one campaign only.
+  update public.nrr_campaigns set audience = '{"brevo_sync":{"list_id":101,"list_name":"NRR | Soft"}}' where id = camp_soft;
+  select count(*) into n from jsonb_array_elements(public.nrr_campaign_audience(camp_web) -> 'overlaps') o
+    where (o ->> 'campaign_id')::uuid = camp_soft and (o ->> 'has_synced_audience')::boolean;
+  if n = 1 then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[synced overlap flag]'; end if;
+  begin update public.nrr_campaigns set audience = '{"brevo_sync":{"list_id":101}}' where id = camp_web; ok := false;
+  exception when unique_violation then ok := true; end;
+  if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[shared brevo list]'; end if;
+  update public.nrr_campaigns set audience = '{"brevo_sync":{"list_id":102}}' where id = camp_web;
+  get diagnostics n = row_count;
+  if n = 1 then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[own brevo list]'; end if;
+
   -- 15. Recalculating an archived segment is refused.
   update public.nrr_segments set archived_at = now() where id = seg_soft;
   begin perform public.nrr_segment_apply_membership(seg_soft, '[]'); ok := false;

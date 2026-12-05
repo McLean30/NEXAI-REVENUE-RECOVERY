@@ -3,7 +3,7 @@
  * nrr_revenue_entries) to the shapes the dashboard components use.
  */
 
-import type { AudienceRecord } from "@/lib/segmentation/audience";
+import { readAudienceState } from "@/lib/segmentation/audience";
 import type { DemoCampaignDraft, PreparationRecord, BrevoDraftAttempt } from "./demo-campaign-store";
 import type { DemoReplyRecord } from "./demo-reply-store";
 import { BREVO_DRAFT_SENDER } from "@/lib/campaigns/preparation";
@@ -50,7 +50,8 @@ export function campaignFromRow(row: CampaignRow, clientName: string): DemoCampa
     ...(row.content_edited_at !== undefined ? { editedAt: row.content_edited_at } : {}),
     segmentId: row.segment_id ?? null,
     ...(row.campaign_strategy ? { campaignStrategy: row.campaign_strategy } : {}),
-    audienceExport: (obj(row.audience) as unknown as AudienceRecord | null) ?? null,
+    audienceExport: readAudienceState(row.audience).csvExport,
+    audienceSync: readAudienceState(row.audience).brevoSync,
     source: { nrr02CompletedAt: row.created_at, nrr02DurationMs: 0, responseFields: [] },
     preparation: prep && (prep.outcome === "blocked" || prep.outcome === "simulated") ? (prep as unknown as PreparationRecord) : null,
     brevoDraft: row.brevo_campaign_id && row.brevo_created_at

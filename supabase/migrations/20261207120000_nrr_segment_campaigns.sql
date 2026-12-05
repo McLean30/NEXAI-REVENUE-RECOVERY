@@ -130,7 +130,10 @@ alter table public.nrr_campaigns add constraint nrr_campaigns_segment_fk
 create index nrr_campaigns_segment_idx on public.nrr_campaigns (segment_id) where segment_id is not null;
 
 comment on column public.nrr_campaigns.segment_id is 'The segment this campaign targets. Set once; can never be changed or cleared.';
-comment on column public.nrr_campaigns.audience is 'Counts of the last reviewed audience export (no personal data).';
+comment on column public.nrr_campaigns.audience is 'Last reviewed CSV export (csv_export) and the campaign''s own Brevo list from NRR 05 (brevo_sync): ids and counts only, no personal data.';
+-- A Brevo list belongs to exactly one campaign (so clients and campaigns never share a list).
+create unique index nrr_campaigns_brevo_list_idx on public.nrr_campaigns (((audience -> 'brevo_sync' ->> 'list_id')))
+  where audience -> 'brevo_sync' ->> 'list_id' is not null;
 
 create function nrr_private.guard_campaign_segment() returns trigger
 language plpgsql set search_path = '' as $$
@@ -321,15 +324,17 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
     'excluded', (select count(*) from public.nrr_segment_members sm, camp where sm.segment_id = camp.segment_id and sm.excluded_at is not null),
     'overlaps', (
       select coalesce(jsonb_agg(jsonb_build_object('campaign_id', o.id, 'campaign_name', o.name, 'segment_id', o.segment_id,
-               'has_brevo_draft', o.brevo_campaign_id is not null, 'overlap_total', o.n, 'overlap_eligible', o.e) order by o.n desc), '[]')
+               'has_brevo_draft', o.brevo_campaign_id is not null, 'has_synced_audience', o.synced,
+               'overlap_total', o.n, 'overlap_eligible', o.e) order by o.n desc), '[]')
       from (
         select oc.id, oc.name, oc.segment_id, oc.brevo_campaign_id,
+               (oc.audience -> 'brevo_sync' ->> 'list_id') is not null synced,
                count(*) n, count(*) filter (where mem.bucket = 'eligible') e
         from camp
         join public.nrr_campaigns oc on oc.client_id = camp.client_id and oc.id <> camp.id and oc.status = 'draft' and oc.segment_id is not null
         join public.nrr_segment_members om on om.segment_id = oc.segment_id and om.excluded_at is null
         join mem on mem.contact_id = om.contact_id
-        group by oc.id, oc.name, oc.segment_id, oc.brevo_campaign_id
+        group by oc.id, oc.name, oc.segment_id, oc.brevo_campaign_id, synced
       ) o
     )
   ) end;
@@ -343,7 +348,7 @@ $$;
 create function public.nrr_campaign_audience_export(p_campaign_id uuid, p_skip_campaign_ids uuid[] default '{}')
 returns table (email text, first_name text, last_name text)
 language sql stable security invoker set search_path = '' as $$
-  select c.email, c.first_name, c.last_name
+  select distinct on (lower(c.email)) c.email, c.first_name, c.last_name
   from public.nrr_campaigns camp
   join public.nrr_segment_members sm on sm.segment_id = camp.segment_id and sm.excluded_at is null
   join public.nrr_contacts c on c.id = sm.contact_id and c.client_id = sm.client_id
@@ -355,7 +360,7 @@ language sql stable security invoker set search_path = '' as $$
       join public.nrr_segment_members om on om.segment_id = oc.segment_id and om.excluded_at is null
       where oc.id = any (coalesce(p_skip_campaign_ids, '{}')) and oc.client_id = camp.client_id and oc.id <> camp.id
         and om.contact_id = c.id)
-  order by c.email;
+  order by lower(c.email), c.email;
 $$;
 
 revoke all on function public.nrr_segmentation_facts(uuid), public.nrr_segment_apply_membership(uuid, jsonb),
