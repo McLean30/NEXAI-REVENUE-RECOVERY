@@ -15,6 +15,8 @@ import { ImportStatusBadge } from "@/components/contacts/import-status-badge";
 import { Pagination } from "@/components/contacts/pagination";
 import { DemoCustomerDatabase } from "@/components/contacts/demo/demo-customer-database";
 import { LiveAnalysisPanel, type ShownAnalysis } from "@/components/contacts/live-analysis-panel";
+import { SegmentCampaignPlanner } from "@/components/segments/segment-campaign-planner";
+import { getSegmentWorkspace } from "@/lib/data/segments";
 import { IS_LIVE_MODE } from "@/lib/config";
 import { getLatestAnalysis } from "@/lib/data/workflow";
 import { segmentFactsFromPayload } from "@/lib/campaigns/analysis-view";
@@ -94,12 +96,14 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
   }
   if (activity in ACTIVITY_OPTIONS && activity !== "any") filters.activity = activity as SegmentFilters["activity"];
 
-  const [stats, list, imports, saved] = await Promise.all([
+  const [stats, list, imports, saved, segWorkspace] = await Promise.all([
     getContactStats(client.id),
     listContacts(client.id, { filters, search: q, page }),
     listImports(client.id, 10),
     getLatestAnalysis(client.id),
+    getSegmentWorkspace(client.id),
   ]);
+  const preselected = one(params.segments).split(",").filter(Boolean).slice(0, 10);
   const savedResult = saved ? asAnalysis(saved.result) : null;
   // Older analyses didn't store their segment figures: show today's aggregate figures instead, labelled as current.
   const current = saved && savedResult && !saved.segments ? await getAnalysisPayload(client.id) : null;
@@ -170,6 +174,19 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
         savedUnreadable={Boolean(saved && !savedResult)}
         canEdit={canEdit && !client.archived}
       />
+
+      {segWorkspace.ready && segWorkspace.result && (
+        <SegmentCampaignPlanner
+          key={`planner-${client.id}-${latest?.id ?? "none"}`}
+          clientId={client.id}
+          analysis={latest ? { id: latest.id, recommendedSegment: latest.analysis.recommended_segment, reasoning: latest.analysis.reasoning, strategy: latest.analysis.campaign_strategy, campaignGoal: latest.campaignGoal } : null}
+          segments={segWorkspace.saved}
+          labels={segWorkspace.result.labels}
+          limitations={segWorkspace.result.limitations}
+          preselected={preselected}
+          canEdit={canEdit && !client.archived}
+        />
+      )}
 
       <Card>
         <CardHeader title="Contacts" description={`${client.businessName} · ${formatNumber(list.total)} ${filtered ? "matching" : "in total"}`} icon={<Users className="size-[18px]" />} />

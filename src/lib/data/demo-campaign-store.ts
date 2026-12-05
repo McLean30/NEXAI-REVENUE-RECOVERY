@@ -47,6 +47,14 @@ export interface DemoCampaignDraft {
   brevoDraft?: BrevoDraftRecord | null;
   /** Milestone 7: an attempt whose outcome is uncertain (a draft may exist in Brevo). Blocks retries until acknowledged. */
   brevoDraftAttempt?: BrevoDraftAttempt | null;
+  /** Phase 6 (live): the segment this campaign permanently targets (null = an older, unlinked campaign). */
+  segmentId?: string | null;
+  segmentName?: string | null;
+  segmentArchived?: boolean;
+  /** Phase 6: the strategy used for this campaign's segment. */
+  campaignStrategy?: string;
+  /** Phase 6: counts from the last reviewed audience export (no personal data). */
+  audienceExport?: import("@/lib/segmentation/audience").AudienceRecord | null;
 }
 
 export interface BrevoDraftRecord {

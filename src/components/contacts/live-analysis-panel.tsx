@@ -40,7 +40,7 @@ const STATUS_FALLBACK: Record<number, { code: string; message: string }> = {
   504: { code: "timeout", message: "The AI took too long and was stopped. Please try again." },
 };
 
-async function postJson<T extends { ok: true }>(url: string, body: unknown): Promise<{ ok: true; data: T } | { ok: false; error: { code: string; message: string; missing?: string[] } }> {
+export async function postJson<T extends { ok: true }>(url: string, body: unknown): Promise<{ ok: true; data: T } | { ok: false; error: { code: string; message: string; missing?: string[] } }> {
   try {
     const res = await fetch(url, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
@@ -225,7 +225,7 @@ function CreateLiveCampaignDraft({ clientId, analysisId }: { clientId: string; a
       setPhase({ kind: "error", ...r.error });
       return;
     }
-    router.push(`/campaign-studio?draft=${encodeURIComponent(r.data.campaign_id)}`);
+    router.push(`/campaign-studio?draft=${encodeURIComponent(r.data.campaign_id ?? "")}`);
   }
 
   return (

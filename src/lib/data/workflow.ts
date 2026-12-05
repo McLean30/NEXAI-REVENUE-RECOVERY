@@ -38,7 +38,18 @@ export async function listLiveCampaigns(): Promise<DemoCampaignDraft[]> {
   const { data, error } = await supabase
     .from("nrr_campaigns").select("*, nrr_clients(business_name)").eq("status", "draft").order("updated_at", { ascending: false }).limit(200);
   if (error) throw new Error("Unable to load campaigns.");
-  return split<CampaignRow>(data).map(({ row, clientName }) => campaignFromRow(row, clientName));
+  const drafts = split<CampaignRow>(data).map(({ row, clientName }) => campaignFromRow(row, clientName));
+  // Phase 6: the linked segment's current name (looked up separately so this works before that update).
+  const segmentIds = [...new Set(drafts.map((d) => d.segmentId).filter((v): v is string => !!v))];
+  if (segmentIds.length) {
+    const { data: segs } = await supabase.from("nrr_segments").select("id, name, archived_at").in("id", segmentIds);
+    const byId = new Map(((segs ?? []) as { id: string; name: string; archived_at: string | null }[]).map((s) => [s.id, s]));
+    for (const d of drafts) {
+      const s = d.segmentId ? byId.get(d.segmentId) : undefined;
+      if (s) { d.segmentName = s.name; d.segmentArchived = !!s.archived_at; }
+    }
+  }
+  return drafts;
 }
 
 /** Campaign names per client, for linking a reply to the campaign it answered. */

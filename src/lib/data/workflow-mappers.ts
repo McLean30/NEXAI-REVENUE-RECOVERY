@@ -3,6 +3,7 @@
  * nrr_revenue_entries) to the shapes the dashboard components use.
  */
 
+import type { AudienceRecord } from "@/lib/segmentation/audience";
 import type { DemoCampaignDraft, PreparationRecord, BrevoDraftAttempt } from "./demo-campaign-store";
 import type { DemoReplyRecord } from "./demo-reply-store";
 import { BREVO_DRAFT_SENDER } from "@/lib/campaigns/preparation";
@@ -18,6 +19,10 @@ export interface CampaignRow {
   brevo_created_at: string | null; brevo_content_fingerprint: string | null; brevo_attempt: unknown; created_at: string; updated_at: string;
   /** Phase 3 column (set by a database trigger when content changes). Absent until that migration is applied. */
   content_edited_at?: string | null;
+  /** Phase 6 columns. Absent until that migration is applied. */
+  segment_id?: string | null;
+  campaign_strategy?: string;
+  audience?: unknown;
 }
 
 export function campaignFromRow(row: CampaignRow, clientName: string): DemoCampaignDraft {
@@ -43,6 +48,9 @@ export function campaignFromRow(row: CampaignRow, clientName: string): DemoCampa
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.content_edited_at !== undefined ? { editedAt: row.content_edited_at } : {}),
+    segmentId: row.segment_id ?? null,
+    ...(row.campaign_strategy ? { campaignStrategy: row.campaign_strategy } : {}),
+    audienceExport: (obj(row.audience) as unknown as AudienceRecord | null) ?? null,
     source: { nrr02CompletedAt: row.created_at, nrr02DurationMs: 0, responseFields: [] },
     preparation: prep && (prep.outcome === "blocked" || prep.outcome === "simulated") ? (prep as unknown as PreparationRecord) : null,
     brevoDraft: row.brevo_campaign_id && row.brevo_created_at

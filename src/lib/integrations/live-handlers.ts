@@ -64,7 +64,7 @@ type LiveErrorCode =
   | MakeErrorCode | keyof typeof COMMON_ERRORS | "read_only" | "in_progress" | "too_many_requests" | "contact_details"
   | "no_contacts" | "archived_client" | "unknown_analysis" | "unknown_campaign" | "not_saved" | "already_created"
   | "attempt_uncertain" | "not_confirmed" | "temporary_marker" | "uncertain_outcome" | "not_created"
-  | "duplicate_reply" | "unknown_inbound" | "needs_update";
+  | "duplicate_reply" | "unknown_inbound" | "needs_update" | "unknown_segment";
 
 const ERRORS: ErrorTable<LiveErrorCode> = {
   ...COMMON_ERRORS,
@@ -89,6 +89,7 @@ const ERRORS: ErrorTable<LiveErrorCode> = {
   rejected: [502, "The scenario rejected the request as invalid. Nothing was created.", false],
   duplicate_reply: [409, "This reply has already been analysed for this client. Open the existing record, or confirm to analyse it again.", false],
   unknown_inbound: [409, "That captured reply wasn't found, belongs to another client, or has already been handled.", false],
+  unknown_segment: [404, "That segment wasn't found for this client, or it has been archived.", false],
   needs_update: [409, "Linking a customer or reply date needs the Phase 4 database update, which hasn't been applied yet. Nothing was sent.", false],
 };
 
@@ -118,9 +119,20 @@ async function loadCampaign(db: Db, id: unknown): Promise<{ row: CampaignRow; cl
   return { row: row as CampaignRow, clientName: client?.business_name ?? "" };
 }
 
-/** Truthful, server-derived eligibility facts. Segment coverage can't be proven, so eligibility is never claimed. */
-async function eligibilityFacts(db: Db, clientId: string, businessName: string): Promise<Nrr03Facts> {
-  const { data, error } = await db.rpc("nrr_contact_stats", { p_client_id: clientId });
+/**
+ * Truthful, server-derived eligibility facts. For a campaign linked to a
+ * segment (Phase 6) the counts are that segment's own members; otherwise the
+ * client-wide eligible count is sent and segment coverage isn't claimed.
+ * eligibilityVerified stays false: preparing a draft never approves recipients.
+ */
+async function eligibilityFacts(db: Db, row: CampaignRow, businessName: string): Promise<Nrr03Facts> {
+  if (row.segment_id) {
+    const { data, error } = await db.rpc("nrr_campaign_audience", { p_campaign_id: row.id });
+    if (error) throw new Error("audience failed");
+    const a = data as { total?: number; eligible?: number } | null;
+    return { businessName, segmentContactCount: Number(a?.total ?? 0), verifiedEligibleContacts: Number(a?.eligible ?? 0), eligibilityVerified: false };
+  }
+  const { data, error } = await db.rpc("nrr_contact_stats", { p_client_id: row.client_id });
   if (error) throw new Error("stats failed");
   const eligible = Number((data as { marketing_eligible?: number } | null)?.marketing_eligible ?? 0);
   return { businessName, segmentContactCount: null, verifiedEligibleContacts: eligible, eligibilityVerified: false };
@@ -222,31 +234,57 @@ export async function handleLiveAnalyse(req: Request, deps: LiveDeps = {}): Prom
 
 // --- NRR 02: create a campaign draft from a saved analysis --------------------
 
-export interface LiveCampaignResponse { ok: true; campaign_id: string; campaign: Nrr02Campaign; meta: { test_mode: true; duration_ms: number; completed_at: string } }
+export interface LiveCampaignResponse {
+  ok: true;
+  /** Absent for a preview: nothing was saved. */
+  campaign_id?: string;
+  campaign: Nrr02Campaign;
+  preview?: true;
+  segment?: { id: string; name: string };
+  campaign_strategy: string;
+  meta: { test_mode: true; duration_ms: number; completed_at: string };
+}
+
+async function loadSegment(db: Db, clientId: string, id: unknown) {
+  if (typeof id !== "string" || !isUuid(id)) return null;
+  const { data, error } = await db.from("nrr_segments").select("id, name, kind, archived_at").eq("id", id).eq("client_id", clientId).maybeSingle();
+  if (error) return null;
+  const seg = data as { id: string; name: string; kind: string; archived_at: string | null } | null;
+  return seg && seg.kind === "membership" && !seg.archived_at ? seg : null;
+}
 
 export async function handleLiveCampaign(req: Request, deps: LiveDeps = {}): Promise<Response> {
   const b = await begin(req, deps);
   if ("error" in b) return b.error!;
   const { ctx, env } = b;
-  const input = await readJsonObject(req, 4_000);
+  const input = await readJsonObject(req, 8_000);
   if (!input) return jsonError(ERRORS, "bad_request");
   const brandTone = text(input.brand_tone, 1, 1000);
   if (!brandTone || typeof input.analysis_id !== "string" || !isUuid(input.analysis_id)) return jsonError(ERRORS, "bad_request");
-  if (containsContactDetails(brandTone)) return jsonError(ERRORS, "contact_details");
+  // Phase 6 (optional): a target segment and an owner-reviewed strategy for that segment.
+  const strategyOverride = input.campaign_strategy == null || input.campaign_strategy === "" ? null : text(input.campaign_strategy, 1, 3000);
+  if (input.campaign_strategy != null && input.campaign_strategy !== "" && !strategyOverride) return jsonError(ERRORS, "bad_request");
+  if (input.segment_id != null && (typeof input.segment_id !== "string" || !isUuid(input.segment_id))) return jsonError(ERRORS, "bad_request");
+  const preview = input.preview === true;
+  if ([brandTone, strategyOverride ?? ""].some(containsContactDetails)) return jsonError(ERRORS, "contact_details");
   const client = await loadClient(ctx.db, input.client_id);
   if (!client) return jsonError(ERRORS, "unknown_client");
   if (client.status === "archived") return jsonError(ERRORS, "archived_client");
+  const segment = input.segment_id ? await loadSegment(ctx.db, client.id, input.segment_id) : null;
+  if (input.segment_id && !segment) return jsonError(ERRORS, "unknown_segment");
   const { data: row, error } = await ctx.db.from("nrr_campaign_analyses").select("id, client_id, campaign_goal, result").eq("id", input.analysis_id).eq("client_id", client.id).maybeSingle();
   if (error) return jsonError(ERRORS, "unavailable");
   const analysis = row ? asAnalysis(row.result) : null;
   if (!row || !analysis) return jsonError(ERRORS, "unknown_analysis");
   const url = getMakeWebhookUrl("MAKE_NRR02_WEBHOOK_URL", env);
   if (!url) return jsonError(ERRORS, "not_configured");
+  const strategy = strategyOverride ?? analysis.campaign_strategy;
 
   return guarded(deps.guard ?? campaignGuard, ctx.userId, req, async () => {
+    // The webhook body is unchanged: the same 8 fields. Only the segment name and strategy values differ per segment.
     const body = buildNrr02Body({
       businessName: client.business_name, businessDescription: client.business_description ?? "", services: client.services_offered ?? [],
-      targetSegment: analysis.recommended_segment, campaignGoal: row.campaign_goal, campaignStrategy: analysis.campaign_strategy, brandTone,
+      targetSegment: segment?.name ?? analysis.recommended_segment, campaignGoal: row.campaign_goal, campaignStrategy: strategy, brandTone,
     });
     const result = await callMakeWebhook(body, {
       url, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs ?? MAKE_TIMEOUT_MS,
@@ -254,14 +292,20 @@ export async function handleLiveCampaign(req: Request, deps: LiveDeps = {}): Pro
     });
     if (!result.ok) return jsonError(ERRORS, result.code, { missing: result.missing });
     const c = result.data.campaign;
+    const meta = { test_mode: true as const, duration_ms: result.durationMs, completed_at: new Date().toISOString() };
+    const seg = segment ? { id: segment.id, name: segment.name } : undefined;
+    // Owner review first: a preview is returned without saving anything.
+    if (preview) return ok({ ok: true, preview: true, campaign: c, segment: seg, campaign_strategy: strategy, meta } satisfies LiveCampaignResponse);
     const { data: saved, error: saveError } = await ctx.db.from("nrr_campaigns").insert({
-      client_id: client.id, analysis_id: row.id, name: c.campaign_name, target_segment: (c.target_segment ?? analysis.recommended_segment).slice(0, 300),
+      client_id: client.id, analysis_id: row.id, name: c.campaign_name,
+      target_segment: (segment?.name ?? c.target_segment ?? analysis.recommended_segment).slice(0, 300),
       campaign_goal: row.campaign_goal.slice(0, 500), brand_tone: brandTone, subject_lines: c.subject_lines, subject: c.subject_lines[0] ?? "",
       email_body: c.email_body, follow_up_email: c.follow_up_email ?? "", call_to_action: c.call_to_action, warnings: c.warnings.slice(0, 20),
+      // Only sent when used, so the original single-campaign flow works before the Phase 6 database update.
+      ...(segment ? { segment_id: segment.id, campaign_strategy: strategy.slice(0, 4000) } : {}),
     }).select("id").single();
     if (saveError || !saved) return jsonError(ERRORS, "not_saved");
-    const res: LiveCampaignResponse = { ok: true, campaign_id: saved.id, campaign: c, meta: { test_mode: true, duration_ms: result.durationMs, completed_at: new Date().toISOString() } };
-    return ok(res);
+    return ok({ ok: true, campaign_id: saved.id, campaign: c, segment: seg, campaign_strategy: strategy, meta } satisfies LiveCampaignResponse);
   });
 }
 
@@ -280,7 +324,7 @@ export async function handleLivePrepare(req: Request, deps: LiveDeps = {}): Prom
   if (draft === "contact_details") return jsonError(ERRORS, "contact_details");
   const url = getMakeWebhookUrl("MAKE_NRR03_WEBHOOK_URL", env);
   if (!url) return jsonError(ERRORS, "not_configured");
-  const facts = await eligibilityFacts(ctx.db, found.row.client_id, found.clientName);
+  const facts = await eligibilityFacts(ctx.db, found.row, found.clientName);
 
   return guarded(deps.guard ?? preparationGuard, ctx.userId, req, async () => {
     const { status, payload } = await runPrepare(buildNrr03Body(draft, facts), { url, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs });
@@ -316,7 +360,7 @@ export async function handleLiveCreateDraft(req: Request, deps: LiveDeps = {}): 
   if (Object.values(draft).some((v) => typeof v === "string" && v.includes(NRR_FIRSTNAME_MARKER))) return jsonError(ERRORS, "temporary_marker");
   const url = getMakeWebhookUrl("MAKE_NRR03_WEBHOOK_URL", env);
   if (!url) return jsonError(ERRORS, "not_configured");
-  const facts = await eligibilityFacts(ctx.db, found.row.client_id, found.clientName);
+  const facts = await eligibilityFacts(ctx.db, found.row, found.clientName);
 
   return guarded(deps.guard ?? draftGuard, ctx.userId, req, async () => {
     const r = await runCreateDraft(buildNrr03DraftCreationBody(draft, facts), { url, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs });

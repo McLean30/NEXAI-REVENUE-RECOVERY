@@ -5,13 +5,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   AlertTriangle, ArrowLeft, CalendarDays, ClipboardCheck, FileText, HardDrive, Mail, MailPlus, MousePointerClick, PenLine,
-  Save, ShieldAlert, Smartphone, Sparkles, Trash2, Type, Workflow, X,
+  Save, ShieldAlert, Smartphone, Sparkles, Trash2, Type, Workflow, X, ChevronLeft, ChevronRight,
 } from "lucide-react";
 import { Badge, type Tone } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Input, Textarea } from "@/components/ui/form-controls";
+import { Input, Select, Textarea } from "@/components/ui/form-controls";
+import { CampaignAudiencePanel } from "./campaign-audience";
 import { EmptyState } from "@/components/ui/misc";
 import { useToast } from "@/components/ui/toast";
 import type { DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
@@ -50,7 +51,14 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
   const params = useSearchParams();
   const router = useRouter();
   const requested = params.get("draft");
-  const selected = drafts.find((d) => d.id === requested) ?? drafts[0] ?? null;
+  // Phase 6: one client at a time when there are several (?client=…); a linked draft always opens.
+  const clients = [...new Map(drafts.map((d) => [d.clientId, d.clientName])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const requestedDraft = drafts.find((d) => d.id === requested) ?? null;
+  const clientFilter = requestedDraft?.clientId ?? params.get("client") ?? "";
+  const visible = clientFilter ? drafts.filter((d) => d.clientId === clientFilter) : drafts;
+  const selected = requestedDraft ?? visible[0] ?? null;
+  const position = selected ? visible.findIndex((d) => d.id === selected.id) : -1;
+  const nav = { prev: position > 0 ? visible[position - 1] : null, next: position >= 0 && position < visible.length - 1 ? visible[position + 1] : null, position, count: visible.length };
 
   return (
     <CampaignBackendProvider backend={backend}>
@@ -77,12 +85,21 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-start">
         <Card className="lg:sticky lg:top-6">
-          <CardHeader title={live ? "Campaign drafts" : "Demo drafts"} description={live ? `${drafts.length} saved` : `${drafts.length} saved in this browser`} icon={<FileText className="size-[18px]" />} />
-          {drafts.length === 0 ? (
+          <CardHeader title={live ? "Campaign drafts" : "Demo drafts"} description={live ? `${visible.length} saved${clientFilter ? "" : ` across ${clients.length} client${clients.length === 1 ? "" : "s"}`}` : `${drafts.length} saved in this browser`} icon={<FileText className="size-[18px]" />} />
+          {live && clients.length > 1 && (
+            <div className="border-t border-line px-5 py-3">
+              <label htmlFor="studio-client" className="text-xs font-semibold text-muted">Client</label>
+              <Select id="studio-client" value={clientFilter} onChange={(e) => router.push(e.target.value ? `/campaign-studio?client=${encodeURIComponent(e.target.value)}` : "/campaign-studio", { scroll: false })}>
+                <option value="">All clients</option>
+                {clients.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </Select>
+            </div>
+          )}
+          {visible.length === 0 ? (
             <p className="px-5 pb-5 text-sm text-muted">No drafts yet.</p>
           ) : (
             <ul className="divide-y divide-line border-t border-line" data-testid="draft-list">
-              {drafts.map((d) => (
+              {visible.map((d) => (
                 <li key={d.id}>
                   <Link
                     href={`/campaign-studio?draft=${encodeURIComponent(d.id)}`}
@@ -92,6 +109,14 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
                   >
                     <span className="block truncate text-sm font-semibold text-navy">{d.campaignName}</span>
                     <span className="mt-0.5 block truncate text-xs text-muted">{d.clientName} · {formatDateTime(d.updatedAt)}</span>
+                    {live && (
+                      <span className="mt-1.5 flex flex-wrap gap-1.5">
+                        {d.segmentId
+                          ? <Badge tone="violet" className="max-w-full truncate" dot={false}>{d.segmentName ?? d.targetSegment}</Badge>
+                          : <Badge tone="slate" dot={false}>No segment linked</Badge>}
+                        {d.brevoDraft ? <Badge tone="teal" dot={false}>Brevo draft</Badge> : d.audienceExport ? <Badge tone="blue" dot={false}>Audience reviewed</Badge> : <Badge tone="amber" dot={false}>Draft</Badge>}
+                      </span>
+                    )}
                   </Link>
                 </li>
               ))}
@@ -110,6 +135,7 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
             key={selected.id}
             draft={selected}
             backend={backend}
+            nav={nav}
             onDiscarded={() => router.replace("/campaign-studio", { scroll: false })}
           />
         ) : (
@@ -154,7 +180,9 @@ const pickWorking = (d: DemoCampaignDraft): Working => ({
   campaignName: d.campaignName, subject: d.subject, emailBody: d.emailBody, followUpEmail: d.followUpEmail, callToAction: d.callToAction,
 });
 
-function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft; backend: CampaignBackend; onDiscarded: () => void }) {
+interface DraftNav { prev: DemoCampaignDraft | null; next: DemoCampaignDraft | null; position: number; count: number }
+
+function DraftEditor({ draft, backend, onDiscarded, nav }: { draft: DemoCampaignDraft; backend: CampaignBackend; onDiscarded: () => void; nav?: DraftNav }) {
   const { toast } = useToast();
   const live = backend.mode === "live";
   const { segments, database } = backend.facts(draft);
@@ -222,6 +250,13 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
           </div>
         </div>
         {dirty && <p className="mt-3 text-xs font-semibold text-[#8a4b00]">You have unsaved changes.</p>}
+        {nav && nav.count > 1 && (
+          <nav aria-label="Campaigns" className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3 text-sm" data-testid="campaign-nav">
+            {nav.prev ? <Link href={`/campaign-studio?draft=${encodeURIComponent(nav.prev.id)}`} scroll={false} className="inline-flex min-h-10 items-center gap-1 font-semibold text-brand hover:underline"><ChevronLeft className="size-4" aria-hidden /> Previous</Link> : <span />}
+            <span className="text-muted tabular">Campaign {nav.position + 1} of {nav.count}</span>
+            {nav.next ? <Link href={`/campaign-studio?draft=${encodeURIComponent(nav.next.id)}`} scroll={false} className="inline-flex min-h-10 items-center gap-1 font-semibold text-brand hover:underline">Next <ChevronRight className="size-4" aria-hidden /></Link> : <span />}
+          </nav>
+        )}
       </Card>
 
       <CampaignProgress steps={workflow.steps} badges={workflow.badges} />
@@ -239,9 +274,14 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
           <Item label={live ? "Client" : "Fictional client"}>{draft.clientName}</Item>
           <Item label="Status"><span className="font-bold tracking-wide text-[#8a4b00]">{statusLabel}</span></Item>
           <Item label="Target customer segment">
-            {draft.targetSegment}
+            {draft.segmentId ? (
+              <Link href={`/customer-databases/segments/${draft.segmentId}`} className="font-semibold text-brand hover:underline" data-testid="linked-segment">{draft.segmentName ?? draft.targetSegment}</Link>
+            ) : draft.targetSegment}
+            {draft.segmentId && <span className="block text-xs text-muted">Permanently linked segment{draft.segmentArchived ? " (archived)" : ""}</span>}
+            {live && !draft.segmentId && <span className="block text-xs text-muted">Text only: this older draft isn&rsquo;t linked to a segment, so it has no audience</span>}
             {draft.targetSegmentSource === "nrr01" && <span className="block text-xs text-muted">From the NRR 01 analysis (NRR 02 didn&rsquo;t name one)</span>}
           </Item>
+          {draft.campaignStrategy && <Item label="Campaign strategy" full><span className="whitespace-pre-wrap">{draft.campaignStrategy}</span></Item>}
           <Item label="Campaign goal">{draft.campaignGoal}</Item>
           <Item label="Date created"><span className="inline-flex items-center gap-1.5"><CalendarDays className="size-3.5 text-muted" aria-hidden />{formatDateTime(draft.createdAt)}</span></Item>
           <Item label="Last saved">{formatDateTime(draft.updatedAt)}</Item>
@@ -339,6 +379,8 @@ function DraftEditor({ draft, backend, onDiscarded }: { draft: DemoCampaignDraft
           </div>
         )}
       </Section>
+
+      {live && <CampaignAudiencePanel draft={draft} />}
 
       <BrevoPreparation
         draft={draft}
