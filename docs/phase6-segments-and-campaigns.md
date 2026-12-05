@@ -1,8 +1,21 @@
 # Phase 6: customer segments and multiple campaigns per database
 
-**Status: built and tested locally. Not deployed.**
-- The migration `20261207120000_nrr_segment_campaigns.sql` has **not** been applied to the live project.
-- Until it is applied, the app shows a "Phase 6 database update" notice on the Segments page. Everything that already works keeps working.
+**Status (5 Dec 2026): database update applied to the live project; app on Vercel Preview only. Not merged or deployed to Production.**
+
+**Live database:**
+- Migration `20261207120000_nrr_segment_campaigns` was applied after an in-database snapshot. The snapshot is `nrr_backup_20261205`, holding `nrr_campaigns` and `nrr_segments`, with access revoked from the API roles. Remove it once you're satisfied.
+- **Checks afterwards:**
+  - existing campaigns unchanged, and Brevo draft records 2 and 3 untouched;
+  - 0 campaigns linked to a segment;
+  - Row Level Security and 4 policies on the new table, with no anon access;
+  - all 6 new functions are invoker-only and limited to signed-in users;
+  - no new security warnings.
+- **Rehearsal:** a full run as the signed-in owner, inside a transaction that was rolled back, so nothing was kept. Results:
+  - **Segments and members:** creating segments, applying membership (Website 70 and Software 50), summaries, member search and filters all worked.
+  - **Exclusions:** an exclusion survived recalculation.
+  - **Linked campaign audience:** a linked campaign's audience showed 69 members (one excluded) with 0 eligible, because every contact is still unverified, so its export returned 0 rows.
+  - **Older campaigns:** the existing campaign shows as unlinked and exports nothing.
+  - **Guards:** changing a campaign's segment link and sharing a Brevo list were both refused.
 
 ## 1. What it does
 
