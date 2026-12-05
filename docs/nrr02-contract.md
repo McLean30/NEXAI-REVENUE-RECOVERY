@@ -26,6 +26,12 @@ Not sent (the scenario doesn't accept them): target customer description,
 segment counts, NRR 01 reasoning and warnings, approved offer, booking URL.
 Never sent: names, email addresses, phone numbers, contact IDs or individual dates.
 
+**Phase 6 (per-segment campaigns).** The fields and their types are unchanged. When the owner creates a campaign for a saved segment:
+- `target_segment` is that segment's name;
+- `campaign_strategy` is the owner-reviewed strategy for that segment. It is checked for contact details, and it contains no counts or PII.
+
+One request is sent per selected segment, at most 3 per run. The owner reviews each response before it is saved. See `phase6-segments-and-campaigns.md`.
+
 ## Response (Make.com → dashboard server)
 
 HTTP 200 with a JSON object, JSON text, or ```json fenced JSON:
