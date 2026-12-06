@@ -4,7 +4,9 @@ Manual rollbacks for the live-mode migrations. They are **not** migrations: the
 Supabase CLI never runs this folder. Run one only after deciding to undo a
 migration, in the Supabase SQL Editor, in this order:
 
-000000. `20261208120000_nrr_client_deletion.rollback.sql` (client deletion; run first.
+0000000. `20261209120000_nrr_simple_eligibility.rollback.sql` (simple eligibility; run first.
+   Customers marked eligible through the simple workflow go back to "needs review"; earlier evidence is untouched.)
+000000. `20261208120000_nrr_client_deletion.rollback.sql` (client deletion.
    Removes the deletion functions only. Clients already deleted can only come back from a backup.)
 00000. `20261207120000_nrr_segment_campaigns.rollback.sql` (Phase 6; Refuses
    once membership segments or segment-linked campaigns exist: restore the backup instead.)

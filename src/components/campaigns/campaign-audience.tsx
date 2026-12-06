@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
-import { AlertTriangle, CheckCircle2, CloudUpload, Download, Layers, Loader2, Users } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CloudUpload, Download, FlaskConical, Layers, Loader2, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -95,6 +95,19 @@ export function CampaignAudiencePanel({ draft }: { draft: DemoCampaignDraft }) {
               <div><dt className="text-muted">Excluded by you</dt><dd className="text-navy">{formatNumber(audience.excluded)}</dd></div>
             </dl>
             <BucketCounts counts={audience} />
+            {audience.testInboxes > 0 && (
+              audience.testInboxes === audience.eligible ? (
+                <p className="flex gap-2 rounded-xl bg-[#fff6e5] p-3 text-xs text-[#6b3a00]" data-testid="audience-test-only">
+                  <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  Test-only audience: all {formatNumber(audience.testInboxes)} eligible recipients are controlled test inboxes you own. Use it to test the Brevo workflow, not for real customer marketing.
+                </p>
+              ) : (
+                <p className="flex gap-2 rounded-xl bg-[#fdeeee] p-3 text-xs text-[#912018]" data-testid="audience-mixed">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  This audience mixes {formatNumber(audience.testInboxes)} controlled test inbox{audience.testInboxes === 1 ? "" : "es"} with {formatNumber(audience.eligible - audience.testInboxes)} real customer{audience.eligible - audience.testInboxes === 1 ? "" : "s"}, so it can&rsquo;t be synced or exported. Change one group&rsquo;s status in Marketing eligibility first.
+                </p>
+              )
+            )}
             <p className="text-xs text-muted">
               Matching customers: {formatNumber(audience.total)}. Only the {formatNumber(audience.eligible)} verified eligible can be in the audience; {formatNumber(audience.total - audience.eligible)} unverified, ineligible or suppressed customers are left out.
             </p>
@@ -136,7 +149,7 @@ export function CampaignAudiencePanel({ draft }: { draft: DemoCampaignDraft }) {
             {audience.eligible === 0 ? (
               <p className="flex gap-2 rounded-xl bg-canvas p-3 text-sm text-muted" data-testid="audience-none-eligible">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-[#8a4b00]" aria-hidden />
-                No member of this segment is verified eligible, so there is no audience to prepare yet. Review eligibility on Customer Databases first.
+                No member of this segment is eligible for marketing, so there is no audience to prepare yet. Check Marketing eligibility on Customer Databases first.
               </p>
             ) : (
               <div className="space-y-3 rounded-xl border border-line p-4" data-testid="audience-prepare">

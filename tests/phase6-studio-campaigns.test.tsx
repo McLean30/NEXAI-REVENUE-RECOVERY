@@ -172,7 +172,7 @@ describe("live campaign backend sync", () => {
     backend.recordResult(web, edited);
     backend.sync([old, web, soft], FACTS);
     expect(backend.getSnapshot().find((d) => d.id === WEB)!.emailBody).toBe("Edited here");
-    const server = { ...web, emailBody: "Server copy", updatedAt: "2026-12-05T20:00:00Z" };
+    const server = { ...web, emailBody: "Server copy", updatedAt: "2999-01-01T00:00:00Z" };
     backend.sync([old, server, soft], FACTS);
     expect(backend.getSnapshot().find((d) => d.id === WEB)!.emailBody).toBe("Server copy");
 

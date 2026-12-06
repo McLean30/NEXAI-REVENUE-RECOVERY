@@ -117,7 +117,7 @@ describe("analysis screen", () => {
     render(<AnalysisResults analysis={{ ...ANALYSIS, recommended_segment: "Commercial landlords" }} meta={META} totalContacts={115} verifiedEligible={0} live clientId="c1" facts={{ segments: SEGMENTS }} />);
     expect(screen.getByTestId("fact-segment")).toHaveTextContent("Not matched");
     expect(screen.getByTestId("fact-segment").textContent).not.toMatch(/\d/);
-    expect(screen.getByRole("link", { name: /Review eligibility/ })).toHaveAttribute("href", "/customer-databases/review?client=c1");
+    expect(screen.getByRole("link", { name: /Marketing eligibility/ })).toHaveAttribute("href", "/customer-databases/review?client=c1");
   });
 
   it("copes with an analysis saved before segment figures were stored", () => {

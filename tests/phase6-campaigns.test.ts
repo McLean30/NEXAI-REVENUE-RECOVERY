@@ -393,6 +393,29 @@ describe("Brevo audience sync (NRR 05)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("refuses an audience that mixes controlled test inboxes with real customers", async () => {
+    state.rpc.nrr_campaign_audience_export = { data: [{ email: "me@example.test", first_name: "Me", last_name: null, test_inbox: true }, { email: "real@example.test", first_name: "Real", last_name: null, test_inbox: false }], error: null };
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "mixed_audience", message: expect.stringMatching(/1 controlled test inbox with 1 real customer/) });
+    expect(await campaignActions.exportCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "mixed_audience" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(state.writes).toHaveLength(0);
+  });
+
+  it("a test-only audience syncs to a list labelled TEST, and eligibility changes show at the next sync", async () => {
+    state.rpc.nrr_campaign_audience = { data: { ...audience, eligible: 2, test_inboxes: 2 }, error: null };
+    state.rpc.nrr_campaign_audience_export = { data: [{ email: "me1@example.test", first_name: "A", last_name: null, test_inbox: true }, { email: "me2@example.test", first_name: "B", last_name: null, test_inbox: true }], error: null };
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: true, data: { recipients: 2 } });
+    expect(sent().list_name).toMatch(/^NRR TEST \| Nexai Digital/);
+    expect(sent().contacts).toHaveLength(2);
+    // One of them is marked not eligible: the next sync replaces the list with just the other.
+    fetchMock.mockClear();
+    const prev = { sync_id: "s0", synced_at: "2026-12-06T10:00:00Z", list_id: 41, list_name: "NRR TEST | Nexai Digital | Website refresh", folder_name: "NRR | Nexai Digital", recipients: 2 };
+    state.tables.nrr_campaigns = camp({ audience: { brevo_sync: prev } });
+    state.rpc.nrr_campaign_audience_export = { data: [{ email: "me1@example.test", first_name: "A", last_name: null, test_inbox: true }], error: null };
+    expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: true, data: { recipients: 1 } });
+    expect(sent()).toMatchObject({ list_action: "replace_list", brevo_list_id: 41, contact_count: 1, contacts: [{ email: "me1@example.test" }] });
+  });
+
   it("reports Make.com failures and list clashes without recording a list", async () => {
     fetchMock.mockResolvedValue(new Response("down", { status: 503 }));
     expect(await campaignActions.syncCampaignAudienceAction(input)).toMatchObject({ ok: false, code: "unavailable" });

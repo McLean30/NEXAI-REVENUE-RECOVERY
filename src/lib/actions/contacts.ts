@@ -339,8 +339,8 @@ export async function updateEligibilityAction(contactId: unknown, input: unknown
   if (typeof contactId !== "string" || !isUuid(contactId)) return fail("invalid", "Invalid contact.");
   const parsed = evidenceSchema.safeParse(input);
   if (!parsed.success) return fail("invalid", parsed.error.issues[0]?.message ?? "Some evidence details are invalid.");
-  if (parsed.data.eligibility_status === "verified_eligible" && !auth.isAdmin) {
-    return fail("forbidden", "Only an owner or admin can verify marketing eligibility.");
+  if (!auth.isAdmin) {
+    return fail("forbidden", "Only an owner or admin can change marketing eligibility.");
   }
   const { data, error } = await (await db()).from("nrr_contacts").update(parsed.data).eq("id", contactId).select("id");
   if (error) return dbFail(error, "Couldn't save the eligibility review.");

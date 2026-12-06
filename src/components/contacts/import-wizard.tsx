@@ -617,8 +617,8 @@ export function ImportWizard({ clients, initialClientId }: { clients: ClientOpti
             <div className="rounded-2xl border border-[#c4dcf7] bg-brand-50 p-4 text-sm leading-relaxed text-brand-700">
               <p className="font-semibold">No contact will be made eligible for email marketing by this import.</p>
               <p className="mt-1">
-                Consent or soft opt-in noted in the file is recorded as evidence to review, not as permission. Use the bulk eligibility review
-                afterwards to check the evidence. Imported contacts are not sent to Brevo or any other service.
+                Consent or soft opt-in noted in the file is recorded as evidence to review, not as permission. Use Marketing eligibility
+                afterwards to decide who may be emailed. Imported contacts are not sent to Brevo or any other service.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -699,7 +699,7 @@ export function ImportWizard({ clients, initialClientId }: { clients: ClientOpti
                 )}
                 <div className="flex flex-wrap gap-2">
                   <ButtonLink href={`/customer-databases/imports/${results.importId}`} variant="secondary">View import summary</ButtonLink>
-                  {results.status === "completed" && <ButtonLink href={`/customer-databases/review?client=${clientId}`} variant="secondary">Review eligibility</ButtonLink>}
+                  {results.status === "completed" && <ButtonLink href={`/customer-databases/review?client=${clientId}`} variant="secondary">Marketing eligibility</ButtonLink>}
                   <ButtonLink href={`/customer-databases?client=${clientId}`}>Go to contacts</ButtonLink>
                 </div>
               </>

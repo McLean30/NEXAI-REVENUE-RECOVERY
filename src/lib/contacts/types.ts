@@ -62,6 +62,8 @@ export interface ContactRecord {
   opt_out_exercised: boolean | null;
   similar_products: boolean | null;
   eligibility_notes: string | null;
+  /** Why an owner/admin marked the contact eligible (simple workflow); null otherwise. */
+  eligibility_reason?: import("./marketing-status").EligibleReason | null;
   subscriber_type?: SubscriberType;
   lawful_basis?: LawfulBasis;
   evidence_date?: string | null;

@@ -136,7 +136,7 @@ async function CustomerDatabases({ searchParams }: { searchParams: SP }) {
               Segments
             </ButtonLink>
             <ButtonLink href={`/customer-databases/review?client=${client.id}`} variant="secondary" icon={<ClipboardCheck className="size-4" aria-hidden />}>
-              Review eligibility
+              Marketing eligibility
             </ButtonLink>
             {canEdit && !client.archived && (
               <ButtonLink href={`/customer-databases/import?client=${client.id}`} icon={<Upload className="size-4" aria-hidden />}>

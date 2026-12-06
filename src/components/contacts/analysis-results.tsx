@@ -192,7 +192,7 @@ export function AnalysisResults({
           <p className="text-sm text-muted">{view.next.detail}</p>
         </div>
         {view.next.kind === "review_eligibility" ? (
-          <ButtonLink href={`/customer-databases/review${q}`} variant="secondary" icon={<ClipboardCheck className="size-4" aria-hidden />} className="shrink-0">Review eligibility</ButtonLink>
+          <ButtonLink href={`/customer-databases/review${q}`} variant="secondary" icon={<ClipboardCheck className="size-4" aria-hidden />} className="shrink-0">Marketing eligibility</ButtonLink>
         ) : view.next.kind === "import" ? (
           <ButtonLink href={`/customer-databases/import${q}`} variant="secondary" icon={<Upload className="size-4" aria-hidden />} className="shrink-0">Upload database</ButtonLink>
         ) : (

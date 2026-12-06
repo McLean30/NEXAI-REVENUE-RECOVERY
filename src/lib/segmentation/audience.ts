@@ -61,6 +61,8 @@ export type CampaignAudience =
   | {
       linked: true; campaignName: string; segmentId: string; segmentName: string; segmentArchived: boolean;
       total: number; eligible: number; unverified: number; ineligible: number; suppressed: number; excluded: number;
+      /** Eligible members who are controlled test inboxes (test campaigns only). */
+      testInboxes: number;
       overlaps: AudienceOverlap[]; lastExport: AudienceRecord | null; lastSync: BrevoSyncRecord | null;
       /** Whether the NRR 05 audience-sync webhook is configured on the server. */
       syncConfigured: boolean;
@@ -83,15 +85,15 @@ export function brevoFolderName(businessName: string): string {
   return `NRR | ${cut(clean(businessName) || "Client", 60)}`;
 }
 
-/** One Brevo list per campaign; the short campaign id keeps names unique. */
-export function brevoListName(p: { businessName: string; campaignName: string; segmentName: string; campaignId: string }): string {
+/** One Brevo list per campaign; the short campaign id keeps names unique. Test-only audiences say so. */
+export function brevoListName(p: { businessName: string; campaignName: string; segmentName: string; campaignId: string; testOnly?: boolean }): string {
   const id = p.campaignId.replace(/-/g, "").slice(0, 8);
-  return `NRR | ${cut(clean(p.businessName) || "Client", 30)} | ${cut(clean(p.campaignName) || "Campaign", 40)} | ${cut(clean(p.segmentName) || "Segment", 30)} | ${id}`;
+  return `NRR${p.testOnly ? " TEST" : ""} | ${cut(clean(p.businessName) || "Client", 30)} | ${cut(clean(p.campaignName) || "Campaign", 40)} | ${cut(clean(p.segmentName) || "Segment", 30)} | ${id}`;
 }
 
 /* ---------------------------------------------------------------- recipients */
 
-export interface AudienceRow { email: string; first_name: string | null; last_name: string | null }
+export interface AudienceRow { email: string; first_name: string | null; last_name: string | null; /** A controlled test inbox (test campaigns only). */ test_inbox?: boolean }
 
 const EMAIL = /^[^\s@<>(),;:"\[\]]+@[^\s@<>(),;:"\[\]]+\.[^\s@<>(),;:"\[\]]+$/;
 
@@ -110,7 +112,7 @@ export function uniqueRecipients(rows: readonly AudienceRow[]): { recipients: Au
     if (seen.has(email)) { duplicates += 1; continue; }
     seen.add(email);
     const name = (v: string | null) => { const t = (v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim(); return t ? t.slice(0, 100) : null; };
-    recipients.push({ email, first_name: name(r.first_name), last_name: name(r.last_name) });
+    recipients.push({ email, first_name: name(r.first_name), last_name: name(r.last_name), ...(r.test_inbox ? { test_inbox: true } : {}) });
   }
   return { recipients, duplicates, invalid };
 }
@@ -125,6 +127,13 @@ function cell(v: string | null): string {
 }
 
 /** Brevo's contact import columns: EMAIL, FIRSTNAME, LASTNAME. */
+/** Test inboxes may only be used in a test-only audience. */
+export function audienceKind(rows: readonly AudienceRow[]): { kind: "empty" | "customers" | "test_only" | "mixed"; tests: number; customers: number } {
+  const tests = rows.filter((r) => r.test_inbox).length;
+  const customers = rows.length - tests;
+  return { kind: rows.length === 0 ? "empty" : tests === 0 ? "customers" : customers === 0 ? "test_only" : "mixed", tests, customers };
+}
+
 export function audienceCsv(rows: AudienceRow[]): string {
   return ["EMAIL,FIRSTNAME,LASTNAME", ...rows.map((r) => [cell(r.email), cell(r.first_name), cell(r.last_name)].join(","))].join("\r\n") + "\r\n";
 }

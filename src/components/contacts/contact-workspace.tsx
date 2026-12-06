@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import {
-  BadgeCheck, Ban, Building2, FileSpreadsheet, History, MessageSquareText, NotebookPen, Pencil, ShieldOff, UserRound,
+  Ban, Building2, FileSpreadsheet, History, MessageSquareText, NotebookPen, Pencil, ShieldOff, UserRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -12,15 +12,13 @@ import { Field, Input, Select, Textarea } from "@/components/ui/form-controls";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { EligibilityBadge } from "./eligibility-badge";
+import { MarketingStatusCard } from "./marketing-status";
 import {
-  ELIGIBILITY_LABELS, ELIGIBILITY_STATUSES, LAWFUL_BASES, LAWFUL_BASIS_LABELS, PERMISSION_BASES, PERMISSION_BASIS_LABELS,
-  SUBSCRIBER_TYPES, SUBSCRIBER_TYPE_LABELS, SUPPRESSION_REASONS, SUPPRESSION_REASON_LABELS, verificationProblems,
-  type EffectiveEligibility, type EligibilityStatus, type LawfulBasis, type PermissionBasis, type SubscriberType, type SuppressionReason,
+  SUPPRESSION_REASONS, SUPPRESSION_REASON_LABELS, type EffectiveEligibility, type SuppressionReason,
 } from "@/lib/contacts/eligibility";
-import { BULK_ACTION_LABELS, ROUTE_INFO, type BulkAction, type Route } from "@/lib/contacts/bulk-review";
 import {
   addContactEmailAction, addSuppressionAction, liftSuppressionAction, recordContactHistoryAction, updateContactDetailsAction,
-  updateEligibilityAction, updateFollowupsAction, type ActionResult,
+  updateFollowupsAction, type ActionResult,
 } from "@/lib/actions/contacts";
 import type { ContactEvent, ContactRecord, EligibilityBatchRecord, SuppressionRecord } from "@/lib/contacts/types";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -37,9 +35,6 @@ interface Props {
   isAdmin: boolean;
 }
 
-const tri = (v: boolean | null) => (v === true ? "yes" : v === false ? "no" : "");
-const fromTri = (v: string) => (v === "yes" ? true : v === "no" ? false : null);
-const TRI_LABEL = (v: boolean | null) => (v === true ? "Yes" : v === false ? "No" : "Not recorded");
 
 export function ContactWorkspace(props: Props) {
   const { contact: c, activeSuppression, canEdit, isAdmin } = props;
@@ -82,14 +77,12 @@ export function ContactWorkspace(props: Props) {
         <div className="min-w-0 space-y-6 xl:col-span-2">
           <DetailsCard contact={c} canEdit={canEdit} onSave={(d) => run(updateContactDetailsAction(c.id, d), "Customer details saved")} />
           {!c.email && canEdit && <AddEmailCard onSave={(email) => run(addContactEmailAction(c.id, email), "Email address added")} />}
-          <EligibilityCard
+          <MarketingStatusCard
+            clientId={c.client_id}
             contact={c}
-            latest={latestEligibility(props.events)}
-            batches={props.batches}
             suppressed={Boolean(activeSuppression)}
-            canEdit={canEdit}
-            isAdmin={isAdmin}
-            onSave={(e) => run(updateEligibilityAction(c.id, e), "Eligibility review saved")}
+            canChange={isAdmin}
+            lastChange={lastStatusChange(props.events)}
           />
           <HistoryCard
             contact={c}
@@ -233,195 +226,11 @@ function AddEmailCard({ onSave }: { onSave: (email: string) => Promise<boolean> 
 
 /* ----------------------------------------------------------- eligibility */
 
-function latestEligibility(events: ContactEvent[]): ContactEvent | null {
-  return events.find((e) => e.event_type === "eligibility_changed") ?? null;
+function lastStatusChange(events: ContactEvent[]): { at: string; by: string | null } | null {
+  const e = events.find((x) => ["eligibility_changed", "suppressed", "suppression_lifted"].includes(x.event_type));
+  return e ? { at: e.occurred_at, by: e.actor_name } : null;
 }
 
-function EligibilityCard({ contact: c, latest, batches, suppressed, canEdit, isAdmin, onSave }: {
-  contact: ContactRecord; latest: ContactEvent | null; batches: Record<string, EligibilityBatchRecord>; suppressed: boolean; canEdit: boolean;
-  isAdmin: boolean; onSave: (e: Record<string, unknown>) => Promise<boolean>;
-}) {
-  const id = useId();
-  const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({
-    eligibility_status: c.eligibility_status as EligibilityStatus,
-    permission_basis: c.permission_basis as PermissionBasis,
-    consent_date: c.consent_date ?? "",
-    consent_source: c.consent_source ?? "",
-    evidence_reference: c.evidence_reference ?? "",
-    marketing_preference: c.marketing_preference ?? "",
-    opt_out_offered: tri(c.opt_out_offered),
-    opt_out_exercised: tri(c.opt_out_exercised),
-    similar_products: tri(c.similar_products),
-    eligibility_notes: c.eligibility_notes ?? "",
-    subscriber_type: (c.subscriber_type ?? "unknown") as SubscriberType,
-    lawful_basis: (c.lawful_basis ?? "not_recorded") as LawfulBasis,
-    evidence_date: c.evidence_date ?? "",
-    permission_scope: c.permission_scope ?? "",
-  });
-  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const evidence = {
-    eligibility_status: form.eligibility_status,
-    permission_basis: form.permission_basis,
-    consent_date: form.consent_date || null,
-    consent_source: form.consent_source || null,
-    evidence_reference: form.evidence_reference || null,
-    marketing_preference: form.marketing_preference || null,
-    opt_out_offered: fromTri(form.opt_out_offered),
-    opt_out_exercised: fromTri(form.opt_out_exercised),
-    similar_products: fromTri(form.similar_products),
-    eligibility_notes: form.eligibility_notes || null,
-    subscriber_type: form.subscriber_type,
-    lawful_basis: form.lawful_basis,
-    evidence_date: form.evidence_date || null,
-    permission_scope: form.permission_scope || null,
-  };
-  const problems = verificationProblems(evidence, { suppressed, isAdmin, hasEmail: Boolean(c.email) });
-  const batch = latest?.details?.batch_id ? batches[String(latest.details.batch_id)] : undefined;
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (problems.length) return;
-    setBusy(true);
-    const ok = await onSave(evidence);
-    setBusy(false);
-    if (ok) setEditing(false);
-  }
-
-  return (
-    <Card>
-      <CardHeader
-        title="Marketing eligibility"
-        description="Operational evidence record — not a legal conclusion"
-        icon={<BadgeCheck className="size-[18px]" />}
-        action={canEdit && !editing ? <Button size="sm" variant="secondary" onClick={() => setEditing(true)} icon={<Pencil className="size-4" aria-hidden />}>Review</Button> : undefined}
-      />
-      <CardBody>
-        {suppressed && (
-          <p className="mb-4 rounded-xl border border-[#f6cbc7] bg-[#fdeeee] p-3 text-sm text-[#912018]">
-            This contact is suppressed. Suppression always overrides eligibility, so they are excluded from campaign-ready audiences.
-          </p>
-        )}
-        {editing ? (
-          <form onSubmit={submit} className="grid gap-4 md:grid-cols-2">
-            <Field id={`${id}-st`} label="Eligibility status" required>
-              <Select id={`${id}-st`} value={form.eligibility_status} onChange={set("eligibility_status")}>
-                {ELIGIBILITY_STATUSES.map((s) => (
-                  <option key={s} value={s} disabled={s === "verified_eligible" && (!isAdmin || suppressed)}>
-                    {ELIGIBILITY_LABELS[s]}{s === "verified_eligible" && !isAdmin ? " (owner/admin only)" : ""}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field id={`${id}-pb`} label="Permission basis" required>
-              <Select id={`${id}-pb`} value={form.permission_basis} onChange={set("permission_basis")}>
-                {PERMISSION_BASES.map((b) => <option key={b} value={b}>{PERMISSION_BASIS_LABELS[b]}</option>)}
-              </Select>
-            </Field>
-            <Field id={`${id}-sub`} label="Subscriber type (PECR)" hint="If unsure, leave as not known: they are treated as an individual.">
-              <Select id={`${id}-sub`} value={form.subscriber_type} onChange={set("subscriber_type")}>
-                {SUBSCRIBER_TYPES.map((t) => <option key={t} value={t}>{SUBSCRIBER_TYPE_LABELS[t]}</option>)}
-              </Select>
-            </Field>
-            <Field id={`${id}-lb`} label="Lawful basis (UK GDPR)">
-              <Select id={`${id}-lb`} value={form.lawful_basis} onChange={set("lawful_basis")}>
-                {LAWFUL_BASES.map((b) => <option key={b} value={b}>{LAWFUL_BASIS_LABELS[b]}</option>)}
-              </Select>
-            </Field>
-            <Field id={`${id}-cd`} label="Consent date">
-              <Input id={`${id}-cd`} type="date" value={form.consent_date} onChange={set("consent_date")} max={new Date().toISOString().slice(0, 10)} />
-            </Field>
-            <Field id={`${id}-cs`} label="Consent / collection source">
-              <Input id={`${id}-cs`} value={form.consent_source} onChange={set("consent_source")} maxLength={300} placeholder="e.g. Online booking form" />
-            </Field>
-            <Field id={`${id}-er`} label="Evidence reference">
-              <Input id={`${id}-er`} value={form.evidence_reference} onChange={set("evidence_reference")} maxLength={300} placeholder="e.g. Form export 2024-03, invoice INV-1042" />
-            </Field>
-            <Field id={`${id}-ed`} label="Date of the evidence">
-              <Input id={`${id}-ed`} type="date" value={form.evidence_date} onChange={set("evidence_date")} max={new Date().toISOString().slice(0, 10)} />
-            </Field>
-            <Field id={`${id}-ps`} label="What the permission covers">
-              <Input id={`${id}-ps`} value={form.permission_scope} onChange={set("permission_scope")} maxLength={500} placeholder="e.g. Emails about boiler servicing" />
-            </Field>
-            <Field id={`${id}-mp`} label="Marketing preference">
-              <Input id={`${id}-mp`} value={form.marketing_preference} onChange={set("marketing_preference")} maxLength={300} />
-            </Field>
-            <TriSelect id={`${id}-oo`} label="Opt-out offered when details were collected?" value={form.opt_out_offered} onChange={set("opt_out_offered")} />
-            <TriSelect id={`${id}-oe`} label="Did the customer opt out?" value={form.opt_out_exercised} onChange={set("opt_out_exercised")} />
-            <TriSelect id={`${id}-sp`} label="Campaigns limited to similar products/services?" value={form.similar_products} onChange={set("similar_products")} />
-            <Field id={`${id}-en`} label="Review notes" className="md:col-span-2">
-              <Textarea id={`${id}-en`} value={form.eligibility_notes} onChange={set("eligibility_notes")} maxLength={2000} rows={3} />
-            </Field>
-            {problems.length > 0 && (
-              <ul role="alert" className="list-disc space-y-1 rounded-xl border border-[#f1d9a6] bg-[#fff8ea] p-3 pl-7 text-sm text-[#6b3d00] md:col-span-2">
-                {problems.map((p) => <li key={p}>{p}</li>)}
-              </ul>
-            )}
-            <p className="text-xs text-muted md:col-span-2">
-              Saving records you as the reviewer with today&apos;s date. A soft opt-in is not the same as consent under the email provider&apos;s
-              policy; a separate provider-policy check will happen before any sending.
-            </p>
-            <div className="flex gap-2 md:col-span-2">
-              <Button type="submit" loading={busy} disabled={problems.length > 0}>Save review</Button>
-              <Button variant="ghost" onClick={() => setEditing(false)} disabled={busy}>Cancel</Button>
-            </div>
-          </form>
-        ) : (
-          <>
-          {latest && (
-            <div className="mb-4 rounded-xl border border-line bg-canvas p-3.5 text-sm">
-              <p className="font-semibold text-navy">
-                {latest.details?.mode === "batch" ? "Set by a bulk review" : "Set individually"} · {latest.actor_name ?? "System"} · {formatDateTime(latest.occurred_at)}
-              </p>
-              <p className="mt-0.5 text-muted">{latest.summary}</p>
-              {batch && (
-                <p className="mt-1 text-xs text-muted">
-                  {BULK_ACTION_LABELS[batch.action as BulkAction]?.title ?? batch.action}
-                  {batch.route ? ` · ${ROUTE_INFO[batch.route as Route]?.title ?? batch.route}` : ""} · {batch.applied_count} contacts in the same review.{" "}
-                  <Link href={`/customer-databases/review?client=${c.client_id}`} className="font-semibold text-brand hover:underline">Review history</Link>
-                </p>
-              )}
-            </div>
-          )}
-          <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-            <Item label="Status" value={ELIGIBILITY_LABELS[c.eligibility_status]} />
-            <Item label="Permission basis" value={PERMISSION_BASIS_LABELS[c.permission_basis]} />
-            <Item label="Subscriber type" value={SUBSCRIBER_TYPE_LABELS[c.subscriber_type ?? "unknown"]} />
-            <Item label="Lawful basis" value={LAWFUL_BASIS_LABELS[c.lawful_basis ?? "not_recorded"]} />
-            <Item label="Evidence date" value={c.evidence_date ? formatDate(c.evidence_date) : null} />
-            <Item label="Permission covers" value={c.permission_scope} />
-            <Item label="Consent date" value={c.consent_date ? formatDate(c.consent_date) : null} />
-            <Item label="Consent / collection source" value={c.consent_source} />
-            <Item label="Evidence reference" value={c.evidence_reference} />
-            <Item label="Marketing preference" value={c.marketing_preference} />
-            <Item label="Opt-out offered at collection" value={TRI_LABEL(c.opt_out_offered)} />
-            <Item label="Opt-out exercised" value={TRI_LABEL(c.opt_out_exercised)} />
-            <Item label="Similar products/services only" value={TRI_LABEL(c.similar_products)} />
-            <Item label="Last reviewed" value={c.eligibility_reviewed_at ? formatDateTime(c.eligibility_reviewed_at) : null} empty="Not reviewed" />
-            <Item label="Provider-policy check" value={c.provider_policy_verified_at ? formatDateTime(c.provider_policy_verified_at) : null} empty="Not yet performed (required before any sending)" />
-            <div className="sm:col-span-2"><Item label="Review notes" value={c.eligibility_notes} empty="None" /></div>
-          </dl>
-          </>
-        )}
-      </CardBody>
-    </Card>
-  );
-}
-
-function TriSelect({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (e: { target: { value: string } }) => void }) {
-  return (
-    <Field id={id} label={label}>
-      <Select id={id} value={value} onChange={onChange}>
-        <option value="">Not recorded</option>
-        <option value="yes">Yes</option>
-        <option value="no">No</option>
-      </Select>
-    </Field>
-  );
-}
-
-/* ------------------------------------------------------------ suppression */
 
 function SuppressionCard(props: Props & { onSuppress: (s: { reason: SuppressionReason; notes: string | null }) => Promise<boolean>; onLift: (id: string, reason: string) => Promise<boolean> }) {
   const { activeSuppression, suppressions, canEdit, isAdmin } = props;

@@ -16,7 +16,7 @@ const { CampaignAudiencePanel } = await import("@/components/campaigns/campaign-
 
 const linked = (over: Partial<Extract<CampaignAudience, { linked: true }>> = {}): CampaignAudience => ({
   linked: true, campaignName: "Website refresh", segmentId: "seg", segmentName: "Website customers", segmentArchived: false,
-  total: 74, eligible: 3, unverified: 69, ineligible: 0, suppressed: 2, excluded: 1,
+  total: 74, eligible: 3, unverified: 69, ineligible: 0, suppressed: 2, excluded: 1, testInboxes: 0,
   overlaps: [
     { campaignId: "c-synced", campaignName: "Software", hasBrevoDraft: false, hasSyncedAudience: true, total: 4, eligible: 1 },
     { campaignId: "c-plain", campaignName: "Automation", hasBrevoDraft: false, hasSyncedAudience: false, total: 2, eligible: 0 },

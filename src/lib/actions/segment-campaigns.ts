@@ -9,7 +9,7 @@ import { isUuid } from "@/lib/data/supabase-clients";
 import { isMissingSchema } from "@/lib/data/segments";
 import { containsContactDetails } from "@/lib/integrations/contact-details";
 import {
-  audienceCsv, brevoFolderName, brevoListName, readAudienceState, uniqueRecipients, writeAudienceState,
+  audienceCsv, audienceKind, brevoFolderName, brevoListName, readAudienceState, uniqueRecipients, writeAudienceState,
   type AudienceRecord, type AudienceRow, type BrevoSyncRecord, type CampaignAudience, type CampaignAudienceState,
 } from "@/lib/segmentation/audience";
 import { buildNrr05Body, callNrr05, getNrr05WebhookUrl, MAX_SYNC_RECIPIENTS } from "@/lib/integrations/nrr05-audience-sync";
@@ -116,13 +116,15 @@ async function loadAudience(supabase: Db, campaignId: string): Promise<CampaignA
     view: {
       linked: true, campaignName: camp.name, segmentId: camp.segment_id, segmentName, segmentArchived: !!seg?.archived_at,
       total: a.total, eligible: a.eligible, unverified: a.unverified, ineligible: a.ineligible, suppressed: a.suppressed, excluded: a.excluded,
+      testInboxes: Number(a.test_inboxes) || 0,
       overlaps: (a.overlaps ?? []).map((o: Record<string, unknown>) => ({
         campaignId: o.campaign_id as string, campaignName: o.campaign_name as string, hasBrevoDraft: o.has_brevo_draft === true,
         hasSyncedAudience: o.has_synced_audience === true, total: Number(o.overlap_total) || 0, eligible: Number(o.overlap_eligible) || 0,
       })),
       lastExport: state.csvExport, lastSync: state.brevoSync,
       syncConfigured: getNrr05WebhookUrl() !== null,
-      listName: state.brevoSync?.list_name ?? brevoListName({ businessName, campaignName: camp.name, segmentName, campaignId }),
+      listName: state.brevoSync?.list_name ?? brevoListName({ businessName, campaignName: camp.name, segmentName, campaignId,
+        testOnly: a.eligible > 0 && Number(a.test_inboxes) === Number(a.eligible) }),
       folderName: state.brevoSync?.folder_name ?? brevoFolderName(businessName),
     },
   };
@@ -163,7 +165,11 @@ async function reviewedRecipients(input: unknown, verb: string): Promise<
   const { data: rows, error } = await supabase.rpc("nrr_campaign_audience_export", { p_campaign_id: parsed.data.campaignId, p_skip_campaign_ids: parsed.data.skipCampaignIds });
   if (error) return dbFail(error, "Couldn't prepare the audience.");
   const { recipients } = uniqueRecipients((rows ?? []) as AudienceRow[]);
-  if (recipients.length === 0) return fail("empty", `No member of this segment is verified eligible right now, so there is nobody to ${verb}. Review eligibility first.`);
+  if (recipients.length === 0) return fail("empty", `No member of this segment is eligible for marketing right now, so there is nobody to ${verb}. Check Marketing eligibility first.`);
+  const kind = audienceKind(recipients);
+  if (kind.kind === "mixed") {
+    return fail("mixed_audience", `This audience mixes ${kind.tests} controlled test inbox${kind.tests === 1 ? "" : "es"} with ${kind.customers} real customer${kind.customers === 1 ? "" : "s"}. Test inboxes are for test campaigns only: change one group's marketing status first. Nothing was ${verb === "sync" ? "synced" : "exported"}.`);
+  }
   return { ok: true, supabase, loaded, recipients, skipped: parsed.data.skipCampaignIds.length, campaignId: parsed.data.campaignId };
 }
 
