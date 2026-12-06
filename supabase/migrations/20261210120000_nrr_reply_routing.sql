@@ -54,7 +54,8 @@ create table public.nrr_reply_mailboxes (
   client_id        uuid not null references public.nrr_clients (id) on delete cascade,
   label            text not null check (char_length(btrim(label)) between 1 and 100),
   -- The client's own campaign reply mailbox (a business address, shown to staff).
-  reply_address    text not null check (char_length(reply_address) <= 254 and reply_address ~* '^[^@\s<>",;]+@[^@\s<>",;]+\.[^@\s<>",;]+$'),
+  -- No "+tag": tags in incoming recipients are ignored when matching this address.
+  reply_address    text not null check (char_length(reply_address) <= 254 and reply_address ~* '^[^@\s<>",;+]+@[^@\s<>",;]+\.[^@\s<>",;]+$'),
   -- Secret routing token in the forwarding address. 32 hex characters = 128 bits.
   route_token      text not null unique check (route_token ~ '^[0-9a-f]{32}$'),
   status           text not null default 'active' check (status in ('active', 'paused', 'retired')),
@@ -143,7 +144,8 @@ $$;
 -- p_message: message_key, provider, received_at, sender_email, subject,
 --            excerpt, redactions, route_token, campaign_ref, recipients
 -- recipients: the forwarded copy's original To/Cc/Delivered-To addresses. The
--- registered client mailbox must be among them, so knowing a forwarding
+-- registered client mailbox must be among them (a "+tag" such as the campaign
+-- reference in a plus-addressed Reply-To is ignored), so knowing a forwarding
 -- address alone is not enough to inject messages into a client.
 -- -----------------------------------------------------------------------------
 create or replace function public.nrr_capture_inbound_reply(p_secret text, p_message jsonb)
@@ -158,7 +160,8 @@ declare
   v_excerpt     text := btrim(coalesce(p_message ->> 'excerpt', ''));
   v_token       text := lower(btrim(coalesce(p_message ->> 'route_token', '')));
   v_ref         text := lower(btrim(coalesce(p_message ->> 'campaign_ref', '')));
-  v_recipients  text[] := array(select lower(btrim(x)) from jsonb_array_elements_text(
+  -- Plus tags are ignored when comparing (replies+nrr-<ref>@client.example is the client's replies@client.example).
+  v_recipients  text[] := array(select regexp_replace(lower(btrim(x)), '\+[^@]*@', '@') from jsonb_array_elements_text(
                             case when jsonb_typeof(p_message -> 'recipients') = 'array' then p_message -> 'recipients' else '[]' end) x limit 50);
   v_received    timestamptz;
   v_redactions  integer := coalesce((p_message ->> 'redactions')::integer, 0);

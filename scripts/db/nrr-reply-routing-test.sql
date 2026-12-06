@@ -54,6 +54,7 @@ begin
   if mb1.route_token ~ '^[0-9a-f]{32}$' and mb1.route_token <> mb2.route_token and mb1.reply_address = 'replies@rr1.test' and mb1.status = 'active' then passed := passed + 1;
   else failed := failed + 1; report := report || ' FAIL[register]'; end if;
   begin perform public.nrr_register_reply_mailbox(c2, 'Duplicate', 'replies@rr1.test'); ok := false; exception when unique_violation then ok := true; end;
+  begin perform public.nrr_register_reply_mailbox(c2, 'Tagged', 'replies+x@rr2.test'); ok := ok and false; exception when check_violation then ok := ok and true; end;
   if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[address registered twice]'; end if;
   execute 'reset role';
   perform set_config('request.jwt.claim.sub', u_op2::text, true);
@@ -138,6 +139,14 @@ begin
   select (select routing_warning = 'retired_mailbox' and client_id is null from public.nrr_inbound_messages where id = v_text::uuid)
      and (select client_id = c1 and mailbox_id = mb1b.id from public.nrr_inbound_messages where id = (res ->> 'id')::uuid) into ok;
   if ok and mb1b.route_token <> mb1.route_token then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[rotate]'; end if;
+  execute 'set local role anon';
+
+  -- 6a. A plus-addressed Reply-To (replies+nrr-<ref>@client) still counts as the client's registered mailbox.
+  res := public.nrr_capture_inbound_reply(secret, jsonb_build_object('message_key', repeat('9', 64), 'provider', 'make', 'received_at', now(), 'excerpt', 'Via plus address',
+    'route_token', mb1b.route_token, 'recipients', jsonb_build_array('replies+nrr-' || ref1 || '@rr1.test'), 'campaign_ref', ref1));
+  execute 'reset role';
+  select (client_id = c1 and campaign_id = camp1 and routing_warning is null) into ok from public.nrr_inbound_messages where id = (res ->> 'id')::uuid;
+  if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[plus-addressed recipient ' || res::text || ']'; end if;
   execute 'set local role anon';
 
   -- 6b. A valid token is not enough on its own: the client's mailbox must be an original recipient.

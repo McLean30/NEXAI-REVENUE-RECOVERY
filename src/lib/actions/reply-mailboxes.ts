@@ -37,14 +37,15 @@ function dbFail(error: { code?: string; message?: string }, fallback: string): M
 const registerSchema = z.object({
   clientId: z.string().refine(isUuid),
   label: z.string().trim().min(1).max(100),
-  replyAddress: z.string().trim().toLowerCase().max(254).regex(/^[^@\s<>",;]+@[^@\s<>",;]+\.[^@\s<>",;]+$/),
+  // No "+tag" in the registered address (tags in incoming recipients are ignored when matching it).
+  replyAddress: z.string().trim().toLowerCase().max(254).regex(/^[^@\s<>",;+]+@[^@\s<>",;]+\.[^@\s<>",;]+$/),
 }).strict();
 
 export async function registerReplyMailboxAction(input: unknown): Promise<MailboxActionResult> {
   const auth = await authorise();
   if (!auth.ok) return auth;
   const parsed = registerSchema.safeParse(input);
-  if (!parsed.success) return fail("invalid", "Enter a label and the client's reply mailbox address (e.g. replies@theirdomain.co.uk).");
+  if (!parsed.success) return fail("invalid", "Enter a label and the client's reply mailbox address without a + tag (e.g. replies@theirdomain.co.uk).");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createSupabaseServerClient()) as any;
   const { error } = await supabase.rpc("nrr_register_reply_mailbox", { p_client_id: parsed.data.clientId, p_label: parsed.data.label, p_reply_address: parsed.data.replyAddress });

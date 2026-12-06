@@ -32,6 +32,7 @@ describe("mailbox actions", () => {
   });
   it("register: validates input and reports a mailbox already registered", async () => {
     expect(await registerReplyMailboxAction({ clientId: CLIENT, label: "x", replyAddress: "not-an-address" })).toMatchObject({ ok: false, code: "invalid" });
+    expect(await registerReplyMailboxAction({ clientId: CLIENT, label: "x", replyAddress: "replies+tag@b.test" })).toMatchObject({ ok: false, code: "invalid" });
     expect(await registerReplyMailboxAction({ clientId: CLIENT, label: "x", replyAddress: "a@b.test", route_token: "chosen" })).toMatchObject({ ok: false, code: "invalid" });
     state.result = { data: null, error: { code: "23505" } };
     expect(await registerReplyMailboxAction({ clientId: CLIENT, label: "x", replyAddress: "a@b.test" })).toMatchObject({ ok: false, message: "That mailbox address is already registered." });

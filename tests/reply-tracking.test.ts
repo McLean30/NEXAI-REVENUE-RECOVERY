@@ -61,6 +61,14 @@ describe("routing helpers", () => {
     expect(campaignRefFrom({ campaign_ref: `NRR-${REF}` }, [])).toBe(REF);
     expect(campaignRefFrom({ campaign_ref: "Example Plumbing" }, ["no ref here"])).toBeNull();
   });
+  it("prefers a plus-addressed Reply-To reference when the customer removed the quoted text", async () => {
+    const { db, rpc } = mockDb({ data: { status: "captured", id: "m9", needs_analysis: false } });
+    await handleInboundReply(signed("/api/inbound/reply", capture({
+      recipients: [`replies+nrr-${REF}@exampleplumbing.test`, `${CAPTURE.replace("@", `+${TOKEN}@`)}`], subject: "Re: hello", text: "Interested, call me.",
+    })), deps(db));
+    const args = (rpc.mock.calls[0] as unknown as [string, { p_message: Record<string, unknown> }])[1].p_message;
+    expect(args).toMatchObject({ campaign_ref: REF, route_token: TOKEN });
+  });
   it("extracts plain recipient addresses", () => {
     expect(recipientAddresses({ recipients: ["A <Replies@Example.test>, b@x.test", 7] })).toEqual(["replies@example.test", "b@x.test"]);
   });

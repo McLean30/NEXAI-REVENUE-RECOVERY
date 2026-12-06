@@ -197,7 +197,9 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   if (isAutomatedMessage({ subject, from, headers })) return reply(202, "ignored", { reason: "automated" });
   // The campaign reference is usually in the quoted original, so it is read before minimisation.
   const references = [headers["references"], headers["References"], headers["in-reply-to"], headers["In-Reply-To"]].filter((v): v is string => typeof v === "string").join(" ").slice(0, 5000);
-  const campaignRef = campaignRefFrom(body, [subject, references, fullText.slice(0, 50_000)]);
+  // Sources, most reliable first: a plus-addressed Reply-To (replies+nrr-<ref>@client...), the subject, threading headers, the quoted original.
+  const recipientsText = recipientAddresses(body).join(" ");
+  const campaignRef = campaignRefFrom(body, [recipientsText, subject, references, fullText.slice(0, 50_000)]);
   const routeToken = routeTokenFrom(body, env);
   const m = minimiseReplyText(fullText);
   if (!m.text) return reply(202, "ignored", { reason: "empty" });

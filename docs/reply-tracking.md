@@ -1,10 +1,12 @@
 # Automatic campaign reply tracking (NRR 06 capture, NRR 04 classification)
 
-**Status:**
-- The dashboard and backend are built on the Phase 6 branch.
-- The database update `20261210120000_nrr_reply_routing` is **validated locally only** and has **not** been applied to the shared live Supabase.
-- Capture stays **off** until the owner approves the steps under "Activation".
-- Make.com and Brevo are unchanged.
+**Status (6 Dec 2026):**
+- **Migration applied to live Supabase** as `20261210120000_nrr_reply_routing`.
+  - A snapshot backup was taken first: `nrr_backup_20261206b` (`nrr_campaigns`, `nrr_inbound_messages`).
+  - All existing data was verified unchanged.
+- **Capture is still OFF:** no secret is stored, `enabled = false`, the machine functions are closed to every API role, and `NRR_INBOUND_REPLIES_ENABLED` is not set.
+- The activation SQL has **not** been run.
+- Make.com, Brevo and Production are unchanged.
 
 ## How it fits the existing system
 
@@ -212,6 +214,41 @@ The list contains only **routed** messages captured at least `min_age_seconds` a
 
 **NRR 04 itself needs no change** if NRR 06 orchestrates as above. If Maia prefers NRR 04 to post back itself, add a final HTTP module to NRR 04 that signs and posts step 2 above. NRR 04 must then also receive `inbound_message_id` and `message_key` (pass them through). The dashboard's existing manual "Analyse" path still works for anything left waiting.
 
+## Keeping the campaign identifier through a forwarded reply
+
+Each campaign has a random reply reference, `NRR-<12 hex>`, shown in Campaign Studio. NRR looks for it in this order. **Use at least the first two.**
+
+1. **Plus-addressed Reply-To (most reliable):** set the campaign's Reply-To to `replies+nrr-<ref>@clientdomain.co.uk`.
+   - **Why it works:** it survives even when the customer deletes the quoted text. When forwarded, it stays in the copy's original **To** header, which NRR 06 passes as `recipients`.
+   - **The registered-mailbox check ignores the `+tag`,** so `replies+nrr-…@` counts as `replies@`.
+   - **Needs plus addressing on the client's mailbox:**
+     - Google Workspace: on by default.
+     - Microsoft 365: on by default for most tenants, but an admin can turn it off.
+     - Many cheap hosting mailboxes: not supported.
+2. **Footer reference:** put `Ref: NRR-<ref>` in the email footer. Most replies quote the original, and NRR reads the reference **before** removing the quoted text.
+3. **Subject tag (optional):** `… [NRR-<ref>]` survives "Re:" unless the customer edits the subject.
+4. **Fallback:** an exact subject match ("Re: <subject>") among that client's campaigns with a Brevo draft, used only if exactly one matches.
+
+**Not used:** `In-Reply-To` / `References` Message-IDs would be ideal, but NRR doesn't learn Brevo's per-recipient Message-IDs. That would need Brevo webhooks, which are out of scope.
+
+**Not yet done:** none of the above is added to emails automatically yet. NRR 03 and Brevo are unchanged. The Reply-To and footer reference must be set when the campaign email is prepared, by hand in Brevo for now, or later by updating NRR 03 with the owner's approval.
+
+## Limitations of mailbox forwarding (to plan for)
+
+- **Use a rule that keeps the original headers:**
+  - Google: mailbox forwarding or a filter that forwards. A confirmation code is sent to the capture mailbox, which someone must open once.
+  - Microsoft 365: **Redirect**, not "Forward". "Forward" rewrites From and To, so customer matching and the recipient check fail.
+  - Either way the client keeps the original.
+- **Microsoft 365 blocks automatic external forwarding by default.** The client's admin must allow it for that mailbox (the outbound spam policy, or a remote domain rule).
+- **Deliverability of the copy:** forwarded mail can fail SPF/DMARC at the capture mailbox. Allow-list the client mailboxes or the forwarding route there, and make sure NRR 06 also reads anything that lands in spam.
+- **Wrong reply address:** a customer who replies to a different address (the sender address instead of Reply-To, or a personal staff address) isn't forwarded, so no copy is captured. Set Reply-To to the client mailbox on every campaign.
+- **Different sender address:** a customer replying from an address other than the one in NRR is routed to the right client and campaign, but not linked to the customer. Staff can link them in Replies & Leads.
+- **Not addressed to the registered mailbox:** if the forwarded copy doesn't show the registered mailbox in To, Cc or Delivered-To, it is kept **unmatched** (`recipient_mismatch`) for an admin. Shared aliases and groups need the actual registered address.
+- **Text only:** attachments aren't captured, and HTML-only mail is converted to text. Keep request bodies under 256 KB; send text, not attachments.
+- **Retention:** captured text is deleted after 30 days. The lead keeps the reply text.
+- **Paperwork:** a data processing agreement with each client and a line in their privacy notice. Nexai processes their customers' replies, and a copy goes to Nexai.
+- **Secrecy of the forwarding address:** anyone who knows it can send mail to the capture mailbox. The recipient check stops casual injection, and **New address** rotates the token if needed.
+
 ## Registering client mailboxes and forwarding addresses
 
 1. **One-off setup:**
@@ -231,7 +268,7 @@ The list contains only **routed** messages captured at least `min_age_seconds` a
 
 ## Activation (owner approval needed; not done)
 
-1. **Backup:** take a fresh backup and apply `20261210120000_nrr_reply_routing.sql`. This applies the migration only; capture stays off.
+1. ~~**Backup:** take a fresh backup and apply `20261210120000_nrr_reply_routing.sql`. This applies the migration only; capture stays off.~~ **Done on 6 Dec 2026.**
 2. **Vercel environment variables (Preview first):**
    - `NRR_INBOUND_SIGNING_SECRET` and `NRR_INBOUND_DB_SECRET`: 64+ random hex characters each. Share only the signing secret with Make.com.
    - `NRR_REPLY_CAPTURE_ADDRESS`.
