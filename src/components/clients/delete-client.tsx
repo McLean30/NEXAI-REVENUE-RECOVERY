@@ -112,7 +112,7 @@ export function DeleteClientButton({ clientId, businessName }: { clientId: strin
                   {summary.brevoCleanupAvailable ? (
                     <label className="mt-2 flex items-start gap-2 text-sm text-navy">
                       <input type="checkbox" className="mt-0.5 size-4 shrink-0" checked={cleanupBrevo} onChange={(e) => setCleanupBrevo(e.target.checked)} />
-                      Also ask Brevo clean-up (NRR 06) to delete these lists and unsent drafts. Brevo contacts are never deleted.
+                      Also ask Brevo clean-up (NRR 07) to delete these lists and unsent drafts. Brevo contacts are never deleted.
                     </label>
                   ) : (
                     <p className="mt-2 text-xs text-muted">Automatic Brevo clean-up isn&rsquo;t connected, so remove these in Brevo yourself afterwards. They&rsquo;ll be listed on the Clients page. Brevo contacts are never deleted.</p>

@@ -55,6 +55,9 @@ async function demoProxy(request: NextRequest) {
  * the server-side data layer and in every Server Action, and Row Level
  * Security enforces it in the database.
  */
+/** Machine-to-machine reply tracking endpoints (signed requests, no session). */
+const INBOUND_PATHS = new Set(["/api/inbound/reply", "/api/inbound/classification", "/api/inbound/pending"]);
+
 export async function proxy(request: NextRequest) {
   if (IS_DEMO_MODE) return demoProxy(request);
   if (LIVE_CONFIGURATION_MISSING) {
@@ -99,9 +102,10 @@ export async function proxy(request: NextRequest) {
   // Server Actions verify the session themselves and return a clear error.
   const isServerAction = request.method === "POST" && request.headers.has("next-action");
 
-  // Automatic reply capture authenticates each request by signature, not by a
-  // session. Closed (as every other API route) unless explicitly enabled.
-  if (pathname === "/api/inbound/reply" && request.method === "POST" && process.env.NRR_INBOUND_REPLIES_ENABLED === "true") {
+  // Automatic reply tracking (capture, classification, retry list) authenticates
+  // each request by signature, not by a session. Closed (as every other API
+  // route) unless explicitly enabled.
+  if (INBOUND_PATHS.has(pathname) && request.method === "POST" && process.env.NRR_INBOUND_REPLIES_ENABLED === "true") {
     return response;
   }
 

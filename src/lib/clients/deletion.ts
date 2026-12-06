@@ -17,7 +17,7 @@ export interface ClientDeletionSummary {
   salesPence: number;
   commissionPence: number;
   brevo: BrevoAssets;
-  /** NRR 06 is configured, so Brevo clean-up can be requested. */
+  /** NRR 07 is configured, so Brevo clean-up can be requested. */
   brevoCleanupAvailable: boolean;
 }
 

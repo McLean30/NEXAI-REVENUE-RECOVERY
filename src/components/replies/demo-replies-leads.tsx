@@ -25,7 +25,7 @@ import {
 import { formatDateTime } from "@/lib/format";
 import type { RevenueEntry } from "@/lib/data/workflow-mappers";
 import type { InboundItem } from "@/lib/data/lead-mappers";
-import { dismissInboundAction } from "@/lib/actions/workflow";
+import { assignInboundAction, dismissInboundAction } from "@/lib/actions/workflow";
 import { attributionContext } from "@/lib/attribution/attribution";
 import { findDuplicateReply } from "@/lib/replies/lead-timeline";
 import { contactName, type LeadContact } from "@/lib/replies/lead-types";
@@ -194,6 +194,14 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
             <InboundQueue
               items={inbound?.filter((m) => m.clientId === clientId) ?? null}
               unmatched={inbound?.filter((m) => m.clientId === null).length ?? 0}
+              unmatchedItems={inbound?.filter((m) => m.clientId === null) ?? []}
+              clientName={clients.find((c) => c.id === clientId)?.businessName ?? "this client"}
+              onAssign={async (m) => {
+                const res = await assignInboundAction(m.id, clientId);
+                if (!res.ok) return res.message;
+                setInbound((l) => l?.map((x) => (x.id === m.id ? { ...x, clientId, status: "pending_review" as const } : x)) ?? l);
+                return null;
+              }}
               canEdit={canEdit}
               campaigns={clientCampaigns}
               onAnalyse={(m) => {
@@ -746,10 +754,21 @@ function Block({ letter, title, icon, children, testId }: { letter: string; titl
 
 // --- Captured replies (automatic capture; not activated) ----------------------------
 
-function InboundQueue({ items, unmatched, canEdit, campaigns, onAnalyse, onDismissed }: {
-  items: InboundItem[] | null; unmatched: number; canEdit: boolean; campaigns: LiveRepliesConfig["campaigns"];
+const ROUTING_WARNINGS: Record<string, string> = {
+  no_route: "No reply mailbox route",
+  unknown_mailbox: "Unknown forwarding address",
+  retired_mailbox: "Sent to a retired forwarding address",
+  recipient_mismatch: "Not addressed to the registered mailbox",
+  campaign_other_client: "Campaign reference belonged to another client (ignored)",
+};
+
+function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEdit, campaigns, onAnalyse, onDismissed, onAssign }: {
+  items: InboundItem[] | null; unmatched: number; unmatchedItems?: InboundItem[]; clientName?: string; canEdit: boolean; campaigns: LiveRepliesConfig["campaigns"];
   onAnalyse: (m: InboundItem) => void; onDismissed: (id: string) => void;
+  /** Owner/admin: assign an unrouted message to the current client. Returns an error message, or null. */
+  onAssign?: (m: InboundItem) => Promise<string | null>;
 }) {
+  const [assigning, setAssigning] = useState<string | null>(null);
   const { toast } = useToast();
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [reason, setReason] = useState("");
@@ -775,7 +794,7 @@ function InboundQueue({ items, unmatched, canEdit, campaigns, onAnalyse, onDismi
   }
   return (
     <Card data-testid="inbound-queue">
-      <CardHeader title="Captured replies awaiting review" description={`${items.length} for this client${unmatched ? ` · ${unmatched} not matched to a client (admins only)` : ""}. Nothing is analysed or answered automatically.`} icon={<MessageSquareReply className="size-[18px]" />} />
+      <CardHeader title="Captured replies awaiting review" description={`${items.length} for this client${unmatched ? ` · ${unmatched} not matched to a client (admins only)` : ""}. When automatic tracking is on, NRR 04 classifies routed replies; nobody is ever answered automatically.`} icon={<MessageSquareReply className="size-[18px]" />} />
       <CardBody>
         {items.length === 0 ? <p className="text-sm text-muted">No captured replies waiting.</p> : (
           <ul className="divide-y divide-line">
@@ -806,6 +825,43 @@ function InboundQueue({ items, unmatched, canEdit, campaigns, onAnalyse, onDismi
               </li>
             ))}
           </ul>
+        )}
+        {canEdit && onAssign && unmatchedItems.length > 0 && (
+          <div className="mt-4 border-t border-line pt-4" data-testid="unmatched-queue">
+            <p className="text-sm font-semibold text-navy">Not matched to a client (admins only)</p>
+            <p className="mt-0.5 text-xs text-muted">Check each one before assigning it. Only assign a message you&rsquo;re sure belongs to {clientName}.</p>
+            <ul className="mt-2 divide-y divide-line">
+              {unmatchedItems.map((m) => (
+                <li key={m.id} className="space-y-2 py-3" data-testid="unmatched-item">
+                  <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <span className="tabular-nums">Received {formatDateTime(m.receivedAt)}</span>
+                    {m.routingWarning && <Badge tone="amber" dot={false}>{ROUTING_WARNINGS[m.routingWarning] ?? "Not routed"}</Badge>}
+                  </p>
+                  <p className="line-clamp-3 text-sm text-ink [overflow-wrap:anywhere]">{m.excerpt ?? <span className="text-muted">Text deleted (retention period ended).</span>}</p>
+                  {dismissing === m.id ? (
+                    <div className="space-y-2">
+                      <label htmlFor={`${reasonId}-u`} className="text-xs font-semibold text-navy">Why dismiss it?</label>
+                      <Input id={`${reasonId}-u`} value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Not a reply to a campaign" />
+                      <div className="grid grid-cols-2 gap-2 sm:flex">
+                        <Button size="sm" variant="danger" onClick={dismiss} disabled={busy || reason.trim().length < 3}>Dismiss</Button>
+                        <Button size="sm" variant="secondary" onClick={() => { setDismissing(null); setReason(""); }}>Cancel</Button>
+                      </div>
+                    </div>
+                  ) : (
+                  <div className="grid grid-cols-2 gap-2 sm:flex">
+                    <Button size="sm" variant="secondary" loading={assigning === m.id} onClick={async () => {
+                      setAssigning(m.id);
+                      const err = await onAssign(m);
+                      setAssigning(null);
+                      toast(err ? { tone: "error", title: "Not assigned", description: err } : { tone: "success", title: `Assigned to ${clientName}`, description: "It now waits for analysis with this client's captured replies." });
+                    }}>Assign to {clientName}</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setDismissing(m.id)}>Dismiss</Button>
+                  </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </CardBody>
     </Card>

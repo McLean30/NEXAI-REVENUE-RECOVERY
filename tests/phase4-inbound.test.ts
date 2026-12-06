@@ -131,7 +131,7 @@ describe("POST /api/inbound/reply", () => {
     const res = await handleInboundReply(request(message({ text: "Yes please. Call 07700 900123.\n-- \nAlex Example" })), { env: ENV, db, now: () => NOW });
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual({ ok: true, status: "captured", id: "m1" });
+    expect(body).toEqual({ ok: true, status: "captured", id: "m1" }); // a routed capture also returns analysis_input and routing (see reply-tracking tests)
     const [name, args] = rpc.mock.calls[0] as unknown as [string, { p_secret: string; p_message: Record<string, unknown> }];
     expect(name).toBe("nrr_capture_inbound_reply");
     expect(args.p_secret).toBe(DB_SECRET);

@@ -243,6 +243,8 @@ begin
   if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[capture enabled by secret alone]'; end if;
   execute 'reset role';
   update nrr_private.inbound_reply_config set enabled = true where id = 1;
+  -- Client 1's registered campaign reply mailbox (routing by its secret token; see the reply-routing migration).
+  insert into public.nrr_reply_mailboxes (client_id, label, reply_address, route_token) values (c1, 'Replies', 'replies@p4client.example', repeat('1', 32));
 
   execute 'set local role anon';
   -- 26. A wrong secret is refused.
@@ -250,11 +252,14 @@ begin
   exception when insufficient_privilege then ok := true; end;
   if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[wrong secret]'; end if;
 
-  -- 27. A reply to client 1's campaign from a known customer is matched to that client, customer and campaign.
-  --     (Client 2 has a campaign with the same subject and a contact with the same address: the campaign's client decides.)
+  -- 27. A reply through client 1's mailbox with campaign 1's reply reference is matched to that client, customer and campaign.
+  --     (Client 2 has a campaign with the same subject and a contact with the same address: the mailbox decides.)
+  execute 'reset role';
+  select reply_ref into v_text from public.nrr_campaigns where id = camp1;
+  execute 'set local role anon';
   res := public.nrr_capture_inbound_reply(secret, jsonb_build_object(
     'message_key', repeat('a', 64), 'provider', 'test', 'received_at', now() - interval '1 hour', 'sender_email', 'Ann@P4.example',
-    'subject', 'RE: Time for your boiler service', 'excerpt', 'Yes, please book me in.', 'campaign_reference', camp1::text));
+    'subject', 'RE: Time for your boiler service', 'excerpt', 'Yes, please book me in.', 'route_token', repeat('1', 32), 'recipients', jsonb_build_array('replies@p4client.example'), 'campaign_ref', v_text));
   m1 := (res ->> 'id')::uuid;
   execute 'reset role';
   select (client_id = c1 and contact_id = k1 and campaign_id = camp1 and status = 'pending_review' and campaign_match = 'reference'
@@ -272,10 +277,10 @@ begin
     'message_key', repeat('a', 64), 'provider', 'test', 'received_at', now(), 'sender_email', 'ann@p4.example', 'subject', 'Re: x', 'excerpt', 'Again'));
   if res ->> 'status' = 'duplicate' and (res ->> 'id')::uuid = m1 then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[duplicate ' || res::text || ']'; end if;
 
-  -- 29b. Subject only: two clients' campaigns share it, the sender is a customer of client 1 only -> client 1's campaign.
+  -- 29b. Subject only, through client 1's mailbox: client 2's campaign with the same subject is never considered.
   res := public.nrr_capture_inbound_reply(secret, jsonb_build_object(
     'message_key', repeat('e', 64), 'provider', 'test', 'received_at', now(), 'sender_email', 'bob@p4.example',
-    'subject', 'Fwd: Re: Time for your boiler service', 'excerpt', 'Can you call me?'));
+    'subject', 'Fwd: Re: Time for your boiler service', 'excerpt', 'Can you call me?', 'route_token', repeat('1', 32), 'recipients', jsonb_build_array('replies@p4client.example')));
   execute 'reset role';
   select (client_id = c1 and contact_id = k2 and campaign_id = camp1 and campaign_match = 'subject' and contact_match = 'sender_email') into ok
     from public.nrr_inbound_messages where id = (res ->> 'id')::uuid;
@@ -293,13 +298,13 @@ begin
   exception when check_violation then ok := true; end;
   if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[excerpt with email accepted]'; end if;
 
-  -- 31. Same subject in two clients and an unknown sender: ambiguous, left for an admin (no client).
+  -- 31. No mailbox route: kept unmatched for an admin, never guessed from subjects or senders across clients.
   res := public.nrr_capture_inbound_reply(secret, jsonb_build_object(
     'message_key', repeat('c', 64), 'provider', 'test', 'received_at', now(), 'sender_email', 'nobody@p4.example',
     'subject', 'Re: Time for your boiler service', 'excerpt', 'Interested.'));
   m2 := (res ->> 'id')::uuid;
   execute 'reset role';
-  select (client_id is null and status = 'unmatched' and campaign_match = 'ambiguous' and contact_match = 'none') into ok from public.nrr_inbound_messages where id = m2;
+  select (client_id is null and status = 'unmatched' and campaign_match = 'none' and contact_match = 'none' and routing_warning = 'no_route') into ok from public.nrr_inbound_messages where id = m2;
   if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[ambiguous capture]'; end if;
 
   -- 32. Staff can't insert captured messages directly.

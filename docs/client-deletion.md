@@ -50,14 +50,14 @@ Deleting a client in NRR **does not delete anything in Brevo.**
 
 - The confirmation lists the client's NRR-created Brevo **contact lists** (from NRR 05) and **unsent drafts** (from NRR 03).
 - **Manual (default):** after deletion, the Clients page lists those items. Remove them in Brevo yourself, in the folder `NRR | <client>`. Never delete contacts, which are shared across your Brevo account.
-- **Automatic (optional, NRR 06):** once a Make.com scenario exists and `MAKE_NRR06_WEBHOOK_URL` is set, the confirmation offers "Also ask Brevo clean-up…".
-  - The scenario only ever gets list ids and draft ids. Contract: `docs/nrr06-brevo-cleanup-contract.md`.
+- **Automatic (optional, NRR 07):** once a Make.com scenario exists and `MAKE_NRR07_WEBHOOK_URL` is set, the confirmation offers "Also ask Brevo clean-up…".
+  - The scenario only ever gets list ids and draft ids. Contract: `docs/nrr07-brevo-cleanup-contract.md`.
   - Only items Brevo **confirms** are shown as deleted; everything else is listed for you to check.
 - Make.com and Brevo were not changed.
 
 ## Can't be deleted automatically
 
-- **Brevo lists, drafts and the client folder:** manual until NRR 06 exists.
+- **Brevo lists, drafts and the client folder:** manual until NRR 07 exists.
 - **Brevo contacts:** never deleted by design. They may belong to other clients' lists.
 - **Copies outside the database:**
   - CSV audience files you downloaded;
@@ -78,7 +78,7 @@ Deleting a client in NRR **does not delete anything in Brevo.**
 - **App (`tests/client-deletion.test.tsx`, 12 tests):**
   - role gating and error mapping;
   - one transactional call, then the refresh;
-  - NRR 06 only when requested and configured, and only confirmed results shown as deleted;
+  - NRR 07 only when requested and configured, and only confirmed results shown as deleted;
   - the dialog's typed-name gate;
   - the Clients page notice.
 - **Live (5 Dec 2026):**

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { StaffAccess } from "@/lib/auth/resolve-access";
 import { brevoItemReports, summaryFromRpc, DELETION_NOTICE_KEY, type ClientDeletionReport } from "@/lib/clients/deletion";
-import { buildNrr06Body, parseNrr06Response } from "@/lib/integrations/nrr06-brevo-cleanup";
+import { buildNrr07Body, parseNrr07Response } from "@/lib/integrations/nrr07-brevo-cleanup";
 
 /*
  * Permanent client deletion: owner/admin only, exact-name confirmation, one
@@ -38,9 +38,9 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   state.access = staff("owner"); state.rpc = {}; state.calls = []; revalidate.mockReset();
   fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
-  delete process.env.MAKE_NRR06_WEBHOOK_URL;
+  delete process.env.MAKE_NRR07_WEBHOOK_URL;
 });
-afterEach(() => { vi.unstubAllGlobals(); delete process.env.MAKE_NRR06_WEBHOOK_URL; });
+afterEach(() => { vi.unstubAllGlobals(); delete process.env.MAKE_NRR07_WEBHOOK_URL; });
 
 describe("deletion summary", () => {
   it("is owner/admin only", async () => {
@@ -100,21 +100,21 @@ describe("deleting a client", () => {
     expect(await actions.deleteClientAction(input)).toMatchObject({ ok: false, code: "not_found" });
   });
 
-  it("asks NRR 06 only when requested and configured, and reports only what Brevo confirmed", async () => {
+  it("asks NRR 07 only when requested and configured, and reports only what Brevo confirmed", async () => {
     state.rpc.nrr_delete_client = { data: RPC_DELETED, error: null };
     // Requested but not configured: nothing sent, everything manual.
     let r = await actions.deleteClientAction({ ...input, cleanupBrevo: true });
     expect(r).toMatchObject({ ok: true, data: { brevo: { cleanup: "not_configured" } } });
     expect(fetchMock).not.toHaveBeenCalled();
 
-    process.env.MAKE_NRR06_WEBHOOK_URL = "https://hook.eu1.make.com/n6";
+    process.env.MAKE_NRR07_WEBHOOK_URL = "https://hook.eu1.make.com/n6";
     fetchMock.mockImplementation(async (_u: unknown, init: RequestInit) => {
       const body = JSON.parse(init.body as string);
       return new Response(JSON.stringify({ ok: true, cleanup_id: body.cleanup_id, results: [{ type: "list", id: "41", outcome: "deleted" }] }), { status: 200 });
     });
     r = await actions.deleteClientAction({ ...input, cleanupBrevo: true });
     const sent = JSON.parse((fetchMock.mock.calls[0] as [URL, RequestInit])[1].body as string);
-    expect(sent).toMatchObject({ contract: "nrr06.brevo_cleanup.v1", folder_name: "NRR | Deletion Test Ltd", lists: [{ list_id: "41" }], draft_campaigns: [{ brevo_campaign_id: "57" }], delete_contacts: false, delete_sent_or_scheduled_campaigns: false });
+    expect(sent).toMatchObject({ contract: "nrr07.brevo_cleanup.v1", folder_name: "NRR | Deletion Test Ltd", lists: [{ list_id: "41" }], draft_campaigns: [{ brevo_campaign_id: "57" }], delete_contacts: false, delete_sent_or_scheduled_campaigns: false });
     expect(JSON.stringify(sent)).not.toMatch(/@/);
     expect(r).toMatchObject({ ok: true, data: { brevo: { cleanup: "requested", items: [{ type: "list", id: "41", status: "deleted" }, { type: "draft_campaign", id: "57", status: "unconfirmed" }] } } });
 
@@ -127,13 +127,13 @@ describe("deleting a client", () => {
 });
 
 describe("helpers", () => {
-  it("parses NRR 06 answers strictly", () => {
-    expect(parseNrr06Response('{"ok":true,"cleanup_id":"c1","results":[{"type":"list","id":41,"outcome":"deleted"},{"type":"x","id":"1","outcome":"deleted"},{"type":"draft_campaign","id":"57","outcome":"maybe"}]}', "c1"))
+  it("parses NRR 07 answers strictly", () => {
+    expect(parseNrr07Response('{"ok":true,"cleanup_id":"c1","results":[{"type":"list","id":41,"outcome":"deleted"},{"type":"x","id":"1","outcome":"deleted"},{"type":"draft_campaign","id":"57","outcome":"maybe"}]}', "c1"))
       .toEqual({ ok: true, value: [{ type: "list", id: "41", outcome: "deleted", detail: null }] });
-    expect(parseNrr06Response('{"ok":true,"cleanup_id":"other","results":[]}', "c1")).toMatchObject({ ok: false });
-    expect(parseNrr06Response('{"ok":false,"results":[]}', "c1")).toMatchObject({ ok: false });
-    expect(parseNrr06Response("Accepted", "c1")).toMatchObject({ ok: false });
-    expect(buildNrr06Body({ cleanupId: "c1", folderName: "F", listIds: [], draftIds: [] })).toMatchObject({ delete_contacts: false, delete_folder_only_if_empty: true });
+    expect(parseNrr07Response('{"ok":true,"cleanup_id":"other","results":[]}', "c1")).toMatchObject({ ok: false });
+    expect(parseNrr07Response('{"ok":false,"results":[]}', "c1")).toMatchObject({ ok: false });
+    expect(parseNrr07Response("Accepted", "c1")).toMatchObject({ ok: false });
+    expect(buildNrr07Body({ cleanupId: "c1", folderName: "F", listIds: [], draftIds: [] })).toMatchObject({ delete_contacts: false, delete_folder_only_if_empty: true });
   });
   it("maps the summary and Brevo outcomes", () => {
     const s = summaryFromRpc(RPC_SUMMARY, true)!;

@@ -57,6 +57,8 @@ export interface DemoCampaignDraft {
   audienceExport?: import("@/lib/segmentation/audience").AudienceRecord | null;
   /** Phase 6: the campaign's own Brevo list, when NRR 05 has prepared it. */
   audienceSync?: import("@/lib/segmentation/audience").BrevoSyncRecord | null;
+  /** Reply tracking: the campaign's random reply reference (shown as NRR-<ref>). */
+  replyRef?: string | null;
 }
 
 export interface BrevoDraftRecord {

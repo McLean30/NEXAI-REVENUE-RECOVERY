@@ -23,6 +23,8 @@ export interface CampaignRow {
   segment_id?: string | null;
   campaign_strategy?: string;
   audience?: unknown;
+  /** Reply tracking: random campaign reply reference (NRR-<ref>). */
+  reply_ref?: string | null;
 }
 
 export function campaignFromRow(row: CampaignRow, clientName: string): DemoCampaignDraft {
@@ -52,6 +54,7 @@ export function campaignFromRow(row: CampaignRow, clientName: string): DemoCampa
     ...(row.campaign_strategy ? { campaignStrategy: row.campaign_strategy } : {}),
     audienceExport: readAudienceState(row.audience).csvExport,
     audienceSync: readAudienceState(row.audience).brevoSync,
+    replyRef: row.reply_ref ?? null,
     source: { nrr02CompletedAt: row.created_at, nrr02DurationMs: 0, responseFields: [] },
     preparation: prep && (prep.outcome === "blocked" || prep.outcome === "simulated") ? (prep as unknown as PreparationRecord) : null,
     brevoDraft: row.brevo_campaign_id && row.brevo_created_at

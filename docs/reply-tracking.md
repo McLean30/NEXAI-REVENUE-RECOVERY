@@ -1,0 +1,269 @@
+# Automatic campaign reply tracking (NRR 06 capture, NRR 04 classification)
+
+**Status:**
+- The dashboard and backend are built on the Phase 6 branch.
+- The database update `20261210120000_nrr_reply_routing` is **validated locally only** and has **not** been applied to the shared live Supabase.
+- Capture stays **off** until the owner approves the steps under "Activation".
+- Make.com and Brevo are unchanged.
+
+## How it fits the existing system
+
+Nothing is duplicated. The Phase 4 reply system is reused and extended:
+
+| Existing (reused) | Added |
+|---|---|
+| `nrr_inbound_messages`: original captured reply, minimised; Message-ID key; unmatched queue; retention purge | `mailbox_id`, `routing_warning` columns |
+| `nrr_capture_inbound_reply` (secret-gated, disabled by default) | routes by **mailbox token** + **campaign reference** within that client |
+| `POST /api/inbound/reply`: HMAC-signed, replay-protected, minimisation, auto-reply filter | recipients/route token, campaign reference, NRR 04 input in the response |
+| `nrr_replies`: the leads in Replies & Leads (`source = 'inbox'`, `inbound_message_id`) | `POST /api/inbound/classification` creates the lead from NRR 04's result |
+| Replies & Leads: captured-reply queue, unsubscribe flag, "record suppression" | admins assign unmatched replies; routing reasons shown |
+| `nrr_campaigns` | `reply_ref`: a random reference shown as `NRR-xxxxxxxxxxxx` in Campaign Studio |
+| — | `nrr_reply_mailboxes`: each client's registered reply mailboxes |
+| — | `POST /api/inbound/pending`: retry list after failures |
+
+**Flow:**
+1. The customer replies to the client's mailbox, e.g. `replies@clientdomain.co.uk`. The client receives the reply normally.
+2. With the client's permission, the mailbox forwards a copy to its secret forwarding address, `replies+<route token>@<capture domain>`.
+3. NRR 06 posts the copy to `/api/inbound/reply`.
+   - NRR stores the minimised original first: the customer's new words, with quoted history, signatures, email addresses, phone numbers and postcodes removed. The sender's address is used only for matching and is stored as a hash.
+   - NRR then routes the message.
+4. If it was routed, NRR 06 sends the returned `analysis_input` to NRR 04 (unchanged contract), then posts NRR 04's result to `/api/inbound/classification`.
+5. The reply appears in **Replies & Leads** under the right client, campaign and customer:
+   - with its AI category and lead status "Awaiting review";
+   - unsubscribes and complaints are flagged for the human suppression step.
+6. **Nothing replies to, emails, schedules, suppresses or changes the eligibility of anyone. The client handles every conversation personally.**
+
+## Routing rules (cannot be steered by a client name or ID)
+
+1. **Client:**
+   - **Only from the route token** of an **active** registered mailbox (128-bit random). Client names, client IDs or campaign UUIDs in the payload are ignored.
+   - The client's registered reply address must also appear among the forwarded copy's original To/Cc/Delivered-To. So knowing a forwarding address alone isn't enough to inject messages.
+2. **Campaign:**
+   - **The reference** `NRR-<12 hex>` found in the subject, References/In-Reply-To headers or the quoted original. It is accepted **only if the campaign belongs to that client**; another client's reference is ignored and flagged.
+   - **Otherwise the subject**, "Re: <subject>", if it matches exactly one of that client's campaigns with a Brevo draft.
+3. **Customer:** the sender's address, **within that client only**.
+4. **Anything else** is stored as **unmatched**: only owners/admins can see it in Replies & Leads, and they can assign or dismiss it. The `routing_warning` values are:
+   - `no_route`: no token was found;
+   - `unknown_mailbox`: the token doesn't match a registered mailbox;
+   - `retired_mailbox`: the mailbox has been retired;
+   - `recipient_mismatch`: a valid token, but the client's mailbox was not among the original recipients.
+
+   A **paused** mailbox stores nothing; its messages return `mailbox_paused`.
+
+**Deduplication:**
+- **Captures:** `sha256(provider + "\n" + lower(Message-ID))` is unique. A repeat returns `duplicate` with the original ID, and with its `analysis_input` while it is still waiting.
+- **Classifications:** exactly one lead per message. A repeat returns `duplicate` with the existing `reply_id`.
+
+## Authentication (all three endpoints)
+
+| Requirement | Value |
+|---|---|
+| Method / content type | `POST`, `Content-Type: application/json` |
+| Enabled | `NRR_INBOUND_REPLIES_ENABLED=true` on the deployment (otherwise **404** `disabled`) |
+| `x-nrr-timestamp` | Unix time in seconds; must be within **±300 s** of the server time |
+| `x-nrr-signature` | `v1=` + hex **HMAC-SHA256** of `"<timestamp>.<raw request body>"`, keyed with `NRR_INBOUND_SIGNING_SECRET` |
+| Body | at most 256 KB; the signature covers the **exact bytes** sent |
+| Database | the server also presents `NRR_INBOUND_DB_SECRET`, whose SHA-256 is stored in the database; capture must be enabled there |
+
+**In Make.com:**
+1. Build the body once with **Create JSON**.
+2. Use that exact text for both the signature and the HTTP module's raw body.
+3. Set `timestamp = formatDate(now; "X")`.
+4. Set `signature = "v1=" + sha256(timestamp + "." + body; "hex"; SIGNING_SECRET)` (Make's `sha256` with a key is HMAC).
+5. Store the secret in a Make **keychain or data store**, never in a module's visible text.
+
+**Responses** are JSON `{ "ok": boolean, "status": "<outcome>", ... }`. They contain no sender address or personal data beyond the minimised reply text that NRR 04 needs.
+
+**Common errors:**
+- `401 unauthenticated`: bad or missing signature, or a stale timestamp;
+- `404 disabled`;
+- `413 too_large`;
+- `400 bad_request`;
+- `503 not_configured`: server secrets are missing;
+- `503 refused_by_database`: capture is disabled, or the secret doesn't match;
+- `500 error`.
+
+**Retries:** retry 5xx responses and network errors with backoff. Don't retry 4xx except `409` after fixing the cause.
+
+## 1. `POST /api/inbound/reply` (NRR 06: capture)
+
+**Request:**
+
+```json
+{
+  "provider": "make-gmail",
+  "message_id": "<CAF1234abc@mail.gmail.com>",
+  "received_at": "2026-12-06T11:58:00Z",
+  "from": "Alex Customer <alex@customer.example>",
+  "subject": "Re: Time for your boiler service",
+  "recipients": [
+    "Example Plumbing <replies@exampleplumbing.co.uk>",
+    "replies+0123456789abcdef0123456789abcdef@capture.nexai.example"
+  ],
+  "text": "Yes please, can you quote?\n\nOn Mon, 1 Dec Example Plumbing wrote:\n> ...\n> Ref: NRR-a1b2c3d4e5f6",
+  "html": "<optional; used only when text is missing>",
+  "headers": { "References": "<...>", "In-Reply-To": "<...>", "Auto-Submitted": "no" },
+  "route_token": "optional: 32 hex, if NRR 06 extracts it itself",
+  "campaign_ref": "optional: NRR-a1b2c3d4e5f6, if NRR 06 extracts it itself"
+}
+```
+
+**Fields:**
+- **Required:** `provider` (`[a-z0-9_-]`, at most 40 characters), `message_id` (the Message-ID header), `received_at` (ISO 8601), and `text` or `html`.
+- **Recipients:** send the original **To, Cc and Delivered-To / X-Original-To** values. The route token is read from the capture address there; set `NRR_REPLY_CAPTURE_ADDRESS` on the server. The client's registered mailbox must appear there too.
+- **Full text:** send the **full** text, including the quoted original. NRR finds the `NRR-…` reference in it, then keeps only the customer's new words.
+- **Auto-replies and bounces** are ignored, and nothing is stored.
+
+**Response 200 (captured and routed):**
+
+```json
+{
+  "ok": true, "status": "captured", "id": "6c1e…uuid", "message_key": "9f86d0…64 hex",
+  "needs_analysis": true,
+  "analysis_input": {
+    "business_name": "Example Plumbing", "campaign_name": "Winter boiler service",
+    "target_segment": "Past boiler service customers",
+    "reply_text": "Yes please, can you quote?", "test_mode": true
+  },
+  "routing": { "client_matched": true, "campaign_match": "reference", "customer_match": "sender_email", "warning": null }
+}
+```
+
+**Other outcomes:**
+- **Unrouted:** `"needs_analysis": false`, no `analysis_input`, and `routing.warning` gives the reason. It is waiting for an admin.
+- **Duplicate:** `200 { "status": "duplicate", "id", "message_key", "needs_analysis", "analysis_input"? }`.
+- **Not stored:**
+  - `202 { "status": "mailbox_paused" }`;
+  - `202 { "status": "ignored", "reason": "automated" | "empty" }`;
+  - `422 contains_contact_details`: minimisation left an address in the text.
+
+## 2. `POST /api/inbound/classification` (NRR 04 result: save the lead)
+
+**Request:** pass `id` and `message_key` from step 1 unchanged, with NRR 04's output as `analysis`.
+
+```json
+{
+  "inbound_message_id": "6c1e…uuid",
+  "message_key": "9f86d0…64 hex",
+  "analysis": {
+    "category": "interested",
+    "summary": "Wants a quote for a winter boiler service.",
+    "recommended_action": "Call the customer to arrange a quote.",
+    "requires_human": true,
+    "stop_followups": true,
+    "warnings": []
+  }
+}
+```
+
+**Validation:**
+- `category` is one of `interested | question | not_interested | unsubscribe | complaint | other`. Case and spelling are normalised, e.g. "Not Interested".
+- `requires_human` and `stop_followups` **must be `true`**. Otherwise the result is refused, nothing is saved, and the message stays waiting for a retry.
+- `summary` and `recommended_action` must be at most 2,000 characters; there are at most 20 warnings.
+
+**Response 200:**
+
+```json
+{ "ok": true, "status": "saved", "reply_id": "a4d2…uuid", "category": "unsubscribe",
+  "contact_linked": true, "campaign_linked": true, "suppression_review": true }
+```
+
+**Other outcomes:**
+- `200 { "status": "duplicate", "reply_id" }`: already saved.
+- `404 unknown_message`: the ID and `message_key` don't belong together.
+- `409 not_routed`: unmatched; an admin must assign it first.
+- `409 dismissed`.
+- `409 text_deleted`: retention ended.
+- `422 invalid_classification`: unsafe or invalid; it includes `reason` / `missing`.
+
+`suppression_review: true` (for unsubscribe or complaint) means a person must record the suppression in Replies & Leads. **NRR never suppresses automatically.**
+
+## 3. `POST /api/inbound/pending` (retry list)
+
+**Request:** `{ "limit": 20, "min_age_seconds": 300 }`. Both are optional; `limit` is 1–100 and `min_age_seconds` is 0–86,400.
+
+**Response 200:**
+
+```json
+{ "ok": true, "status": "ok", "messages": [
+  { "inbound_message_id": "6c1e…", "message_key": "9f86…", "received_at": "2026-12-06T11:58:00Z",
+    "analysis_input": { "business_name": "…", "campaign_name": "…", "reply_text": "…", "test_mode": true } } ] }
+```
+
+The list contains only **routed** messages captured at least `min_age_seconds` ago that have no lead yet.
+
+## What Maia needs to build
+
+**NRR 06 (new scenario):**
+1. **Trigger:** a new email in the central capture mailbox.
+2. **Build the capture body:**
+   - `provider` is a fixed slug, e.g. `make-gmail`;
+   - `message_id`, `received_at`, `from`, `subject`;
+   - `recipients`: To, Cc, Delivered-To / X-Original-To;
+   - `text` (or `html`), and `headers` (References, In-Reply-To, Auto-Submitted, Precedence).
+3. **Sign** and `POST /api/inbound/reply`.
+4. **If `needs_analysis`:**
+   1. Call **NRR 04's existing webhook** with `analysis_input` as the body. The contract is unchanged: `business_name`, `campaign_name`, `reply_text`, `target_segment`, `test_mode`.
+   2. Sign and `POST /api/inbound/classification` with `inbound_message_id`, `message_key` and NRR 04's JSON as `analysis`.
+5. **On a 5xx or network error,** retry with backoff.
+6. **Never reply to the customer**, forward elsewhere, or send anything.
+
+**Recovery (a small scheduled scenario, e.g. every 15 minutes):** sign `POST /api/inbound/pending`, then for each message call NRR 04 and post the classification. Duplicates are safe.
+
+**NRR 04 itself needs no change** if NRR 06 orchestrates as above. If Maia prefers NRR 04 to post back itself, add a final HTTP module to NRR 04 that signs and posts step 2 above. NRR 04 must then also receive `inbound_message_id` and `message_key` (pass them through). The dashboard's existing manual "Analyse" path still works for anything left waiting.
+
+## Registering client mailboxes and forwarding addresses
+
+1. **One-off setup:**
+   - Create the central capture mailbox, e.g. `replies@capture.<nexai domain>`, which must support plus-addressing.
+   - Set `NRR_REPLY_CAPTURE_ADDRESS` to it on the Vercel deployment.
+   - Connect it to NRR 06.
+2. **Per client** (owner/admin): open the client → **Campaign reply mailboxes** → **Add mailbox**. Enter a label and the client's reply address, e.g. `replies@clientdomain.co.uk`.
+3. NRR generates a **secret forwarding address**, `replies+<32-hex token>@capture…`. Only owners/admins see it. Copy it.
+4. **With the client's written permission,** set up a forwarding rule on their mailbox that **keeps** the original and forwards a copy to that address. Use a forward that keeps the original To header, such as Google Workspace or Microsoft 365 forwarding rules.
+5. **Per campaign:** Campaign Studio shows the campaign's **Reply reference** (`NRR-…`). Include it in the email, for example in the footer, and use the client's mailbox as the Reply-To. Brevo and NRR 03 are not changed by this work; adding the reference and Reply-To is done when the email is prepared.
+6. **Manage:**
+   - **Pause** stores nothing while paused;
+   - **Resume**;
+   - **New address** retires the old token immediately, after which the client updates their rule;
+   - **Retire** routes anything later forwarded to it to the unmatched queue.
+   - One live registration is allowed per mailbox address.
+
+## Activation (owner approval needed; not done)
+
+1. **Backup:** take a fresh backup and apply `20261210120000_nrr_reply_routing.sql`. This applies the migration only; capture stays off.
+2. **Vercel environment variables (Preview first):**
+   - `NRR_INBOUND_SIGNING_SECRET` and `NRR_INBOUND_DB_SECRET`: 64+ random hex characters each. Share only the signing secret with Make.com.
+   - `NRR_REPLY_CAPTURE_ADDRESS`.
+3. **Database:** run `scripts/db/activate-reply-tracking.sql` in the Supabase SQL editor, with the SHA-256 of the DB secret. It stores the hash, enables capture and grants the three functions to the server's key.
+4. **Turn on:** set `NRR_INBOUND_REPLIES_ENABLED=true` and redeploy the Preview.
+5. **Test:** register a test mailbox for the fictional client and test with your own inboxes.
+
+**To switch off:** set `NRR_INBOUND_REPLIES_ENABLED` to anything other than `true` (the endpoints then return 404), and/or run `update nrr_private.inbound_reply_config set enabled = false;`.
+
+## Retention and privacy
+
+- **Captured message text** is purged after `retention_days` (30 by default). The lead keeps the reply text in `nrr_replies`.
+- **Logs** contain outcome codes only.
+- **Client isolation:**
+  - Captured messages, mailboxes and leads are visible only to staff with access to that client.
+  - Unmatched messages are visible to owners/admins only.
+  - Client deletion removes mailboxes and captured replies too.
+
+## Tests
+
+- **SQL (`scripts/db/nrr-reply-routing-test.sql`, 29 checks):**
+  - reply references (automatic, immutable);
+  - mailbox registration (owner/admin only, unique address, per-client visibility);
+  - closed by default, and the secret plus enabling;
+  - correct routing; another client's reference ignored; no cross-client customer match; subject matching within the client;
+  - unknown, retired and recipient-mismatched messages left unmatched; paused stores nothing; rotation;
+  - Message-ID duplicates; the retry list;
+  - classification needs the ID plus the key; unsafe or invalid results refused; one lead per message; unmatched messages refused;
+  - an unsubscribe is flagged without automatic suppression;
+  - no cross-client visibility; client deletion with mailboxes.
+  - The Phase 4 suite was updated to the new routing (40 checks).
+- **App:**
+  - `tests/reply-tracking.test.ts`: signatures, replay and disabled state for all endpoints; routing extraction; ignoring client names and IDs; duplicates; paused; validation; mapping of every refusal; retry and failure recovery.
+  - `tests/reply-mailboxes.test.tsx`: actions and the card.
+  - `tests/phase4-proxy.test.ts`: the new endpoints are reachable only when enabled.

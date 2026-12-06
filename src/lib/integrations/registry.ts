@@ -87,7 +87,16 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
   },
   {
     id: "nrr-06",
-    name: "NRR 06 – Brevo Clean-up",
+    name: "NRR 06 – Reply Capture & Routing",
+    provider: "Make.com",
+    purpose: "Receives the copy of each campaign reply forwarded from a client's registered mailbox and stores it in NRR; NRR 04 then classifies it.",
+    milestone: "Reply tracking",
+    status: "not_connected",
+    notes: "The dashboard side is built (signed /api/inbound endpoints, mailbox routing). The Make.com scenario is still to be created, and capture needs owner activation.",
+  },
+  {
+    id: "nrr-07",
+    name: "NRR 07 – Brevo Clean-up",
     provider: "Make.com",
     purpose: "Optional: after a client is deleted, removes the Brevo lists and unsent drafts NRR created for it. Never deletes contacts.",
     milestone: "Client deletion",

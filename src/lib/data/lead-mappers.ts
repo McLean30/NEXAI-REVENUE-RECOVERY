@@ -51,12 +51,15 @@ export type InboundCampaignMatch = "reference" | "subject" | "none" | "ambiguous
 export interface InboundRow {
   id: string; client_id: string | null; received_at: string; subject: string | null; excerpt: string | null; redactions: number;
   contact_id: string | null; campaign_id: string | null; contact_match: string; campaign_match: string; status: string; purge_after: string;
+  /** Reply tracking: why a message couldn't be routed (absent before that database update). */
+  routing_warning?: string | null;
 }
 
 export interface InboundItem {
   id: string; clientId: string | null; receivedAt: string; subject: string | null; excerpt: string | null; redactions: number;
   contactId: string | null; campaignId: string | null; contactMatch: InboundMatch; campaignMatch: InboundCampaignMatch;
   status: "pending_review" | "unmatched"; purgeAfter: string;
+  routingWarning?: string | null;
 }
 
 export function inboundFromRow(r: InboundRow): InboundItem {
@@ -66,5 +69,6 @@ export function inboundFromRow(r: InboundRow): InboundItem {
     contactMatch: (["sender_email", "none", "ambiguous"].includes(r.contact_match) ? r.contact_match : "none") as InboundMatch,
     campaignMatch: (["reference", "subject", "none", "ambiguous"].includes(r.campaign_match) ? r.campaign_match : "none") as InboundCampaignMatch,
     status: r.status === "unmatched" ? "unmatched" : "pending_review", purgeAfter: r.purge_after,
+    routingWarning: r.routing_warning ?? null,
   };
 }

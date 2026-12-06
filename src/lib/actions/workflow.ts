@@ -266,6 +266,24 @@ export async function dismissInboundAction(inboundId: unknown, reason: unknown):
   return data?.length ? { ok: true, data: undefined } : fail("not_found", "The message wasn't found.");
 }
 
+/**
+ * Owner/admin: assign a captured reply that couldn't be routed (unknown or
+ * retired mailbox, wrong recipient) to a client after checking it. It then
+ * waits for analysis like any other captured reply. Nothing is sent.
+ */
+export async function assignInboundAction(inboundId: unknown, clientId: unknown): Promise<WorkflowResult> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  const parsed = z.object({ inboundId: id, clientId: id }).safeParse({ inboundId, clientId });
+  if (!parsed.success) return fail("invalid", "Invalid request.");
+  const supabase = await db();
+  // The database allows this only for an owner/admin and only while the message has no client.
+  const { data, error } = await supabase.from("nrr_inbound_messages").update({ client_id: parsed.data.clientId })
+    .eq("id", parsed.data.inboundId).is("client_id", null).select("id");
+  if (error) return dbFail(error, "The message couldn't be assigned.");
+  return data?.length ? { ok: true, data: undefined } : fail("not_found", "The message wasn't found or is already assigned.");
+}
+
 /* ------------------------------------------------------------------ revenue */
 
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);

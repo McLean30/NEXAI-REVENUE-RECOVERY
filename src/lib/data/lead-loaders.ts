@@ -57,9 +57,11 @@ export async function loadLeadContacts(db: Db, contactIds: string[]): Promise<Ma
 
 /** Captured replies waiting for a person, or null if inbound capture isn't installed. */
 export async function loadInbound(db: Db): Promise<InboundItem[] | null> {
-  const { data, error } = await db.from("nrr_inbound_messages")
-    .select("id, client_id, received_at, subject, excerpt, redactions, contact_id, campaign_id, contact_match, campaign_match, status, purge_after")
-    .in("status", ["pending_review", "unmatched"]).order("received_at", { ascending: false }).limit(100);
+  const cols = "id, client_id, received_at, subject, excerpt, redactions, contact_id, campaign_id, contact_match, campaign_match, status, purge_after";
+  const query = (c: string) => db.from("nrr_inbound_messages").select(c).in("status", ["pending_review", "unmatched"]).order("received_at", { ascending: false }).limit(100);
+  let { data, error } = await query(`${cols}, routing_warning`);
+  // Before the reply-tracking update the routing column doesn't exist yet.
+  if (error && ["42703", "PGRST204"].includes(error.code)) ({ data, error } = await query(cols));
   if (error) return null;
   return ((data ?? []) as InboundRow[]).map(inboundFromRow);
 }

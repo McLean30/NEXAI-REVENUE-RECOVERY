@@ -1,6 +1,6 @@
 import "server-only";
 /**
- * NRR 06 – Brevo Clean-up (server only, optional).
+ * NRR 07 – Brevo Clean-up (server only, optional).
  *
  * After a client has been permanently deleted from NRR, the owner may ask a
  * Make.com scenario to remove the Brevo assets NRR created for that client:
@@ -10,20 +10,20 @@ import "server-only";
  *
  * Results are reported per item exactly as Make.com confirms them; anything it
  * doesn't confirm is shown as unconfirmed, to be checked in Brevo by hand.
- * Unset MAKE_NRR06_WEBHOOK_URL = manual clean-up only.
- * Contract: docs/nrr06-brevo-cleanup-contract.md.
+ * Unset MAKE_NRR07_WEBHOOK_URL = manual clean-up only.
+ * Contract: docs/nrr07-brevo-cleanup-contract.md.
  */
 
 import { callMakeWebhook, getMakeWebhookUrl, MAKE_TIMEOUT_MS, type MakeCallResult, type ParseOutcome } from "./make-webhook";
 
-export const NRR06_ENV = "MAKE_NRR06_WEBHOOK_URL";
-export const getNrr06WebhookUrl = (env: Record<string, string | undefined> = process.env) => getMakeWebhookUrl(NRR06_ENV, env);
+export const NRR07_ENV = "MAKE_NRR07_WEBHOOK_URL";
+export const getNrr07WebhookUrl = (env: Record<string, string | undefined> = process.env) => getMakeWebhookUrl(NRR07_ENV, env);
 
 export type CleanupOutcome = "deleted" | "not_found" | "skipped" | "failed";
 export interface CleanupItemResult { type: "list" | "draft_campaign"; id: string; outcome: CleanupOutcome; detail: string | null }
 
-export interface Nrr06Body {
-  contract: "nrr06.brevo_cleanup.v1";
+export interface Nrr07Body {
+  contract: "nrr07.brevo_cleanup.v1";
   cleanup_id: string;
   folder_name: string;
   lists: { list_id: string }[];
@@ -34,9 +34,9 @@ export interface Nrr06Body {
   delete_folder_only_if_empty: true;
 }
 
-export function buildNrr06Body(p: { cleanupId: string; folderName: string; listIds: string[]; draftIds: string[] }): Nrr06Body {
+export function buildNrr07Body(p: { cleanupId: string; folderName: string; listIds: string[]; draftIds: string[] }): Nrr07Body {
   return {
-    contract: "nrr06.brevo_cleanup.v1",
+    contract: "nrr07.brevo_cleanup.v1",
     cleanup_id: p.cleanupId,
     folder_name: p.folderName,
     lists: p.listIds.map((list_id) => ({ list_id })),
@@ -49,7 +49,7 @@ export function buildNrr06Body(p: { cleanupId: string; folderName: string; listI
 
 const OUTCOMES: CleanupOutcome[] = ["deleted", "not_found", "skipped", "failed"];
 
-export function parseNrr06Response(text: string, cleanupId: string): ParseOutcome<CleanupItemResult[]> {
+export function parseNrr07Response(text: string, cleanupId: string): ParseOutcome<CleanupItemResult[]> {
   if (!text.trim()) return { ok: false, code: "empty_response" };
   let j: unknown;
   try { j = JSON.parse(text); } catch { return { ok: false, code: "invalid_json" }; }
@@ -70,11 +70,11 @@ export function parseNrr06Response(text: string, cleanupId: string): ParseOutcom
   return { ok: true, value: results };
 }
 
-export async function callNrr06(body: Nrr06Body, opts: { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch } = {}): Promise<MakeCallResult<CleanupItemResult[]>> {
-  const url = getNrr06WebhookUrl(opts.env);
+export async function callNrr07(body: Nrr07Body, opts: { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch } = {}): Promise<MakeCallResult<CleanupItemResult[]>> {
+  const url = getNrr07WebhookUrl(opts.env);
   if (!url) return { ok: false, code: "not_configured", durationMs: 0 };
   return callMakeWebhook(body, {
     url, env: opts.env, fetchImpl: opts.fetchImpl, timeoutMs: MAKE_TIMEOUT_MS,
-    parse: (t) => parseNrr06Response(t, body.cleanup_id),
+    parse: (t) => parseNrr07Response(t, body.cleanup_id),
   });
 }

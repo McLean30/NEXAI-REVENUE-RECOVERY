@@ -7,7 +7,7 @@ import { IS_LIVE_MODE } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/data/supabase-clients";
 import { isMissingSchema } from "@/lib/data/segments";
-import { buildNrr06Body, callNrr06, getNrr06WebhookUrl } from "@/lib/integrations/nrr06-brevo-cleanup";
+import { buildNrr07Body, callNrr07, getNrr07WebhookUrl } from "@/lib/integrations/nrr07-brevo-cleanup";
 import {
   brevoAssetsFrom, brevoItemReports, summaryFromRpc, type ClientDeletionReport, type ClientDeletionSummary,
 } from "@/lib/clients/deletion";
@@ -18,7 +18,7 @@ import {
  *  2. Deletion runs in ONE database transaction (nrr_delete_client): either
  *     every record of that client is removed or nothing changes. The database
  *     re-checks the role and the typed business name.
- *  3. Only after that succeeds, and only if the owner asked and NRR 06 is
+ *  3. Only after that succeeds, and only if the owner asked and NRR 07 is
  *     configured, Make.com is asked to remove the NRR-created Brevo lists and
  *     unsent drafts. Each Brevo item is reported exactly as Make.com confirms it.
  */
@@ -55,7 +55,7 @@ export async function getClientDeletionSummaryAction(clientId: unknown): Promise
   const supabase = (await createSupabaseServerClient()) as Db;
   const { data, error } = await supabase.rpc("nrr_client_deletion_summary", { p_client_id: clientId });
   if (error) return dbFail(error, "Couldn't load what would be deleted. Nothing was changed.");
-  const summary = summaryFromRpc(data, getNrr06WebhookUrl() !== null);
+  const summary = summaryFromRpc(data, getNrr07WebhookUrl() !== null);
   if (!summary) return fail("not_found", "This client no longer exists. It may already have been deleted.");
   return { ok: true, data: summary };
 }
@@ -85,10 +85,10 @@ export async function deleteClientAction(input: unknown): Promise<DeletionAction
   const deleted = Object.fromEntries(Object.entries((result.counts ?? {}) as Record<string, unknown>).map(([k, v]) => [k, Number(v) || 0]));
   const hasBrevo = assets.lists.length + assets.drafts.length > 0;
 
-  let cleanup: ClientDeletionReport["brevo"]["cleanup"] = !hasBrevo ? "none_needed" : !cleanupBrevo ? "not_requested" : getNrr06WebhookUrl() ? "requested" : "not_configured";
+  let cleanup: ClientDeletionReport["brevo"]["cleanup"] = !hasBrevo ? "none_needed" : !cleanupBrevo ? "not_requested" : getNrr07WebhookUrl() ? "requested" : "not_configured";
   let confirmed: Parameters<typeof brevoItemReports>[1] = null;
   if (cleanup === "requested") {
-    const call = await callNrr06(buildNrr06Body({
+    const call = await callNrr07(buildNrr07Body({
       cleanupId: crypto.randomUUID(), folderName: assets.folderName,
       listIds: assets.lists.map((l) => l.listId), draftIds: assets.drafts.map((d) => d.brevoCampaignId),
     }));

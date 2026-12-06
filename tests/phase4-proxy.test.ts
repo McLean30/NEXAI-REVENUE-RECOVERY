@@ -35,4 +35,13 @@ describe("proxy: inbound reply route", () => {
     expect((await proxy(post("/api/nrr04/analyse-reply"))).status).toBe(401);
     expect((await proxy(new NextRequest("https://app.test/api/inbound/reply"))).status).toBe(401);
   });
+
+  it("passes the reply-tracking endpoints (classification, retry list) the same way, and nothing else under /api/inbound", async () => {
+    vi.stubEnv("NRR_INBOUND_REPLIES_ENABLED", "");
+    for (const p of ["/api/inbound/classification", "/api/inbound/pending"]) expect((await proxy(post(p))).status).toBe(401);
+    vi.stubEnv("NRR_INBOUND_REPLIES_ENABLED", "true");
+    for (const p of ["/api/inbound/classification", "/api/inbound/pending"]) expect((await proxy(post(p))).status).toBe(200);
+    expect((await proxy(post("/api/inbound/other"))).status).toBe(401);
+    expect((await proxy(new NextRequest("https://app.test/api/inbound/pending"))).status).toBe(401);
+  });
 });

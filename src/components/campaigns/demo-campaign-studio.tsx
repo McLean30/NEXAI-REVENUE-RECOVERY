@@ -25,6 +25,7 @@ import { formatDateTime } from "@/lib/format";
 import type { DatabaseFacts, SegmentFacts } from "@/lib/campaigns/preparation";
 import { BrevoPreparation } from "./brevo-preparation";
 import { BrevoDraftCreation } from "./brevo-draft";
+import { replyReference } from "@/lib/replies/mailboxes";
 import { EmailText } from "./email-text";
 import { cn } from "@/lib/utils";
 
@@ -311,6 +312,12 @@ function DraftEditor({ draft, backend, onDiscarded, nav }: { draft: DemoCampaign
             {live && !draft.segmentId && <span className="block text-xs text-muted">Text only: this older draft isn&rsquo;t linked to a segment, so it has no audience</span>}
             {draft.targetSegmentSource === "nrr01" && <span className="block text-xs text-muted">From the NRR 01 analysis (NRR 02 didn&rsquo;t name one)</span>}
           </Item>
+          {live && replyReference(draft.replyRef) && (
+            <Item label="Reply reference" full>
+              <span className="font-mono text-sm" data-testid="reply-reference">{replyReference(draft.replyRef)}</span>
+              <span className="block text-xs text-muted">Include it in the email (for example in the footer) so replies are tracked to this campaign. It only works within this client.</span>
+            </Item>
+          )}
           {draft.campaignStrategy && <Item label="Campaign strategy" full><span className="whitespace-pre-wrap">{draft.campaignStrategy}</span></Item>}
           <Item label="Campaign goal">{draft.campaignGoal}</Item>
           <Item label="Date created"><span className="inline-flex items-center gap-1.5"><CalendarDays className="size-3.5 text-muted" aria-hidden />{formatDateTime(draft.createdAt)}</span></Item>
