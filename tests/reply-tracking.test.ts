@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  campaignRefFrom, handleInboundClassification, handleInboundPending, handleInboundReply, messageKey, recipientAddresses, routeTokenFrom, signInbound,
+  campaignRefFrom, normaliseMessageId, handleInboundClassification, handleInboundPending, handleInboundReply, messageKey, recipientAddresses, routeTokenFrom, signInbound,
 } from "@/lib/inbound/handler";
 import { forwardingAddressFor, replyReference } from "@/lib/replies/mailboxes";
 
@@ -92,6 +92,8 @@ describe("authentication (all three endpoints)", () => {
       const { db, rpc } = mockDb({ data: {} });
       expect((await handler(signed(path, body), deps(db, {} as Record<string, string>))).status).toBe(404);
       expect((await handler(signed(path, body), deps(db, { ...ENV, NRR_INBOUND_DB_SECRET: "short" }))).status).toBe(503);
+      // The database secret must never be the one shared with Make.com.
+      expect((await handler(signed(path, body), deps(db, { ...ENV, NRR_INBOUND_DB_SECRET: SIGNING }))).status).toBe(503);
       expect(rpc).not.toHaveBeenCalled();
     }
   });
@@ -223,5 +225,20 @@ describe("POST /api/inbound/pending (retry after failures)", () => {
     const again = await (await handleInboundClassification(signed("/api/inbound/classification", { inbound_message_id: item.inbound_message_id, message_key: item.message_key, analysis }), deps(db))).json();
     expect(first).toMatchObject({ status: "saved", reply_id: "r1" });
     expect(again).toEqual({ ok: true, status: "duplicate", reply_id: "r1" });
+  });
+});
+
+describe("message identifiers", () => {
+  it("the same Message-ID with or without angle brackets, spacing or case gives one key", () => {
+    expect(normaliseMessageId("  <Reply-1@Mail.Example.test>  ")).toBe("reply-1@mail.example.test");
+    expect(messageKey("make-gmail", "reply-1@mail.example.test")).toBe(KEY);
+    expect(messageKey("make-gmail", " < REPLY-1@mail.example.test > ")).toBe(KEY);
+    expect(messageKey("make-imap", "<reply-1@mail.example.test>")).not.toBe(KEY);
+  });
+  it("capture deduplicates on the normalised Message-ID", async () => {
+    const { db, rpc } = mockDb({ data: { status: "captured", id: MSG_ID, message_key: KEY } });
+    const body = { provider: "make-gmail", message_id: "reply-1@mail.example.test", received_at: "2026-12-06T11:58:00Z", from: "a@b.test", subject: "Re: hi", text: "Yes please" };
+    expect((await handleInboundReply(signed("/api/inbound/reply", body), deps(db))).status).toBe(200);
+    expect((rpc.mock.calls[0] as unknown as [string, { p_message: { message_key: string } }])[1].p_message.message_key).toBe(KEY);
   });
 });

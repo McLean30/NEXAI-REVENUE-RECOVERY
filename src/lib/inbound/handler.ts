@@ -68,8 +68,17 @@ export function verifyInboundSignature(secret: string, timestamp: string | null,
   return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
+/**
+ * The Message-ID as it is compared: trimmed, lower-cased, without the angle
+ * brackets some mail modules keep and others strip ("<a@b>" and "a@b" are the
+ * same message), so a retry through a different Make module still deduplicates.
+ */
+export function normaliseMessageId(messageId: string): string {
+  return messageId.trim().replace(/^<\s*/, "").replace(/\s*>$/, "").trim().toLowerCase();
+}
+
 export function messageKey(provider: string, messageId: string): string {
-  return createHash("sha256").update(`${provider}\n${messageId.trim().toLowerCase()}`).digest("hex");
+  return createHash("sha256").update(`${provider}\n${normaliseMessageId(messageId)}`).digest("hex");
 }
 
 const str = (v: unknown, max: number): string | null => (typeof v === "string" && v.length <= max ? v : null);
@@ -140,7 +149,10 @@ async function authenticate(req: Request, deps: InboundDeps): Promise<Authed | R
   if (!inboundEnabled(env)) return reply(404, "disabled");
   const signingSecret = env.NRR_INBOUND_SIGNING_SECRET ?? "";
   const dbSecret = env.NRR_INBOUND_DB_SECRET ?? "";
-  if (signingSecret.length < 32 || dbSecret.length < 32 || (!deps.db && (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY))) return reply(503, "not_configured");
+  // The signing secret is shared with Make.com; the database secret must stay on
+  // the server only, so the two must differ (otherwise holding Make's copy would
+  // allow calling the database functions directly, skipping these checks).
+  if (signingSecret.length < 32 || dbSecret.length < 32 || signingSecret === dbSecret || (!deps.db && (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY))) return reply(503, "not_configured");
 
   const length = Number(req.headers.get("content-length") ?? "0");
   if (length > MAX_BODY_BYTES) return reply(413, "too_large");
@@ -184,7 +196,7 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   if (a instanceof Response) return a;
   const { body, env, db, dbSecret } = a;
   const provider = str(body.provider, 40)?.toLowerCase() ?? "";
-  const messageId = str(body.message_id, 998)?.trim() ?? "";
+  const messageId = normaliseMessageId(str(body.message_id, 998) ?? "");
   const receivedMs = typeof body.received_at === "string" ? Date.parse(body.received_at) : NaN;
   // "Name <alex@example.com>" -> "alex@example.com" (only the address is used, and only for matching).
   const fromRaw = str(body.from, 320)?.trim().toLowerCase() ?? "";

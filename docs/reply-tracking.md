@@ -53,7 +53,7 @@ Nothing is duplicated. The Phase 4 reply system is reused and extended:
    A **paused** mailbox stores nothing; its messages return `mailbox_paused`.
 
 **Deduplication:**
-- **Captures:** `sha256(provider + "\n" + lower(Message-ID))` is unique. A repeat returns `duplicate` with the original ID, and with its `analysis_input` while it is still waiting.
+- **Captures:** `sha256(provider + "\n" + normalised Message-ID)` is unique. The Message-ID is trimmed, lower-cased and stripped of its surrounding `<` `>`, so `<a@b>` and `a@b` are the same message. `provider` must be the **same constant** in every scenario that posts the same mailbox (the live scenario and any recovery run), or the copies won't deduplicate. The key is global, not per client. A repeat returns `duplicate` with the original ID, and with its `analysis_input` while it is still waiting.
 - **Classifications:** exactly one lead per message. A repeat returns `duplicate` with the existing `reply_id`.
 
 ## Authentication (all three endpoints)
@@ -65,7 +65,8 @@ Nothing is duplicated. The Phase 4 reply system is reused and extended:
 | `x-nrr-timestamp` | Unix time in seconds; must be within **±300 s** of the server time |
 | `x-nrr-signature` | `v1=` + hex **HMAC-SHA256** of `"<timestamp>.<raw request body>"`, keyed with `NRR_INBOUND_SIGNING_SECRET` |
 | Body | at most 256 KB; the signature covers the **exact bytes** sent |
-| Database | the server also presents `NRR_INBOUND_DB_SECRET`, whose SHA-256 is stored in the database; capture must be enabled there |
+| Database | the server also presents `NRR_INBOUND_DB_SECRET`, whose SHA-256 is stored in the database; capture must be enabled there. It is **never given to Make.com** and must differ from the signing secret (otherwise **503** `not_configured`) |
+| Vercel Preview | if Deployment Protection is on for Preview, Vercel answers **401** before the app runs; Make would need Vercel's "Protection Bypass for Automation" header `x-vercel-protection-bypass` (a Vercel setting; not changed) |
 
 **In Make.com:**
 1. Build the body once with **Create JSON**.
@@ -81,7 +82,7 @@ Nothing is duplicated. The Phase 4 reply system is reused and extended:
 - `404 disabled`;
 - `413 too_large`;
 - `400 bad_request`;
-- `503 not_configured`: server secrets are missing;
+- `503 not_configured`: server secrets are missing, shorter than 32 characters, or identical;
 - `503 refused_by_database`: capture is disabled, or the secret doesn't match;
 - `500 error`.
 
@@ -111,7 +112,7 @@ Nothing is duplicated. The Phase 4 reply system is reused and extended:
 ```
 
 **Fields:**
-- **Required:** `provider` (`[a-z0-9_-]`, at most 40 characters), `message_id` (the Message-ID header), `received_at` (ISO 8601), and `text` or `html`.
+- **Required:** `provider` (`[a-z0-9_-]`, at most 40 characters), `message_id` (the Message-ID header, with or without `<>`), `received_at` (ISO 8601), and `text` or `html`.
 - **Recipients:** send the original **To, Cc and Delivered-To / X-Original-To** values. The route token is read from the capture address there; set `NRR_REPLY_CAPTURE_ADDRESS` on the server. The client's registered mailbox must appear there too.
 - **Full text:** send the **full** text, including the quoted original. NRR finds the `NRR-…` reference in it, then keeps only the customer's new words.
 - **Auto-replies and bounces** are ignored, and nothing is stored.
