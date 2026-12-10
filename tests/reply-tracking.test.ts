@@ -282,3 +282,18 @@ describe("route token from a Microsoft 365 redirected copy", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 });
+
+describe("campaign Reply-To straight to the capture inbox (client mailbox = capture inbox)", () => {
+  const env = { NRR_REPLY_CAPTURE_ADDRESS: "info@nexai-digital.test" };
+  const tok = "0123456789abcdef0123456789abcdef";
+  it("info+<token>-nrr-<ref>@ gives both the route token and the campaign reference", () => {
+    const body = { recipients: [`Nexai <info+${tok}-nrr-a1b2c3d4e5f6@nexai-digital.test>`] };
+    expect(routeTokenFrom(body, env)).toBe(tok);
+    expect(campaignRefFrom(body, [recipientAddresses(body).join(" ")])).toBe("a1b2c3d4e5f6");
+  });
+  it("rejects malformed combinations and other domains", () => {
+    for (const r of [`info+${tok}-nrr-xyz@nexai-digital.test`, `info+${tok}-other@nexai-digital.test`, `info+${tok}-nrr-a1b2c3d4e5f6@evil.test`, `info+nrr-a1b2c3d4e5f6@nexai-digital.test`]) {
+      expect(routeTokenFrom({ recipients: [r] }, env)).toBeNull();
+    }
+  });
+});

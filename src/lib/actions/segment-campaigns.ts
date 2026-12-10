@@ -13,6 +13,7 @@ import {
   type AudienceRecord, type AudienceRow, type BrevoSyncRecord, type CampaignAudience, type CampaignAudienceState,
 } from "@/lib/segmentation/audience";
 import { buildNrr05Body, callNrr05, getNrr05WebhookUrl, MAX_SYNC_RECIPIENTS } from "@/lib/integrations/nrr05-audience-sync";
+import { audienceFingerprint } from "@/lib/campaigns/delivery";
 
 /*
  * Phase 6 server actions for segment campaigns (LIVE mode only):
@@ -149,7 +150,7 @@ const reviewSchema = z.object({ campaignId: uuid, skipCampaignIds: z.array(uuid)
  * address, optionally without people in the chosen overlapping campaigns.
  */
 async function reviewedRecipients(input: unknown, verb: string): Promise<
-  | { ok: true; supabase: Db; loaded: LoadedAudience; recipients: AudienceRow[]; skipped: number; campaignId: string }
+  | { ok: true; supabase: Db; loaded: LoadedAudience; recipients: AudienceRow[]; skipped: number; skipIds: string[]; campaignId: string }
   | { ok: false; code: string; message: string }
 > {
   const auth = await authorise("owner");
@@ -170,7 +171,7 @@ async function reviewedRecipients(input: unknown, verb: string): Promise<
   if (kind.kind === "mixed") {
     return fail("mixed_audience", `This audience mixes ${kind.tests} controlled test inbox${kind.tests === 1 ? "" : "es"} with ${kind.customers} real customer${kind.customers === 1 ? "" : "s"}. Test inboxes are for test campaigns only: change one group's marketing status first. Nothing was ${verb === "sync" ? "synced" : "exported"}.`);
   }
-  return { ok: true, supabase, loaded, recipients, skipped: parsed.data.skipCampaignIds.length, campaignId: parsed.data.campaignId };
+  return { ok: true, supabase, loaded, recipients, skipped: parsed.data.skipCampaignIds.length, skipIds: [...parsed.data.skipCampaignIds], campaignId: parsed.data.campaignId };
 }
 
 /**
@@ -228,6 +229,8 @@ export async function syncCampaignAudienceAction(input: unknown): Promise<Campai
     recipients: r.recipients.length, segment_total: view.total, eligible_now: view.eligible,
     left_out_overlap: Math.max(0, view.eligible - r.recipients.length), skipped_campaigns: r.skipped,
     contacts_received: result.data.contactsReceived,
+    recipients_sha256: audienceFingerprint(r.recipients),
+    skip_campaign_ids: r.skipIds.slice(0, 50),
   };
   // Record only if nobody else recorded a different list for this campaign meanwhile.
   let update = r.supabase.from("nrr_campaigns").update({ audience: writeAudienceState({ ...state, brevoSync: record }) }).eq("id", r.campaignId);

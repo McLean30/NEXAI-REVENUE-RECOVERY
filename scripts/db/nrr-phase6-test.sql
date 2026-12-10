@@ -172,6 +172,11 @@ begin
   if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[audience counted as edit]'; end if;
 
   -- 14b. NRR 05: a synced campaign is flagged in overlaps, and a Brevo list can belong to one campaign only.
+  -- (Since the campaign delivery update, only an owner/admin can record a Brevo list: the app's sync is owner/admin only.)
+  begin update public.nrr_campaigns set audience = '{"brevo_sync":{"list_id":100}}' where id = camp_soft; ok := false;
+  exception when insufficient_privilege then ok := true; end;
+  if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[operator records brevo list]'; end if;
+  execute 'reset role';   -- the owner's sync (table owner here; RLS is not what this step tests)
   update public.nrr_campaigns set audience = '{"brevo_sync":{"list_id":101,"list_name":"NRR | Soft"}}' where id = camp_soft;
   select count(*) into n from jsonb_array_elements(public.nrr_campaign_audience(camp_web) -> 'overlaps') o
     where (o ->> 'campaign_id')::uuid = camp_soft and (o ->> 'has_synced_audience')::boolean;
@@ -182,6 +187,8 @@ begin
   update public.nrr_campaigns set audience = '{"brevo_sync":{"list_id":102}}' where id = camp_web;
   get diagnostics n = row_count;
   if n = 1 then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[own brevo list]'; end if;
+  perform set_config('request.jwt.claim.sub', u_op::text, true);
+  execute 'set local role authenticated';
 
   -- 15. Recalculating an archived segment is refused.
   update public.nrr_segments set archived_at = now() where id = seg_soft;

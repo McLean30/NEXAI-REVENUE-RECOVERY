@@ -1,0 +1,135 @@
+import "server-only";
+/**
+ * Minimal Brevo API client (server only), used for live campaign delivery:
+ *   - read: verified senders, a campaign (status, sender, Reply-To, lists,
+ *     statistics) and a contact list's size, to check a draft before it is
+ *     approved or sent;
+ *   - write: ONE call, sendNow, made only by the send handler after the owner's
+ *     final approval and an atomic database claim.
+ * BREVO_API_KEY is read here only and never logged, returned or sent anywhere
+ * but api.brevo.com. Nothing here retries a send.
+ */
+
+export const BREVO_API_BASE = "https://api.brevo.com/v3";
+export const BREVO_TIMEOUT_MS = 20_000;
+
+export type BrevoErrorCode = "not_configured" | "unauthorised" | "not_found" | "rejected" | "rate_limited" | "unavailable" | "timeout" | "invalid_response";
+export type BrevoResult<T> =
+  | { ok: true; status: number; data: T }
+  | { ok: false; code: BrevoErrorCode; status: number | null; message: string };
+
+export interface BrevoOptions { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; timeoutMs?: number }
+
+export function brevoApiKey(env: Record<string, string | undefined> = process.env): string | null {
+  const k = env.BREVO_API_KEY?.trim();
+  return k && k.length >= 20 ? k : null;
+}
+
+/** Brevo's own error text, shortened and stripped of anything that looks like an email address or key. */
+function safeMessage(body: unknown, fallback: string): string {
+  const raw = body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "";
+  const clean = raw.replace(/[^\s@]+@[^\s@]+/g, "[address]").replace(/xkeysib-[A-Za-z0-9-]+/g, "[key]").replace(/\s+/g, " ").trim().slice(0, 300);
+  return clean || fallback;
+}
+
+async function call<T>(method: "GET" | "POST", path: string, opts: BrevoOptions, parse: (json: unknown) => T | null): Promise<BrevoResult<T>> {
+  const key = brevoApiKey(opts.env);
+  if (!key) return { ok: false, code: "not_configured", status: null, message: "BREVO_API_KEY isn't configured on the server." };
+  let res: Response;
+  try {
+    res = await (opts.fetchImpl ?? fetch)(`${BREVO_API_BASE}${path}`, {
+      method,
+      headers: { "api-key": key, accept: "application/json", ...(method === "POST" ? { "content-type": "application/json" } : {}) },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? BREVO_TIMEOUT_MS),
+      cache: "no-store",
+      redirect: "error",
+    });
+  } catch (e) {
+    const timeout = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+    return { ok: false, code: timeout ? "timeout" : "unavailable", status: null, message: timeout ? "Brevo didn't answer in time." : "Brevo couldn't be reached." };
+  }
+  const text = await res.text().catch(() => "");
+  let json: unknown = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+  if (res.status >= 200 && res.status < 300) {
+    const data = parse(json);
+    return data === null ? { ok: false, code: "invalid_response", status: res.status, message: "Brevo's answer couldn't be read." } : { ok: true, status: res.status, data };
+  }
+  const code: BrevoErrorCode = res.status === 401 || res.status === 403 ? "unauthorised" : res.status === 404 ? "not_found"
+    : res.status === 429 ? "rate_limited" : res.status >= 500 ? "unavailable" : "rejected";
+  return { ok: false, code, status: res.status, message: safeMessage(json, `Brevo answered HTTP ${res.status}.`) };
+}
+
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null);
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+export interface BrevoSender { id: number | null; name: string; email: string; active: boolean }
+
+export function listSenders(opts: BrevoOptions = {}): Promise<BrevoResult<BrevoSender[]>> {
+  return call("GET", "/senders", opts, (j) => {
+    const list = obj(j)?.senders;
+    if (!Array.isArray(list)) return null;
+    return list.flatMap((s) => {
+      const o = obj(s);
+      const email = str(o?.email)?.trim().toLowerCase();
+      return o && email ? [{ id: num(o.id), name: str(o.name) ?? "", email, active: o.active === true }] : [];
+    });
+  });
+}
+
+export const BREVO_STATUSES = ["draft", "queued", "in_process", "scheduled", "sent", "suspended", "archive"] as const;
+export type BrevoCampaignStatus = (typeof BREVO_STATUSES)[number];
+
+export interface BrevoStats {
+  sent: number | null; delivered: number | null; uniqueViews: number | null; uniqueClicks: number | null; hardBounces: number | null;
+  softBounces: number | null; unsubscriptions: number | null; complaints: number | null;
+}
+
+export interface BrevoCampaign {
+  id: string; name: string; subject: string; status: BrevoCampaignStatus;
+  senderEmail: string | null; senderName: string | null; replyTo: string | null;
+  listIds: number[]; exclusionListIds: number[]; sentDate: string | null; scheduledAt: string | null; stats: BrevoStats | null;
+}
+
+export function parseBrevoCampaign(j: unknown): BrevoCampaign | null {
+  const o = obj(j);
+  if (!o) return null;
+  const id = num(o.id);
+  const status = str(o.status)?.toLowerCase();
+  if (id === null || !status || !(BREVO_STATUSES as readonly string[]).includes(status)) return null;
+  const sender = obj(o.sender);
+  const rec = obj(o.recipients);
+  const ids = (v: unknown) => (Array.isArray(v) ? v.map(num).filter((n): n is number => n !== null) : []);
+  const g = obj(obj(o.statistics)?.globalStats);
+  const n = (k: string) => (g ? num(g[k]) : null);
+  return {
+    id: String(id), name: str(o.name) ?? "", subject: str(o.subject) ?? "", status: status as BrevoCampaignStatus,
+    senderEmail: str(sender?.email)?.trim().toLowerCase() ?? null, senderName: str(sender?.name), replyTo: str(o.replyTo)?.trim().toLowerCase() ?? null,
+    listIds: ids(rec?.lists), exclusionListIds: ids(rec?.exclusionLists), sentDate: str(o.sentDate), scheduledAt: str(o.scheduledAt),
+    stats: g ? { sent: n("sent"), delivered: n("delivered"), uniqueViews: n("uniqueViews"), uniqueClicks: n("uniqueClicks"), hardBounces: n("hardBounces"),
+      softBounces: n("softBounces"), unsubscriptions: n("unsubscriptions"), complaints: n("complaints") } : null,
+  };
+}
+
+export function getCampaign(campaignId: string, opts: BrevoOptions = {}): Promise<BrevoResult<BrevoCampaign>> {
+  if (!/^\d{1,12}$/.test(campaignId)) return Promise.resolve({ ok: false, code: "rejected", status: null, message: "Invalid Brevo campaign id." });
+  return call("GET", `/emailCampaigns/${campaignId}?statistics=globalStats`, opts, parseBrevoCampaign);
+}
+
+export interface BrevoList { id: number; name: string; totalSubscribers: number | null; totalBlacklisted: number | null }
+
+export function getList(listId: number, opts: BrevoOptions = {}): Promise<BrevoResult<BrevoList>> {
+  if (!Number.isSafeInteger(listId) || listId <= 0) return Promise.resolve({ ok: false, code: "rejected", status: null, message: "Invalid Brevo list id." });
+  return call("GET", `/contacts/lists/${listId}`, opts, (j) => {
+    const o = obj(j);
+    const id = num(o?.id);
+    return o && id !== null ? { id, name: str(o.name) ?? "", totalSubscribers: num(o.totalSubscribers), totalBlacklisted: num(o.totalBlacklisted) } : null;
+  });
+}
+
+/** THE send. Brevo answers 204 when it has accepted the campaign for sending. */
+export function sendCampaignNow(campaignId: string, opts: BrevoOptions = {}): Promise<BrevoResult<true>> {
+  if (!/^\d{1,12}$/.test(campaignId)) return Promise.resolve({ ok: false, code: "rejected", status: null, message: "Invalid Brevo campaign id." });
+  return call("POST", `/emailCampaigns/${campaignId}/sendNow`, opts, () => true);
+}

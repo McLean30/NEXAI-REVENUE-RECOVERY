@@ -208,7 +208,7 @@ describe("POST /api/nrr03/prepare", () => {
 });
 
 describe("Brevo key isolation", () => {
-  it("no application code reads the BREVO_API_KEY value (Settings only checks presence)", () => {
+  it("only the server-only Brevo client reads the BREVO_API_KEY value (Settings only checks presence)", () => {
     const hits: string[] = [];
     const walk = (dir: string) => {
       for (const n of readdirSync(dir)) {
@@ -218,7 +218,12 @@ describe("Brevo key isolation", () => {
       }
     };
     walk("src");
-    expect(hits).toEqual([]);
+    // Live delivery (verify senders/drafts, send an approved campaign) reads it in exactly one server-only module.
+    expect(hits.map((h) => h.replace(/\\/g, "/"))).toEqual(["src/lib/brevo/api.ts"]);
+    const client = readFileSync("src/lib/brevo/api.ts", "utf8");
+    expect(client.startsWith('import "server-only";')).toBe(true);
+    expect(client).toMatch(/BREVO_API_BASE = "https:\/\/api\.brevo\.com\/v3"/);
+    expect(client).not.toMatch(/console\.[a-z]+\([^)]*key/i);
     expect(readFileSync("src/lib/config.ts", "utf8")).toMatch(/has\("BREVO_API_KEY"\)/);
   });
 });

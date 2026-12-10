@@ -29,6 +29,10 @@ export interface BrevoSyncRecord {
   skipped_campaigns: number;
   /** What Make.com reported back, when it did (Brevo imports run in the background). */
   contacts_received: number | null;
+  /** Live delivery: SHA-256 of exactly who was synced (sorted addresses; no address is stored). Absent on older syncs. */
+  recipients_sha256?: string;
+  /** Campaigns whose overlapping members were left out of this sync (ids only), to recompute the same audience. */
+  skip_campaign_ids?: string[];
 }
 
 /** `nrr_campaigns.audience`: the last CSV export and the last Brevo list sync. */

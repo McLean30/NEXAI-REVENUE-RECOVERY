@@ -25,6 +25,7 @@ import { formatDateTime } from "@/lib/format";
 import type { DatabaseFacts, SegmentFacts } from "@/lib/campaigns/preparation";
 import { BrevoPreparation } from "./brevo-preparation";
 import { BrevoDraftCreation } from "./brevo-draft";
+import { LiveCampaignDelivery } from "./live-delivery";
 import { replyReference } from "@/lib/replies/mailboxes";
 import { EmailText } from "./email-text";
 import { cn } from "@/lib/utils";
@@ -433,6 +434,8 @@ function DraftEditor({ draft, backend, onDiscarded, nav }: { draft: DemoCampaign
       />
 
       <BrevoDraftCreation draft={draft} editing={editing} dirty={dirty} segments={segments} database={database} />
+
+      {live && <LiveCampaignDelivery campaignId={draft.id} editing={editing} dirty={dirty} />}
 
       <p className="text-xs text-muted">
         {live

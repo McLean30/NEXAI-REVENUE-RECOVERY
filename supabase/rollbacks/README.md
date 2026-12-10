@@ -4,6 +4,8 @@ Manual rollbacks for the live-mode migrations. They are **not** migrations: the
 Supabase CLI never runs this folder. Run one only after deciding to undo a
 migration, in the Supabase SQL Editor, in this order:
 
+000000000. `20261211120000_nrr_campaign_delivery.rollback.sql` (live campaign delivery; run first. Refuses while any
+   live draft, approval or send is recorded, so a real send's history is never silently lost.)
 00000000. `20261210120000_nrr_reply_routing.rollback.sql` (reply tracking; run first. Captured
    messages and leads are kept; mailbox registrations and campaign reply references are removed.)
 0000000. `20261209120000_nrr_simple_eligibility.rollback.sql` (simple eligibility.

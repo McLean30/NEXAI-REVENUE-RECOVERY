@@ -125,7 +125,8 @@ export function routeTokenFrom(body: Record<string, unknown>, env: Record<string
   if (at < 1) return null;
   const local = capture.slice(0, at).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const domain = capture.slice(at + 1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?:^|[<\\s,;":])${local}\\+([0-9a-f]{32})@${domain}(?:$|[>\\s,;"])`, "i");
+  // "+<token>" (forwarding address) or "+<token>-nrr-<ref>" (a campaign's Reply-To when the client's mailbox is the capture inbox).
+  const re = new RegExp(`(?:^|[<\\s,;":])${local}\\+([0-9a-f]{32})(?:-nrr-[0-9a-f]{12})?@${domain}(?:$|[>\\s,;"])`, "i");
   const candidates = [
     ...(Array.isArray(body.recipients) ? body.recipients.slice(0, 50) : []),
     ...ENVELOPE_HEADERS.flatMap((h) => (headers[h] ? headers[h].split("\n").slice(0, 20) : [])),
