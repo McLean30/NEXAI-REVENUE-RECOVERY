@@ -283,18 +283,28 @@ Each campaign has a random reply reference, `NRR-<12 hex>`, shown in Campaign St
    - **Retire** routes anything later forwarded to it to the unmatched queue.
    - One live registration is allowed per mailbox address.
 
-## Activation (owner approval needed; not done)
+## Controlled end-to-end test: activation and rollback (owner approval needed; not done)
 
-1. ~~**Backup:** take a fresh backup and apply `20261210120000_nrr_reply_routing.sql`. This applies the migration only; capture stays off.~~ **Done on 6 Dec 2026.**
-2. **Vercel environment variables (Preview first):**
-   - `NRR_INBOUND_SIGNING_SECRET` and `NRR_INBOUND_DB_SECRET`: `randomBytes(32)` each, Sensitive. Neither is given to Make.com.
-   - `NRR_RELAY_API_KEY`: `randomBytes(32)`, Sensitive, Preview. It goes into Make's keychain.
-   - `NRR_REPLY_CAPTURE_ADDRESS`.
-3. **Database:** run `scripts/db/activate-reply-tracking.sql` in the Supabase SQL editor, with the SHA-256 of the DB secret. It stores the hash, enables capture and grants the three functions to the server's key.
-4. **Turn on:** set `NRR_INBOUND_REPLIES_ENABLED=true` and redeploy the Preview.
-5. **Test:** register a test mailbox for the fictional client and test with your own inboxes.
+**Shared database.** Preview and Production use the same Supabase project. Activation turns capture on for the database as a whole, but only the Preview server holds `NRR_INBOUND_DB_SECRET` (Production has no reply-tracking variables), and the machine functions refuse without it. The test uses a separate fictional client, so Nexai Digital's data is never touched. That client is visible in the Production dashboard too while the test runs, and clean-up removes it completely. Rehearse the whole sequence locally with `scripts/db/rehearse-reply-e2e.sh`.
 
-**To switch off:** set `NRR_INBOUND_REPLIES_ENABLED` to anything other than `true` (the endpoints then return 404), and/or run `update nrr_private.inbound_reply_config set enabled = false;`.
+**Done:** the migration was applied on 6 Dec 2026; the Preview variables `NRR_INBOUND_SIGNING_SECRET`, `NRR_INBOUND_DB_SECRET`, `NRR_REPLY_CAPTURE_ADDRESS` and `NRR_RELAY_API_KEY` are set; the relay and gateway were verified (404 `disabled`).
+
+| # | Step | Where | Check |
+|---|---|---|---|
+| 0 | Run `scripts/db/reply-tracking-preflight.sql` (read-only) | Supabase SQL editor | `capture_enabled` false, no hash, no anon access, 0 mailboxes, 0 inbound |
+| 1 | Seed the fictional fixtures: `scripts/db/e2e-reply-test-seed.sql` with two dedicated test inboxes | Supabase SQL editor | Returns the client, the `NRR-` campaign reference and the mailbox route token |
+| 2 | Forward the test reply inbox to `replies+<route token>@<capture domain>` (the client page in Preview shows the address to owners) | Test reply inbox | The forwarding verification email lands in the capture mailbox. Don't process it with NRR 06 |
+| 3 | Activate: `scripts/db/activate-reply-tracking.sql` with the DB secret's SHA-256 | Supabase SQL editor | Check row `t t t t t f` |
+| 4 | Add `NRR_INBOUND_REPLIES_ENABLED=true`, **Preview only, scoped to branch `claude/phase-6-segmentation`**, then redeploy that Preview | Vercel | Relay with a valid key: no longer 404 `disabled` |
+| 5 | **Stage A (no mailbox):** in Make, run NRR 06's relay module once with a hand-built fictional payload (route token, reference, test customer address) | Make, Run once | 200 `captured`, routed to the test client; NRR 04 analysis; 200 `saved`; lead in Replies & Leads (Preview) |
+| 6 | **Stage B (real forwarding):** from the test customer inbox, reply to the test reply inbox with `Ref: NRR-…` (and, separately, to `reply inbox+nrr-<ref>`). Run NRR 06 **once** manually | Test inboxes, Make Run once | The same results; the routing shows `campaign_match: reference`, `customer_match: sender_email` |
+| 7 | Edge cases: send the same message again (duplicate); a reply with no reference (campaign "none", still routed); an "unsubscribe" reply (lead flagged, suppression offered to a human, nothing suppressed); an out-of-office (ignored) | As step 6 | See the expected statuses above |
+| 8 | **Rollback:** remove `NRR_INBOUND_REPLIES_ENABLED` (or set `false`) and redeploy Preview; run `scripts/db/deactivate-reply-tracking.sql`; remove the inbox forwarding rule | Vercel, Supabase, test inbox | Check row `f f f f f`; relay with a valid key: 404 `disabled` |
+| 9 | Clean up: `scripts/db/e2e-reply-test-cleanup.sql` | Supabase SQL editor | `e2e_client` 0; other counts as in step 0 |
+
+NRR 06 stays **inactive** in Make throughout (Run once only). No campaign is sent, and nothing replies to anyone.
+
+**Emergency stop at any point:** step 8, in any order. Either half alone closes capture: without the Vercel flag the endpoints answer 404; without the database activation, every call is refused.
 
 ## Retention and privacy
 
