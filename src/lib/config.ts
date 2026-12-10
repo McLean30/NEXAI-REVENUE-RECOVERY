@@ -93,6 +93,7 @@ export function getServerConfigStatus(): ConfigStatus[] {
     { key: "NRR_INBOUND_REPLIES_ENABLED", label: "Reply tracking endpoints switch (off until approved)", configured: process.env.NRR_INBOUND_REPLIES_ENABLED === "true", serverOnly: true, milestone: "Reply tracking" },
     { key: "NRR_INBOUND_SIGNING_SECRET", label: "Reply tracking request signing secret (shared with Make.com; 32+ characters)", configured: inboundSecretsOk("NRR_INBOUND_SIGNING_SECRET"), serverOnly: true, milestone: "Reply tracking" },
     { key: "NRR_INBOUND_DB_SECRET", label: "Reply tracking database secret (server only; 32+ characters, different from the signing secret)", configured: inboundSecretsOk("NRR_INBOUND_DB_SECRET"), serverOnly: true, milestone: "Reply tracking" },
+    { key: "NRR_RELAY_API_KEY", label: "Make.com relay API key for reply tracking (x-nrr-relay-key; 43+ characters, separate from the secrets above)", configured: (process.env.NRR_RELAY_API_KEY ?? "").length >= 43 && process.env.NRR_RELAY_API_KEY !== process.env.NRR_INBOUND_SIGNING_SECRET && process.env.NRR_RELAY_API_KEY !== process.env.NRR_INBOUND_DB_SECRET, serverOnly: true, milestone: "Reply tracking" },
     { key: "NRR_REPLY_CAPTURE_ADDRESS", label: "Central reply capture mailbox (reply tracking)", configured: has("NRR_REPLY_CAPTURE_ADDRESS"), serverOnly: true, milestone: "Reply tracking" },
     { key: "MAKE_WEBHOOK_API_KEY", label: "Make.com webhook API key (optional; sent as x-make-apikey)", configured: has("MAKE_WEBHOOK_API_KEY"), serverOnly: true, milestone: "Security" },
   ];

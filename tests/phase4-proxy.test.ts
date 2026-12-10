@@ -45,3 +45,24 @@ describe("proxy: inbound reply route", () => {
     expect((await proxy(new NextRequest("https://app.test/api/inbound/pending"))).status).toBe(401);
   });
 });
+
+describe("proxy: Make.com relay routes", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const RELAY = ["/api/inbound/relay/reply", "/api/inbound/relay/classification"];
+
+  it("stay behind the session check until a relay key of the right length is set", async () => {
+    for (const key of ["", "too-short"]) {
+      vi.stubEnv("NRR_RELAY_API_KEY", key);
+      for (const p of RELAY) expect((await proxy(post(p))).status).toBe(401);
+    }
+  });
+  it("then pass only those two POST routes to the route (which checks the key); nothing else opens", async () => {
+    vi.stubEnv("NRR_RELAY_API_KEY", "k".repeat(43));
+    vi.stubEnv("NRR_INBOUND_REPLIES_ENABLED", "");
+    for (const p of RELAY) expect((await proxy(post(p))).status).toBe(200);
+    for (const p of ["/api/inbound/reply", "/api/inbound/pending", "/api/inbound/relay/pending", "/api/inbound/relay", "/api/nrr04/analyse-reply"]) {
+      expect((await proxy(post(p))).status).toBe(401);
+    }
+    expect((await proxy(new NextRequest("https://app.test/api/inbound/relay/reply"))).status).toBe(401);
+  });
+});

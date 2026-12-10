@@ -195,6 +195,22 @@ Nothing is duplicated. The Phase 4 reply system is reused and extended:
 
 The list contains only **routed** messages captured at least `min_age_seconds` ago that have no lead yet.
 
+## Make.com relay (what Make calls)
+
+Make can't hold the HMAC signing secret, so it calls two fixed relay routes with a separate API key. The server checks the key, signs the **exact raw body it received** (never re-serialised) with `NRR_INBOUND_SIGNING_SECRET`, and passes it to the handler above. Everything in sections 1 and 2 (switch, signature and timestamp check, validation, database secret and safeguards, responses) applies unchanged. There is no general-purpose signing route, and the direct routes still require a signature.
+
+| | Value |
+|---|---|
+| Capture | `POST https://<deployment>/api/inbound/relay/reply` with the section 1 body, giving the section 1 responses |
+| Classification | `POST https://<deployment>/api/inbound/relay/classification` with the section 2 body, giving the section 2 responses |
+| Credential | header `x-nrr-relay-key: <NRR_RELAY_API_KEY>`. Only this header is accepted, not `Authorization` and not the query string. The key is `randomBytes(32)` (43 base64url characters), stored in Vercel as Sensitive, and must differ from both server secrets |
+| Content type | `application/json`, body at most 256 KB |
+| Relay-only errors | `401 unauthenticated` (key missing or wrong; checked before the body is read), `413 too_large`, `503 not_configured` (key unset, too short, reused, or signing secret missing) |
+| While capture is off | a correct key gives `404 {"ok":false,"status":"disabled"}` and nothing is read or written. Use this to test the Make connection safely |
+| Vercel Preview protection | if Preview has Vercel Authentication on, also send `x-vercel-protection-bypass: <Protection Bypass for Automation secret>` |
+
+**Make HTTP module:** use **HTTP > Make an API Key Auth request**, with a keychain of type API Key: Key = the relay key, placement = Header, parameter name = `x-nrr-relay-key`. Method POST, body type Raw, content type JSON (application/json), request content = the JSON built by a **Create JSON** module, Parse response = Yes. The key stays in the keychain and never appears in module text or execution logs.
+
 ## What Maia needs to build
 
 **NRR 06 (new scenario):**
@@ -204,14 +220,14 @@ The list contains only **routed** messages captured at least `min_age_seconds` a
    - `message_id`, `received_at`, `from`, `subject`;
    - `recipients`: To, Cc, Delivered-To / X-Original-To;
    - `text` (or `html`), and `headers` (References, In-Reply-To, Auto-Submitted, Precedence).
-3. **Sign** and `POST /api/inbound/reply`.
+3. `POST /api/inbound/relay/reply` with the relay key header (no signing in Make).
 4. **If `needs_analysis`:**
    1. Call **NRR 04's existing webhook** with `analysis_input` as the body. The contract is unchanged: `business_name`, `campaign_name`, `reply_text`, `target_segment`, `test_mode`.
-   2. Sign and `POST /api/inbound/classification` with `inbound_message_id`, `message_key` and NRR 04's JSON as `analysis`.
+   2. `POST /api/inbound/relay/classification` (relay key header) with `inbound_message_id`, `message_key` and NRR 04's JSON as `analysis`.
 5. **On a 5xx or network error,** retry with backoff.
 6. **Never reply to the customer**, forward elsewhere, or send anything.
 
-**Recovery (a small scheduled scenario, e.g. every 15 minutes):** sign `POST /api/inbound/pending`, then for each message call NRR 04 and post the classification. Duplicates are safe.
+**Recovery (a small scheduled scenario, e.g. every 15 minutes):** `POST /api/inbound/pending` still needs a signature, and there is no relay route for it yet. A Duplicate capture response carries `analysis_input` while the message is still waiting, so re-running a capture also recovers it. For the full list, for each message call NRR 04 and post the classification. Duplicates are safe.
 
 **NRR 04 itself needs no change** if NRR 06 orchestrates as above. If Maia prefers NRR 04 to post back itself, add a final HTTP module to NRR 04 that signs and posts step 2 above. NRR 04 must then also receive `inbound_message_id` and `message_key` (pass them through). The dashboard's existing manual "Analyse" path still works for anything left waiting.
 
@@ -271,7 +287,8 @@ Each campaign has a random reply reference, `NRR-<12 hex>`, shown in Campaign St
 
 1. ~~**Backup:** take a fresh backup and apply `20261210120000_nrr_reply_routing.sql`. This applies the migration only; capture stays off.~~ **Done on 6 Dec 2026.**
 2. **Vercel environment variables (Preview first):**
-   - `NRR_INBOUND_SIGNING_SECRET` and `NRR_INBOUND_DB_SECRET`: 64+ random hex characters each. Share only the signing secret with Make.com.
+   - `NRR_INBOUND_SIGNING_SECRET` and `NRR_INBOUND_DB_SECRET`: `randomBytes(32)` each, Sensitive. Neither is given to Make.com.
+   - `NRR_RELAY_API_KEY`: `randomBytes(32)`, Sensitive, Preview. It goes into Make's keychain.
    - `NRR_REPLY_CAPTURE_ADDRESS`.
 3. **Database:** run `scripts/db/activate-reply-tracking.sql` in the Supabase SQL editor, with the SHA-256 of the DB secret. It stores the hash, enables capture and grants the three functions to the server's key.
 4. **Turn on:** set `NRR_INBOUND_REPLIES_ENABLED=true` and redeploy the Preview.

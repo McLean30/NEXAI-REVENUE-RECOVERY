@@ -57,6 +57,14 @@ async function demoProxy(request: NextRequest) {
  */
 /** Machine-to-machine reply tracking endpoints (signed requests, no session). */
 const INBOUND_PATHS = new Set(["/api/inbound/reply", "/api/inbound/classification", "/api/inbound/pending"]);
+/**
+ * Make.com relay (authenticated by the relay API key in the route itself, then
+ * signed and passed to the handlers above). Reachable once the key is set, so
+ * the credential can be tested while capture is still disabled: the handler
+ * then answers 404 "disabled" and nothing is written.
+ */
+const RELAY_PATHS = new Set(["/api/inbound/relay/reply", "/api/inbound/relay/classification"]);
+const relayKeySet = () => (process.env.NRR_RELAY_API_KEY ?? "").length >= 43;
 
 export async function proxy(request: NextRequest) {
   if (IS_DEMO_MODE) return demoProxy(request);
@@ -69,6 +77,11 @@ export async function proxy(request: NextRequest) {
     const res = NextResponse.next({ request });
     res.headers.set("Cache-Control", "private, no-store");
     return res;
+  }
+
+  if (RELAY_PATHS.has(request.nextUrl.pathname) && request.method === "POST" && relayKeySet()) {
+    // No session work for machine requests: the route checks the key itself.
+    return NextResponse.next({ request });
   }
 
   let response = NextResponse.next({ request });
