@@ -7,7 +7,7 @@ import type { ContactStats } from "@/lib/contacts/types";
 import type { DemoCampaignDraft } from "./demo-campaign-store";
 import type { DemoReplyRecord } from "./demo-reply-store";
 import { isUuid } from "./supabase-clients";
-import { loadActivities, loadInbound, loadLeadContacts, withLeadDetails } from "./lead-loaders";
+import { loadActivities, loadInbound, loadLeadContacts, withInboundDetails, withLeadDetails } from "./lead-loaders";
 import type { InboundItem } from "./lead-mappers";
 import type { LeadContact } from "@/lib/replies/lead-types";
 import {
@@ -83,7 +83,7 @@ export interface LeadWorkspaceData {
 /** Replies with their lead actions and linked customers, plus captured replies awaiting analysis. */
 export async function listLeadWorkspace(): Promise<LeadWorkspaceData> {
   const supabase = await db();
-  const base = await listLiveReplies();
+  const base = await withInboundDetails(supabase, await listLiveReplies());
   const [{ replies, activitiesAvailable }, inbound] = await Promise.all([withLeadDetails(supabase, base), loadInbound(supabase)]);
   return { replies, phase4: activitiesAvailable, inbound };
 }

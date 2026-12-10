@@ -305,6 +305,18 @@ Each campaign has a random reply reference, `NRR-<12 hex>`, shown in Campaign St
 
 NRR 06 stays **inactive** in Make throughout (Run once only). No campaign is sent, and nothing replies to anyone.
 
+**Gmail test replies straight to the watched Microsoft 365 inbox (no forwarding).** Seed with `<TEST_REPLY_INBOX>` = `info@nexai-digital.com` and `<TEST_CUSTOMER_INBOXES>` = the test Gmail addresses (they may already be Nexai Digital contacts; those records aren't touched). Each test Gmail account then writes to `info+<route token>@nexai-digital.com`, with `Ref: NRR-<reference>` in the body or the subject. The token is in the visible To header, so no envelope headers are needed. This requires Microsoft 365 plus addressing (on by default; check `Get-OrganizationConfig | Format-List DisablePlusAddressInRecipients` is `False`).
+
+**The watched inbox is also a real business inbox.** Mail without a route token is answered `202 ignored` (`not_a_tracked_reply`) and **nothing is stored**. Ask Maia to add a Make filter before the gateway, so only messages whose To/Cc contains `info+` are sent at all.
+
+**Monitoring on the dashboard (Replies & Leads, Preview):**
+- **Refresh** (top right) re-reads the database. New leads and captured messages appear without a reload or deployment, and returning to the page in the app also shows the latest data.
+- **Inbox leads** show the client, campaign, customer (name and address when the sender is one of the client's customers), email subject, received time, message, AI category and human-review status.
+- **Captured replies awaiting review:**
+  - routed replies show "Being classified" until NRR 04 saves the lead;
+  - after 10 minutes they show "Automatic classification didn't complete: analyse it here", with **Analyse**.
+- **Not matched to a client** (owners/admins): the reason, subject and message, with **Assign** / **Dismiss**.
+
 **Emergency stop at any point:** step 8, in any order. Either half alone closes capture: without the Vercel flag the endpoints answer 404; without the database activation, every call is refused.
 
 ## Retention and privacy

@@ -41,6 +41,9 @@ export interface DemoReplyRecord {
   /** When the customer sent the reply, if known. */
   receivedAt?: string | null;
   contactLinkedAt?: string | null;
+  /** Inbox replies: the captured message this lead came from, and its email subject. */
+  inboundMessageId?: string | null;
+  subject?: string | null;
   campaignLinkedAt?: string | null;
   /** Actions a person recorded. null = not available (live database without the Phase 4 update). */
   activities?: LeadActivity[] | null;

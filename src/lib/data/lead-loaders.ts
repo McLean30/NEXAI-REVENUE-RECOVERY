@@ -57,13 +57,33 @@ export async function loadLeadContacts(db: Db, contactIds: string[]): Promise<Ma
 
 /** Captured replies waiting for a person, or null if inbound capture isn't installed. */
 export async function loadInbound(db: Db): Promise<InboundItem[] | null> {
-  const cols = "id, client_id, received_at, subject, excerpt, redactions, contact_id, campaign_id, contact_match, campaign_match, status, purge_after";
+  const cols = "id, client_id, received_at, captured_at, subject, excerpt, redactions, contact_id, campaign_id, contact_match, campaign_match, status, purge_after";
   const query = (c: string) => db.from("nrr_inbound_messages").select(c).in("status", ["pending_review", "unmatched"]).order("received_at", { ascending: false }).limit(100);
   let { data, error } = await query(`${cols}, routing_warning`);
   // Before the reply-tracking update the routing column doesn't exist yet.
   if (error && ["42703", "PGRST204"].includes(error.code)) ({ data, error } = await query(cols));
   if (error) return null;
   return ((data ?? []) as InboundRow[]).map(inboundFromRow);
+}
+
+/**
+ * Inbox leads: the email subject and received time from the captured message
+ * they came from (read-only). Replies without one, or a database without
+ * inbound capture, are returned unchanged.
+ */
+export async function withInboundDetails(db: Db, replies: DemoReplyRecord[]): Promise<DemoReplyRecord[]> {
+  const ids = [...new Set(replies.map((r) => r.inboundMessageId).filter((id): id is string => !!id))];
+  if (!ids.length) return replies;
+  const found = new Map<string, { subject: string | null; received_at: string }>();
+  for (const part of chunks(ids)) {
+    const { data, error } = await db.from("nrr_inbound_messages").select("id, subject, received_at").in("id", part);
+    if (error) return replies;
+    for (const m of (data ?? []) as { id: string; subject: string | null; received_at: string }[]) found.set(m.id, m);
+  }
+  return replies.map((r) => {
+    const m = r.inboundMessageId ? found.get(r.inboundMessageId) : undefined;
+    return m ? { ...r, subject: m.subject, receivedAt: r.receivedAt ?? m.received_at } : r;
+  });
 }
 
 /** Attach lead actions and linked customers to replies. */

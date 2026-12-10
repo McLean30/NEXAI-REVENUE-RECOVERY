@@ -48,6 +48,13 @@ export interface ReplyBackend {
   contactFor(record: DemoReplyRecord): LeadContact | null;
   /** Reload one record from where it is stored (after a change made elsewhere, e.g. a suppression). */
   refresh(id: string): Promise<void>;
+  /**
+   * Live only: bring in a newer server render of the list (page refresh, or a
+   * return visit to a page Next.js kept alive). The server decides which replies
+   * exist; a copy changed here since is kept when newer, and one archived here
+   * stays hidden. Returns whether anything changed.
+   */
+  sync?(serverReplies: DemoReplyRecord[], opts?: { notify?: boolean }): boolean;
 }
 
 const NONE: DemoReplyRecord[] = [];
@@ -94,8 +101,9 @@ export const demoReplyBackend: ReplyBackend = {
 };
 
 export function createLiveReplyBackend(initial: DemoReplyRecord[]): ReplyBackend {
-  const order = (l: DemoReplyRecord[]) => [...l].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const order = (l: DemoReplyRecord[]) => [...l].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   let replies = order(initial);
+  const archived = new Set<string>();
   const listeners = new Set<() => void>();
   const set = (next: DemoReplyRecord[]) => {
     replies = order(next);
@@ -123,6 +131,7 @@ export function createLiveReplyBackend(initial: DemoReplyRecord[]): ReplyBackend
     async remove(id) {
       const res = await archiveReplyAction(id);
       if (!res.ok) throw new Error(res.message);
+      archived.add(id);
       set(replies.filter((r) => r.id !== id));
     },
     link: (id, { contactId, campaignId }) => apply(linkReplyAction(id, {
@@ -138,5 +147,15 @@ export function createLiveReplyBackend(initial: DemoReplyRecord[]): ReplyBackend
     },
     contactFor: (record) => record.contact ?? null,
     refresh: (id) => apply(getReplyAction(id)),
+    sync(serverReplies, opts) {
+      const local = new Map(replies.map((r) => [r.id, r]));
+      const next = order(serverReplies
+        .filter((r) => !archived.has(r.id))
+        .map((r) => { const mine = local.get(r.id); return mine && mine.updatedAt > r.updatedAt ? mine : r; }));
+      if (next.length === replies.length && next.every((r, i) => r === replies[i])) return false;
+      replies = next;
+      if (opts?.notify !== false) listeners.forEach((l) => l());
+      return true;
+    },
   };
 }

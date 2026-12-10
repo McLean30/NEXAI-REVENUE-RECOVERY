@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle, Ban, Bot, CircleUserRound, Clock, FileText, Filter, HandHeart, HardDrive, Loader2, MessageSquareReply, OctagonAlert,
-  Archive, Database, RotateCcw, Search, ShieldCheck, Sparkles, Tags, Trash2, UserCheck, UserPlus, X,
+  Archive, Database, RefreshCw, RotateCcw, Search, ShieldCheck, Sparkles, Tags, Trash2, UserCheck, UserPlus, X,
 } from "lucide-react";
 import { Badge, type Tone } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -68,7 +69,12 @@ export interface LiveRepliesConfig {
   inbound?: InboundItem[] | null;
   /** Recorded sales, for "Related sales". */
   sales?: RevenueEntry[] | null;
+  /** When the server read this data (ISO). */
+  loadedAt?: string;
 }
+
+/** A captured, routed reply still unclassified this long after capture is shown as needing a person. */
+export const CLASSIFICATION_GRACE_MS = 10 * 60 * 1000;
 
 /** What the analyse form starts with when analysing a captured reply. */
 interface AnalysePrefill { inboundId: string; campaignName: string; replyText: string; receivedAt: string; contactId: string | null }
@@ -77,6 +83,15 @@ const DEMO_CHOICES = DEMO_CLIENTS.map((c) => ({ id: c.id, businessName: c.busine
 
 export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?: LiveRepliesConfig }) {
   const [backend] = useState<ReplyBackend>(() => (live ? createLiveReplyBackend(live.initialReplies) : demoReplyBackend));
+  // Next.js keeps visited pages alive (React Activity), so this component's state
+  // survives navigation and Refresh. Each newer server render of the replies is
+  // brought into the list in the same render ("adjust state when a prop changes"),
+  // so newly captured and classified replies appear without a reload or deployment.
+  const [seenReplies, setSeenReplies] = useState(live?.initialReplies);
+  if (live && seenReplies !== live.initialReplies) {
+    setSeenReplies(live.initialReplies);
+    backend.sync?.(live.initialReplies, { notify: false });
+  }
   const replies = useSyncExternalStore(backend.subscribe, backend.getSnapshot, backend.getServerSnapshot);
   const clients = live ? live.clients : DEMO_CHOICES;
   const canEdit = live ? live.canEdit : true;
@@ -95,6 +110,11 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
   const demoDrafts = useSyncExternalStore(subscribeDrafts, listDrafts, () => NO_DRAFTS);
   const [prefill, setPrefill] = useState<AnalysePrefill | null>(null);
   const [inbound, setInbound] = useState<InboundItem[] | null>(live?.inbound ?? null);
+  const [seenInbound, setSeenInbound] = useState(live?.inbound);
+  if (live && seenInbound !== live.inbound) {
+    setSeenInbound(live.inbound);
+    setInbound(live.inbound ?? null);
+  }
   const workspace: LeadWorkspaceConfig = useMemo(() => {
     const campaigns = live
       ? live.campaigns.map((c) => ({ id: c.id, clientId: c.clientId, name: c.name }))
@@ -151,6 +171,7 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
           {hasDatabase && (
             <div className="flex flex-wrap items-center gap-3">
               {forClient.length > 0 && <span className="text-sm text-muted"><strong className="text-navy">{forClient.length}</strong> analysed · <strong className="text-navy">{awaiting}</strong> awaiting review</span>}
+              {live && <LiveRefresh loadedAt={live.loadedAt} />}
               {canEdit && <Button onClick={() => setFormOpen(true)} disabled={formOpen} icon={<MessageSquareReply className="size-4" aria-hidden />}>Analyse Customer Reply</Button>}
             </div>
           )}
@@ -196,6 +217,7 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
               unmatched={inbound?.filter((m) => m.clientId === null).length ?? 0}
               unmatchedItems={inbound?.filter((m) => m.clientId === null) ?? []}
               clientName={clients.find((c) => c.id === clientId)?.businessName ?? "this client"}
+              loadedAt={live.loadedAt}
               onAssign={async (m) => {
                 const res = await assignInboundAction(m.id, clientId);
                 if (!res.ok) return res.message;
@@ -261,6 +283,11 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
                           <Badge tone={CATEGORY_TONES[r.analysis.category]}>{REPLY_CATEGORY_LABELS[r.analysis.category]}</Badge>
                           <Badge tone={STATUS_TONES[r.status]} dot={false}>{LEAD_STATUS_LABELS[r.status].replace(" (recorded manually)", "")}</Badge>
                         </span>
+                        {r.source === "inbox" && (r.subject || r.contact) && (
+                          <span className="mt-1.5 block truncate text-xs font-semibold text-navy" data-testid="reply-list-email">
+                            {[r.contact ? contactName(r.contact) : null, r.subject].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
                         <span className="mt-1.5 block truncate text-sm text-ink">{r.replyText}</span>
                         <span className="mt-0.5 block truncate text-xs text-muted">
                           {r.status === "awaiting_review"
@@ -762,8 +789,31 @@ const ROUTING_WARNINGS: Record<string, string> = {
   campaign_other_client: "Campaign reference belonged to another client (ignored)",
 };
 
-function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEdit, campaigns, onAnalyse, onDismissed, onAssign }: {
-  items: InboundItem[] | null; unmatched: number; unmatchedItems?: InboundItem[]; clientName?: string; canEdit: boolean; campaigns: LiveRepliesConfig["campaigns"];
+/** Live: re-read replies and captured messages from the database (no reload, no deployment). */
+function LiveRefresh({ loadedAt }: { loadedAt?: string }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  return (
+    <span className="flex items-center gap-2 text-xs text-muted" data-testid="live-refresh">
+      {loadedAt && <span className="tabular-nums">Updated {formatDateTime(loadedAt)}</span>}
+      <Button size="sm" variant="secondary" loading={pending} onClick={() => startTransition(() => router.refresh())} icon={<RefreshCw className="size-4" aria-hidden />}>
+        Refresh
+      </Button>
+    </span>
+  );
+}
+
+/** Routed and still unclassified: being classified, or (after the grace period) needs a person. */
+export function classificationState(m: InboundItem, loadedAt?: string): "classifying" | "needs_person" | null {
+  if (m.status !== "pending_review" || !m.clientId) return null;
+  const ref = loadedAt ? Date.parse(loadedAt) : NaN;
+  const at = Date.parse(m.capturedAt ?? m.receivedAt);
+  if (!Number.isFinite(ref) || !Number.isFinite(at)) return "needs_person";
+  return ref - at > CLASSIFICATION_GRACE_MS ? "needs_person" : "classifying";
+}
+
+function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEdit, campaigns, onAnalyse, onDismissed, onAssign, loadedAt }: {
+  items: InboundItem[] | null; unmatched: number; unmatchedItems?: InboundItem[]; clientName?: string; canEdit: boolean; campaigns: LiveRepliesConfig["campaigns"]; loadedAt?: string;
   onAnalyse: (m: InboundItem) => void; onDismissed: (id: string) => void;
   /** Owner/admin: assign an unrouted message to the current client. Returns an error message, or null. */
   onAssign?: (m: InboundItem) => Promise<string | null>;
@@ -805,7 +855,10 @@ function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEd
                   <Badge tone={m.contactMatch === "sender_email" ? "teal" : "slate"} dot={false}>{m.contactMatch === "sender_email" ? "Customer matched" : m.contactMatch === "ambiguous" ? "Customer ambiguous" : "Customer not matched"}</Badge>
                   <Badge tone={m.campaignId ? "teal" : "slate"} dot={false} className="max-w-full min-w-0 [overflow-wrap:anywhere]">{m.campaignId ? campaigns.find((c) => c.id === m.campaignId)?.name ?? "Campaign matched" : m.campaignMatch === "ambiguous" ? "Campaign ambiguous" : "Campaign not linked"}</Badge>
                   {m.redactions > 0 && <span>{m.redactions} contact detail{m.redactions === 1 ? "" : "s"} removed</span>}
+                  {classificationState(m, loadedAt) === "needs_person" && <span data-testid="classification-incomplete"><Badge tone="amber" dot={false}>Automatic classification didn&rsquo;t complete: analyse it here</Badge></span>}
+                  {classificationState(m, loadedAt) === "classifying" && <Badge tone="slate" dot={false}>Being classified</Badge>}
                 </p>
+                {m.subject && <p className="text-sm font-semibold text-navy [overflow-wrap:anywhere]" data-testid="inbound-subject">{m.subject}</p>}
                 <p className="line-clamp-3 text-sm text-ink [overflow-wrap:anywhere]">{m.excerpt ?? <span className="text-muted">Text deleted (retention period ended).</span>}</p>
                 {canEdit && (dismissing === m.id ? (
                   <div className="space-y-2">
@@ -837,6 +890,7 @@ function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEd
                     <span className="tabular-nums">Received {formatDateTime(m.receivedAt)}</span>
                     {m.routingWarning && <Badge tone="amber" dot={false}>{ROUTING_WARNINGS[m.routingWarning] ?? "Not routed"}</Badge>}
                   </p>
+                  {m.subject && <p className="text-sm font-semibold text-navy [overflow-wrap:anywhere]">{m.subject}</p>}
                   <p className="line-clamp-3 text-sm text-ink [overflow-wrap:anywhere]">{m.excerpt ?? <span className="text-muted">Text deleted (retention period ended).</span>}</p>
                   {dismissing === m.id ? (
                     <div className="space-y-2">

@@ -129,15 +129,25 @@ describe("POST /api/inbound/reply (NRR 06)", () => {
   });
 
   it("ignores client names/ids and old campaign UUID references in the payload", async () => {
-    const { db, rpc } = mockDb({ data: { status: "captured", id: "m2", needs_analysis: false, client_matched: false } });
+    const { db, rpc } = mockDb({ data: { status: "captured", id: "m2", needs_analysis: true, client_matched: true } });
     await handleInboundReply(signed("/api/inbound/reply", capture({
-      recipients: ["replies@exampleplumbing.test"], text: "Interested", client_id: "fb821ff1-cf58-4a79-879e-ac7554fd042c", client_name: "Example Plumbing",
+      text: "Interested", client_id: "fb821ff1-cf58-4a79-879e-ac7554fd042c", client_name: "Example Plumbing",
       campaign_reference: "3006fec2-d32b-4775-bb92-176f356f1e2d",
     })), deps(db));
     const args = (rpc.mock.calls[0] as unknown as [string, { p_message: Record<string, unknown> }])[1].p_message;
-    expect(args).not.toHaveProperty("route_token");
+    expect(args.route_token).toBe(TOKEN);
     expect(args).not.toHaveProperty("campaign_ref");
     expect(JSON.stringify(args)).not.toMatch(/fb821ff1|Example Plumbing|3006fec2/);
+  });
+
+  it("never stores ordinary mail in the watched inbox: no route token means ignored, nothing written", async () => {
+    for (const recipients of [["replies@exampleplumbing.test"], [CAPTURE], ["Info <" + CAPTURE + ">"], []]) {
+      const { db, rpc } = mockDb({ data: {} });
+      const res = await handleInboundReply(signed("/api/inbound/reply", capture({ recipients, headers: { "Delivered-To": CAPTURE } })), deps(db));
+      expect(res.status).toBe(202);
+      expect(await res.json()).toEqual({ ok: true, status: "ignored", reason: "not_a_tracked_reply" });
+      expect(rpc).not.toHaveBeenCalled();
+    }
   });
 
   it("returns duplicates (Message-ID) with the analysis input still pending, and reports paused mailboxes", async () => {
@@ -237,7 +247,7 @@ describe("message identifiers", () => {
   });
   it("capture deduplicates on the normalised Message-ID", async () => {
     const { db, rpc } = mockDb({ data: { status: "captured", id: MSG_ID, message_key: KEY } });
-    const body = { provider: "make-gmail", message_id: "reply-1@mail.example.test", received_at: "2026-12-06T11:58:00Z", from: "a@b.test", subject: "Re: hi", text: "Yes please" };
+    const body = capture({ message_id: "reply-1@mail.example.test", subject: "Re: hi", text: "Yes please" });
     expect((await handleInboundReply(signed("/api/inbound/reply", body), deps(db))).status).toBe(200);
     expect((rpc.mock.calls[0] as unknown as [string, { p_message: { message_key: string } }])[1].p_message.message_key).toBe(KEY);
   });

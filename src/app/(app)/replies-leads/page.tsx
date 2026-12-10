@@ -44,6 +44,8 @@ async function LiveReplies({ searchParams }: { searchParams: PageProps<"/replies
     // Related sales are a convenience on the lead: the page still works if they can't be loaded.
     listRevenueEntries().catch(() => null),
   ]);
+  // When this data was read: shown next to Refresh, and the reference for "classification didn't complete".
+  const loadedAt = new Date().toISOString();
   return (
     <DemoRepliesLeads
       segments={[]}
@@ -56,6 +58,7 @@ async function LiveReplies({ searchParams }: { searchParams: PageProps<"/replies
         phase4: workspace.phase4,
         inbound: workspace.inbound,
         sales,
+        loadedAt,
       }}
     />
   );

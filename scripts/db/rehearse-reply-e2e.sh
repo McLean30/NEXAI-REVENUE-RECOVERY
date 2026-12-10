@@ -36,7 +36,7 @@ FP_SQL="select md5(string_agg(t, '|' order by t)) from (
 FP_BEFORE="$(run -At -c "$FP_SQL")"
 
 echo "preflight (before): $(run -At -F ' ' -f scripts/db/reply-tracking-preflight.sql)"
-sed -e "s/<TEST_REPLY_INBOX>/replies@e2e-business.test/" -e "s/<TEST_CUSTOMER_INBOX>/alex@e2e-customer.test/" scripts/db/e2e-reply-test-seed.sql > /tmp/e2e-seed.sql
+sed -e "s/<TEST_REPLY_INBOX>/info@capture.test/" -e "s/<TEST_CUSTOMER_INBOXES>/alex@e2e-customer.test, customer@real.test/" scripts/db/e2e-reply-test-seed.sql > /tmp/e2e-seed.sql
 echo "seed: $(run -At -F ' ' -f /tmp/e2e-seed.sql | head -1 | cut -c1-120)"
 sed "s/<SHA256_OF_NRR_INBOUND_DB_SECRET>/$HASH/" scripts/db/activate-reply-tracking.sql > /tmp/e2e-activate.sql
 echo "activate check: $(run -At -F ' ' -f /tmp/e2e-activate.sql | tail -1)"
@@ -59,7 +59,7 @@ declare
 begin
   msg := jsonb_build_object('message_key', repeat('a', 64), 'provider', 'make-gmail', 'received_at', now()::text,
     'sender_email', 'alex@e2e-customer.test', 'subject', 'Re: E2E test: time for your boiler service', 'excerpt', 'Yes please, can you quote?',
-    'redactions', 0, 'route_token', tok, 'campaign_ref', ref, 'recipients', jsonb_build_array('replies@e2e-business.test', 'replies+' || tok || '@capture.test'));
+    'redactions', 0, 'route_token', tok, 'campaign_ref', ref, 'recipients', jsonb_build_array('info+' || tok || '@capture.test'));
   r := public.nrr_capture_inbound_reply(s, msg);
   if r->>'status' = 'captured' and (r->>'client_matched')::boolean and r->>'campaign_match' = 'reference' and r->>'customer_match' = 'sender_email'
      and (r->>'needs_analysis')::boolean and r->'analysis_input'->>'business_name' = 'NRR E2E Test Client (fictional)' then passed := passed + 1;

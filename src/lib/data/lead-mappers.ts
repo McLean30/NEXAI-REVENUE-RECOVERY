@@ -53,6 +53,7 @@ export interface InboundRow {
   contact_id: string | null; campaign_id: string | null; contact_match: string; campaign_match: string; status: string; purge_after: string;
   /** Reply tracking: why a message couldn't be routed (absent before that database update). */
   routing_warning?: string | null;
+  captured_at?: string | null;
 }
 
 export interface InboundItem {
@@ -60,6 +61,8 @@ export interface InboundItem {
   contactId: string | null; campaignId: string | null; contactMatch: InboundMatch; campaignMatch: InboundCampaignMatch;
   status: "pending_review" | "unmatched"; purgeAfter: string;
   routingWarning?: string | null;
+  /** When NRR stored it (used to tell "still being classified" from "classification didn't complete"). */
+  capturedAt?: string | null;
 }
 
 export function inboundFromRow(r: InboundRow): InboundItem {
@@ -70,5 +73,6 @@ export function inboundFromRow(r: InboundRow): InboundItem {
     campaignMatch: (["reference", "subject", "none", "ambiguous"].includes(r.campaign_match) ? r.campaign_match : "none") as InboundCampaignMatch,
     status: r.status === "unmatched" ? "unmatched" : "pending_review", purgeAfter: r.purge_after,
     routingWarning: r.routing_warning ?? null,
+    capturedAt: r.captured_at ?? null,
   };
 }

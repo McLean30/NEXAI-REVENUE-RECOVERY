@@ -11,12 +11,14 @@ import { containsContactDetails } from "@/lib/integrations/contact-details";
 
 const SIGNING = "s".repeat(40);
 const DB_SECRET = "d".repeat(40);
-const ENV = { NRR_INBOUND_REPLIES_ENABLED: "true", NRR_INBOUND_SIGNING_SECRET: SIGNING, NRR_INBOUND_DB_SECRET: DB_SECRET };
+const ENV = { NRR_INBOUND_REPLIES_ENABLED: "true", NRR_INBOUND_SIGNING_SECRET: SIGNING, NRR_INBOUND_DB_SECRET: DB_SECRET, NRR_REPLY_CAPTURE_ADDRESS: "info@capture.nexai.test" };
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 const TS = String(Math.floor(NOW / 1000));
 
 const message = (over: Record<string, unknown> = {}) => ({
   provider: "make-gmail", message_id: "<abc123@mail.example.test>", received_at: "2026-12-01T11:58:00Z",
+  // Sent to a registered mailbox's forwarding address (only those are tracked replies).
+  recipients: ["info+0123456789abcdef0123456789abcdef@capture.nexai.test"],
   from: "Alex@Example.test", subject: "Re: Winter Service", text: "Yes please, book me in for January.\n\nOn Mon, 1 Dec 2026 Nexai wrote:\n> Hi there", ...over,
 });
 

@@ -245,6 +245,10 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   const recipientsText = recipientAddresses(body).join(" ");
   const campaignRef = campaignRefFrom(body, [recipientsText, subject, references, fullText.slice(0, 50_000)]);
   const routeToken = routeTokenFrom(body, env, headers);
+  // The watched mailbox is also an ordinary business inbox: mail that wasn't sent
+  // to a client's forwarding address (no route token anywhere) is not a campaign
+  // reply, so it is never stored or analysed. Nothing is written for it.
+  if (!routeToken) return reply(202, "ignored", { reason: "not_a_tracked_reply" });
   const m = minimiseReplyText(fullText);
   if (!m.text) return reply(202, "ignored", { reason: "empty" });
 

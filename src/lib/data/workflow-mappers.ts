@@ -110,6 +110,7 @@ export function replyFromRow(row: ReplyRow, clientName: string, noteSavedAt: str
           source: row.source === "inbox" ? "inbox" as const : "manual" as const,
           receivedAt: row.received_at ?? null,
           contactLinkedAt: row.contact_linked_at ?? null,
+          inboundMessageId: row.inbound_message_id ?? null,
         }
       : {}),
   };

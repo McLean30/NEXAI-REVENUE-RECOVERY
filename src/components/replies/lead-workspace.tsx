@@ -70,7 +70,14 @@ const show = (v: string | null | undefined) => (v && v.trim() ? v : <span classN
 
 export function LeadSummary({ record: r, contact, campaignName }: { record: DemoReplyRecord; contact: LeadContact | null; campaignName: string | null }) {
   const items: { label: string; value: ReactNode; testId: string }[] = [
-    { label: "Customer", value: contact ? contactName(contact) : <Badge tone="slate" dot={false}>Not linked</Badge>, testId: "summary-customer" },
+    {
+      label: "Customer",
+      value: contact
+        ? <span>{contactName(contact)}{contact.email && contact.email !== contactName(contact) && <span className="block text-xs font-normal text-muted">{contact.email}</span>}</span>
+        : <span><Badge tone="slate" dot={false}>Not linked</Badge>{r.source === "inbox" && <span className="mt-1 block text-xs font-normal text-muted">The sender isn&rsquo;t one of this client&rsquo;s customers. Their address isn&rsquo;t stored.</span>}</span>,
+      testId: "summary-customer",
+    },
+    ...(r.subject ? [{ label: "Email subject", value: r.subject, testId: "summary-subject" }] : []),
     { label: "Source campaign", value: campaignName ?? <Badge tone="slate" dot={false}>Not linked</Badge>, testId: "summary-campaign" },
     {
       label: "Reply date",
