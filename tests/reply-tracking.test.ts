@@ -242,3 +242,33 @@ describe("message identifiers", () => {
     expect((rpc.mock.calls[0] as unknown as [string, { p_message: { message_key: string } }])[1].p_message.message_key).toBe(KEY);
   });
 });
+
+describe("route token from a Microsoft 365 redirected copy", () => {
+  const env = { NRR_REPLY_CAPTURE_ADDRESS: "info@nexai-digital.test" };
+  const tok = "0123456789abcdef0123456789abcdef";
+  const redirected = { recipients: ["Example Plumbing <replies@exampleplumbing.test>"] }; // To still shows the client's address
+  it("reads the envelope recipient from Graph internetMessageHeaders (name/value list)", () => {
+    expect(routeTokenFrom({ ...redirected, headers: [
+      { name: "Received", value: "from EX1.example (10.0.0.1) by EX2.example with SMTP; Thu, 10 Dec 2026 12:00:00 +0000" },
+      { name: "X-MS-Exchange-Organization-OriginalEnvelopeRecipients", value: `info+${tok}@nexai-digital.test` },
+    ] }, env)).toBe(tok);
+    expect(routeTokenFrom({ ...redirected, headers: [{ name: "Received", value: `from mx.example by EX2 for <info+${tok}@nexai-digital.test>; Thu, 10 Dec 2026` }] }, env)).toBe(tok);
+  });
+  it("reads Delivered-To / X-Original-To given as an object, case-insensitively", () => {
+    expect(routeTokenFrom({ ...redirected, headers: { "Delivered-To": `INFO+${tok.toUpperCase()}@Nexai-Digital.test` } }, env)).toBe(tok);
+    expect(routeTokenFrom({ ...redirected, headers: { "x-original-to": `info+${tok}@nexai-digital.test` } }, env)).toBe(tok);
+  });
+  it("ignores other headers, the body, look-alike domains and non-token tags", () => {
+    expect(routeTokenFrom({ ...redirected, headers: { Subject: `info+${tok}@nexai-digital.test`, "Reply-To": `info+${tok}@nexai-digital.test` } }, env)).toBeNull();
+    expect(routeTokenFrom({ ...redirected, text: `info+${tok}@nexai-digital.test`, headers: {} }, env)).toBeNull();
+    expect(routeTokenFrom({ ...redirected, headers: { "Delivered-To": `info+${tok}@nexai-digital.test.evil.test` } }, env)).toBeNull();
+    expect(routeTokenFrom({ ...redirected, headers: { "Delivered-To": `info+nrr-a1b2c3d4e5f6@nexai-digital.test` } }, env)).toBeNull();
+    expect(routeTokenFrom({ ...redirected, headers: { "Delivered-To": `info@nexai-digital.test` } }, env)).toBeNull();
+  });
+  it("Graph header lists also drive auto-reply detection and threading references", async () => {
+    const { db, rpc } = mockDb({ data: {} });
+    const res = await handleInboundReply(signed("/api/inbound/reply", capture({ headers: [{ name: "Auto-Submitted", value: "auto-replied" }] })), deps(db));
+    expect(await res.json()).toMatchObject({ status: "ignored", reason: "automated" });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});

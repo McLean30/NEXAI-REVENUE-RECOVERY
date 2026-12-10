@@ -113,6 +113,7 @@ Nothing is duplicated. The Phase 4 reply system is reused and extended:
 
 **Fields:**
 - **Required:** `provider` (`[a-z0-9_-]`, at most 40 characters), `message_id` (the Message-ID header, with or without `<>`), `received_at` (ISO 8601), and `text` or `html`.
+- **Headers (Microsoft 365):** a mailbox redirect keeps the client's address in To/Cc, so the `+token` capture address survives only in envelope headers (`X-MS-Exchange-Organization-OriginalEnvelopeRecipients`, `Received … for <…>`, and `Delivered-To` / `X-Original-To` elsewhere). Pass the message's **internet headers** as `headers`, either as an object or as Graph's `internetMessageHeaders` list of `{ "name", "value" }`. The token is read from those envelope headers and from `recipients`, never from the body, Subject or Reply-To.
 - **Recipients:** send the original **To, Cc and Delivered-To / X-Original-To** values. The route token is read from the capture address there; set `NRR_REPLY_CAPTURE_ADDRESS` on the server. The client's registered mailbox must appear there too.
 - **Full text:** send the **full** text, including the quoted original. NRR finds the `NRR-…` reference in it, then keeps only the customer's new words.
 - **Auto-replies and bounces** are ignored, and nothing is stored.

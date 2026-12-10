@@ -85,21 +85,53 @@ const str = (v: unknown, max: number): string | null => (typeof v === "string" &
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * Message headers as a lower-cased name -> value map (repeated headers joined
+ * by newlines). Accepts an object ({"References": "..."}) or the list Microsoft
+ * Graph returns as internetMessageHeaders ([{ "name": "...", "value": "..." }]).
+ */
+export function normaliseHeaders(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  const add = (name: unknown, value: unknown) => {
+    if (typeof name !== "string" || typeof value !== "string" || name.length > 100 || value.length > 5000) return;
+    const k = name.trim().toLowerCase();
+    if (Object.keys(out).length >= 200 && !(k in out)) return;
+    out[k] = k in out ? `${out[k]}\n${value}`.slice(0, 20_000) : value;
+  };
+  if (Array.isArray(raw)) for (const h of raw.slice(0, 500)) { if (h && typeof h === "object") add((h as Record<string, unknown>).name, (h as Record<string, unknown>).value); }
+  else if (raw && typeof raw === "object") for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 500)) add(k, v);
+  return out;
+}
+
+/**
+ * Headers that can carry the SMTP envelope recipient of a forwarded/redirected
+ * copy (where the "+token" address survives when To/Cc still show the client's
+ * own reply address). Microsoft 365 and Gmail use different ones.
+ */
+const ENVELOPE_HEADERS = [
+  "delivered-to", "x-original-to", "x-forwarded-to", "envelope-to", "x-envelope-to", "x-rcpt-to", "resent-to",
+  "x-ms-exchange-organization-originalenveloperecipients", "x-ms-exchange-organization-originalrecipient", "received",
+];
+
+/**
  * The mailbox route token: given explicitly, or found as the "+token" part of
  * the capture address (NRR_REPLY_CAPTURE_ADDRESS, e.g. replies@capture.example)
- * among the recipients of the forwarded copy.
+ * among the recipients of the forwarded copy, or in its envelope headers.
  */
-export function routeTokenFrom(body: Record<string, unknown>, env: Record<string, string | undefined>): string | null {
+export function routeTokenFrom(body: Record<string, unknown>, env: Record<string, string | undefined>, headers: Record<string, string> = normaliseHeaders(body.headers)): string | null {
   const explicit = str(body.route_token, 64)?.trim().toLowerCase();
   if (explicit && /^[0-9a-f]{32}$/.test(explicit)) return explicit;
   const capture = env.NRR_REPLY_CAPTURE_ADDRESS?.trim().toLowerCase() ?? "";
   const at = capture.indexOf("@");
-  if (at < 1 || !Array.isArray(body.recipients)) return null;
+  if (at < 1) return null;
   const local = capture.slice(0, at).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const domain = capture.slice(at + 1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?:^|[<\\s,;"])${local}\\+([0-9a-f]{32})@${domain}(?:$|[>\\s,;"])`, "i");
-  for (const r of body.recipients.slice(0, 50)) {
-    const m = typeof r === "string" && r.length <= 2000 ? re.exec(` ${r} `) : null;
+  const re = new RegExp(`(?:^|[<\\s,;":])${local}\\+([0-9a-f]{32})@${domain}(?:$|[>\\s,;"])`, "i");
+  const candidates = [
+    ...(Array.isArray(body.recipients) ? body.recipients.slice(0, 50) : []),
+    ...ENVELOPE_HEADERS.flatMap((h) => (headers[h] ? headers[h].split("\n").slice(0, 20) : [])),
+  ];
+  for (const r of candidates) {
+    const m = typeof r === "string" && r.length <= 5000 ? re.exec(` ${r} `) : null;
     if (m) return m[1].toLowerCase();
   }
   return null;
@@ -203,16 +235,16 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   const from = recipientAddresses({ recipients: [fromRaw] })[0] ?? fromRaw;
   const subject = str(body.subject, 998) ?? "";
   const fullText = str(body.text, 200_000) ?? (str(body.html, 200_000) ? htmlToText(body.html as string) : null);
-  const headers = body.headers && typeof body.headers === "object" && !Array.isArray(body.headers) ? (body.headers as Record<string, string>) : {};
+  const headers = normaliseHeaders(body.headers);
   if (!/^[a-z0-9_-]{1,40}$/.test(provider) || !messageId || !Number.isFinite(receivedMs) || fullText === null) return reply(400, "bad_request");
 
   if (isAutomatedMessage({ subject, from, headers })) return reply(202, "ignored", { reason: "automated" });
   // The campaign reference is usually in the quoted original, so it is read before minimisation.
-  const references = [headers["references"], headers["References"], headers["in-reply-to"], headers["In-Reply-To"]].filter((v): v is string => typeof v === "string").join(" ").slice(0, 5000);
+  const references = [headers["references"], headers["in-reply-to"]].filter((v): v is string => typeof v === "string").join(" ").slice(0, 5000);
   // Sources, most reliable first: a plus-addressed Reply-To (replies+nrr-<ref>@client...), the subject, threading headers, the quoted original.
   const recipientsText = recipientAddresses(body).join(" ");
   const campaignRef = campaignRefFrom(body, [recipientsText, subject, references, fullText.slice(0, 50_000)]);
-  const routeToken = routeTokenFrom(body, env);
+  const routeToken = routeTokenFrom(body, env, headers);
   const m = minimiseReplyText(fullText);
   if (!m.text) return reply(202, "ignored", { reason: "empty" });
 
