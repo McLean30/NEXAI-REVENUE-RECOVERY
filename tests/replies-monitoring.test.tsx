@@ -162,3 +162,17 @@ describe("nothing contacts anyone", () => {
     expect(screen.getByTestId("replies-banner").textContent).toContain("nothing here contacts customers");
   });
 });
+
+describe("opened from a phone alert", () => {
+  it("shows the reply's client and highlights the captured reply", () => {
+    const OTHER = "99999999-1111-4111-8111-111111111111";
+    render(view(config({
+      clients: [{ id: OTHER, businessName: "Another client" }, { id: CLIENT, businessName: "NRR E2E Test Client (fictional)" }],
+      inbound: [item()], initialClientId: CLIENT, highlightInboundId: item().id,
+    })));
+    expect((screen.getByLabelText("Client") as HTMLSelectElement).value).toBe(CLIENT);
+    const li = screen.getByTestId("inbound-queue").querySelector(`[data-highlighted="true"]`);
+    expect(li?.textContent).toContain("From your phone alert");
+    expect(li?.textContent).toContain("Do you cover my area?");
+  });
+});

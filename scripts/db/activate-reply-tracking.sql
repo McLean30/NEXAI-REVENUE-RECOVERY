@@ -38,6 +38,13 @@ $activate$;
 grant execute on function public.nrr_capture_inbound_reply(text, jsonb) to anon;
 grant execute on function public.nrr_record_inbound_classification(text, uuid, text, jsonb) to anon;
 grant execute on function public.nrr_inbound_awaiting_analysis(text, integer, integer) to anon;
+-- Phone alerts for captured replies (20261212120000_nrr_reply_push), when that update is applied.
+do $grant$
+begin
+  if to_regprocedure('public.nrr_inbound_push_targets(text, uuid, text)') is not null then
+    grant execute on function public.nrr_inbound_push_targets(text, uuid, text), public.nrr_inbound_push_results(text, jsonb) to anon;
+  end if;
+end $grant$;
 
 commit;
 

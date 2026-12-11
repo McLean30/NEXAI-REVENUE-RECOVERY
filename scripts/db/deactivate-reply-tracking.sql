@@ -11,6 +11,12 @@ update nrr_private.inbound_reply_config set enabled = false, secret_sha256 = nul
 revoke execute on function public.nrr_capture_inbound_reply(text, jsonb) from anon, authenticated, public;
 revoke execute on function public.nrr_record_inbound_classification(text, uuid, text, jsonb) from anon, authenticated, public;
 revoke execute on function public.nrr_inbound_awaiting_analysis(text, integer, integer) from anon, authenticated, public;
+do $revoke$
+begin
+  if to_regprocedure('public.nrr_inbound_push_targets(text, uuid, text)') is not null then
+    revoke execute on function public.nrr_inbound_push_targets(text, uuid, text), public.nrr_inbound_push_results(text, jsonb) from anon, authenticated, public;
+  end if;
+end $revoke$;
 commit;
 
 -- Check (expect: false, false, false, false, false).

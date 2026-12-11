@@ -34,7 +34,7 @@ async function registration(): Promise<ServiceWorkerRegistration> {
   return existing ?? navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
 }
 
-/** Settings → Push Notifications. Permission is requested ONLY when "Enable Push Notifications" is pressed. */
+/** Settings → Phone Notifications. Permission is requested ONLY when "Enable Phone Notifications" is pressed. */
 export function PushNotificationsSettings({ live, canEdit }: { live: boolean; canEdit: boolean }) {
   const { toast } = useToast();
   const [support, setSupport] = useState<PushSupport | null>(null);
@@ -46,6 +46,7 @@ export function PushNotificationsSettings({ live, canEdit }: { live: boolean; ca
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<Result>(null);
+  const [android, setAndroid] = useState(false);
   const ids = { target: useId() };
 
   const thisDevice = devices?.find((d) => d.endpoint_hash === thisHash) ?? null;
@@ -65,6 +66,7 @@ export function PushNotificationsSettings({ live, canEdit }: { live: boolean; ca
       await Promise.resolve();
       const s = getPushSupport();
       setSupport(s);
+      setAndroid(/Android/.test(navigator.userAgent));
       if ("Notification" in window) setPermission(Notification.permission);
       if (s.supported) {
         const reg = await navigator.serviceWorker.getRegistration("/");
@@ -96,7 +98,7 @@ export function PushNotificationsSettings({ live, canEdit }: { live: boolean; ca
         setResult({
           tone: "error", title: "Permission not given",
           text: answer === "denied"
-            ? "Notifications are blocked for this site. Allow them in your browser or phone settings (Settings → Notifications → Nexai NRR on iPhone), then try again."
+            ? "Notifications are blocked for this site. Android: tap the icon left of the address (or open the installed app's info) → Permissions → Notifications → Allow. iPhone: Settings → Notifications → Nexai NRR. Then try again."
             : "You closed the permission request. Press Enable again when you're ready.",
         });
         return;
@@ -191,7 +193,7 @@ export function PushNotificationsSettings({ live, canEdit }: { live: boolean; ca
 
   return (
     <Card id="push-notifications" className="scroll-mt-24" data-testid="push-settings">
-      <CardHeader title="Push Notifications" description="Real alerts on your phone or computer, even when the app is closed (where the device supports it)" icon={<BellRing className="size-[18px]" />} />
+      <CardHeader title="Phone Notifications" description="An alert on your phone the moment a customer replies to a campaign, even when the app is closed" icon={<BellRing className="size-[18px]" />} />
       <CardBody className="space-y-6">
         {!live ? (
           <p className="flex gap-2 rounded-xl bg-canvas p-3 text-sm text-muted"><Info className="mt-0.5 size-4 shrink-0" aria-hidden />Push notifications are available in the live dashboard only.</p>
@@ -226,10 +228,10 @@ export function PushNotificationsSettings({ live, canEdit }: { live: boolean; ca
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               {!subscribedHere ? (
                 <Button onClick={enable} loading={busy === "enable"} disabled={!canEdit || !support?.supported || !configured || busy !== null}
-                  icon={<BellRing className="size-4" aria-hidden />}>Enable Push Notifications</Button>
+                  icon={<BellRing className="size-4" aria-hidden />}>Enable Phone Notifications</Button>
               ) : (
                 <Button variant="secondary" onClick={disableHere} loading={busy === "disable"} disabled={busy !== null}
-                  icon={<BellOff className="size-4" aria-hidden />}>Disable Notifications on This Device</Button>
+                  icon={<BellOff className="size-4" aria-hidden />}>Disable Phone Notifications on This Device</Button>
               )}
             </div>
 
@@ -312,6 +314,24 @@ export function PushNotificationsSettings({ live, canEdit }: { live: boolean; ca
           </>
         )}
 
+        {live && permission === "denied" && (
+          <p role="status" className="flex gap-2 rounded-xl border border-[#f3c4bf] bg-[#fef3f2] p-3 text-sm text-[#912018]" data-testid="push-blocked">
+            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>Notifications are blocked for NRR on this device, so alerts can&rsquo;t appear. On Android: open the NRR app&rsquo;s info (long-press its icon → <strong>App info</strong>), or tap the icon to the left of the address in Chrome → <strong>Permissions</strong> → <strong>Notifications</strong> → <strong>Allow</strong>. Then press Enable Phone Notifications.</span>
+          </p>
+        )}
+
+        <details className="rounded-xl border border-line bg-canvas/50" open={live && android && !subscribedHere} data-testid="android-install-help">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-navy">Install NRR on your Android phone (Samsung and others)</summary>
+          <ol className="space-y-2 border-t border-line px-4 py-3 text-sm text-ink">
+            <li className="flex gap-2"><span className="font-bold text-brand">1</span><span>Open <strong>nexai-revenue-recovery.vercel.app</strong> in <strong>Chrome</strong> and sign in.</span></li>
+            <li className="flex gap-2"><span className="font-bold text-brand">2</span><span>Tap the <strong>⋮</strong> menu (top right) → <strong>Add to Home screen</strong> → <strong>Install</strong>. (In Samsung Internet: ≡ menu → <strong>Add page to</strong> → <strong>Home screen</strong>.)</span></li>
+            <li className="flex gap-2"><span className="font-bold text-brand">3</span><span>Open <strong>Nexai NRR</strong> from your home screen and sign in.</span></li>
+            <li className="flex gap-2"><span className="font-bold text-brand">4</span><span>Settings → Phone Notifications → <strong>Enable Phone Notifications</strong> → <strong>Allow</strong>.</span></li>
+            <li className="flex gap-2"><span className="font-bold text-brand">5</span><span>Press <strong>Send Test Notification</strong>. On Samsung, also check Settings → Notifications → App notifications → <strong>Nexai NRR</strong> (or Chrome) is on, and that <strong>Lock screen</strong> notifications are allowed.</span></li>
+          </ol>
+        </details>
+
         <details className="rounded-xl border border-line bg-canvas/50" open={live && support?.supported === false && support.reason === "ios_needs_install"} data-testid="ios-install-help">
           <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-navy">Install on iPhone (needed for notifications)</summary>
           <ol className="space-y-2 border-t border-line px-4 py-3 text-sm text-ink">
@@ -319,11 +339,8 @@ export function PushNotificationsSettings({ live, canEdit }: { live: boolean; ca
             <li className="flex gap-2"><span className="font-bold text-brand">2</span><span>Tap the <Share className="inline size-4 align-text-bottom" aria-label="Share" /> Share button.</span></li>
             <li className="flex gap-2"><span className="font-bold text-brand">3</span><span>Choose <SquarePlus className="inline size-4 align-text-bottom" aria-hidden /> <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</span></li>
             <li className="flex gap-2"><span className="font-bold text-brand">4</span>Open <strong>Nexai NRR</strong> from your Home Screen and sign in with your password (the app keeps its own sign-in).</li>
-            <li className="flex gap-2"><span className="font-bold text-brand">5</span><span>Go to Settings → Push Notifications, press <strong>Enable Push Notifications</strong> and choose <strong>Allow</strong>.</span></li>
+            <li className="flex gap-2"><span className="font-bold text-brand">5</span><span>Go to Settings → Phone Notifications, press <strong>Enable Phone Notifications</strong> and choose <strong>Allow</strong>.</span></li>
           </ol>
-          <p className="border-t border-line px-4 py-3 text-xs text-muted">
-            On Android, open the dashboard in Chrome and choose <strong>Install app</strong> (or Add to Home screen) from the menu.
-          </p>
         </details>
       </CardBody>
     </Card>

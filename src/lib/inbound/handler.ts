@@ -31,6 +31,8 @@ import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import { parseNrr04Response } from "@/lib/integrations/nrr04-response";
 import { htmlToText, isAutomatedMessage, minimiseReplyText } from "./minimise";
+import { after } from "next/server";
+import { alertCapturedReply } from "@/lib/push/reply-alerts";
 
 export const MAX_BODY_BYTES = 256 * 1024;
 export const REPLAY_WINDOW_SECONDS = 300;
@@ -42,6 +44,17 @@ export interface InboundDeps {
   env?: Record<string, string | undefined>;
   db?: Db;
   now?: () => number;
+  /** Phone alert for a newly captured, routed reply (tests replace it). */
+  alert?: (db: Db, dbSecret: string, message: { id: string; key: string }) => Promise<unknown>;
+  /** Runs work after the response is sent (tests run it inline). Defaults to Next's after(). */
+  defer?: (task: () => Promise<unknown>) => void;
+}
+
+/** After the response: an alert can never delay, fail or lose a captured reply. */
+function runAfter(deps: InboundDeps, task: () => Promise<unknown>) {
+  const safe = () => task().catch(() => undefined);
+  if (deps.defer) return deps.defer(safe);
+  try { after(safe); } catch { void safe(); }
 }
 
 type Outcome = "disabled" | "not_configured" | "too_large" | "unauthenticated" | "bad_request" | "ignored" | "captured" | "duplicate"
@@ -268,6 +281,11 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   if (d.status === "mailbox_paused") return reply(202, "mailbox_paused");
   const status = d.status === "duplicate" ? "duplicate" : "captured";
   console.info("[inbound] message processed", { status, routed: d.client_matched === true || d.needs_analysis === true });
+  // A genuine campaign reply that has just entered the dashboard: alert the owner's phone (once; never for duplicates or unrouted mail).
+  if (status === "captured" && d.client_matched === true && typeof d.id === "string" && typeof d.message_key === "string") {
+    const message = { id: d.id, key: d.message_key };
+    runAfter(deps, () => (deps.alert ?? ((db2, s2, m2) => alertCapturedReply(db2, s2, m2, { env })))(db, dbSecret, message));
+  }
   const input = d.needs_analysis === true ? nrr04Input(d.analysis_input) : null;
   return reply(200, status, {
     id: d.id ?? null,

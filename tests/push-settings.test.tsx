@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 
 /*
  * Settings → Push Notifications, with the browser's push APIs and our API
- * routes mocked. Checks: no permission prompt until "Enable Push Notifications"
+ * routes mocked. Checks: no permission prompt until "Enable Phone Notifications"
  * is pressed, subscription creation/removal, test sending, unsupported devices.
  */
 
@@ -66,7 +66,7 @@ describe("Push Notifications settings", () => {
 
   it("asks for permission only when Enable is pressed, then registers this device", async () => {
     renderLive();
-    fireEvent.click(await screen.findByRole("button", { name: "Enable Push Notifications" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enable Phone Notifications" }));
     await screen.findByText("Notifications enabled on this device");
     expect(requestPermission).toHaveBeenCalledTimes(1);
     expect(subscribe).toHaveBeenCalledWith(expect.objectContaining({ userVisibleOnly: true }));
@@ -77,14 +77,14 @@ describe("Push Notifications settings", () => {
   it("explains a denied permission and doesn't subscribe", async () => {
     requestPermission.mockResolvedValueOnce("denied");
     renderLive();
-    fireEvent.click(await screen.findByRole("button", { name: "Enable Push Notifications" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enable Phone Notifications" }));
     expect(await screen.findByTestId("push-result")).toHaveTextContent("Notifications are blocked for this site");
     expect(subscribe).not.toHaveBeenCalled();
   });
 
   it("sends a real test to the chosen device and explains what acceptance means", async () => {
     renderLive();
-    fireEvent.click(await screen.findByRole("button", { name: "Enable Push Notifications" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enable Phone Notifications" }));
     await screen.findByText("Notifications enabled on this device");
     fireEvent.click(screen.getByRole("button", { name: "Send Test Notification" }));
     const result = await screen.findByText("Test notification sent");
@@ -94,10 +94,10 @@ describe("Push Notifications settings", () => {
 
   it("disables notifications on this device: browser and server", async () => {
     renderLive();
-    fireEvent.click(await screen.findByRole("button", { name: "Enable Push Notifications" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enable Phone Notifications" }));
     await screen.findByText("Notifications enabled on this device");
     const sub = browserSub!;
-    fireEvent.click(screen.getByRole("button", { name: "Disable Notifications on This Device" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disable Phone Notifications on This Device" }));
     await screen.findByText("Notifications disabled on this device");
     expect(sub.unsubscribe).toHaveBeenCalled();
     expect(calls("/api/push/unsubscribe")[0]).toEqual({ endpoint: EP });
@@ -126,7 +126,7 @@ describe("Push Notifications settings", () => {
     Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1", configurable: true });
     renderLive();
     expect(await screen.findByTestId("push-unsupported")).toHaveTextContent("added to your Home Screen");
-    expect(screen.getByRole("button", { name: "Enable Push Notifications" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Enable Phone Notifications" })).toBeDisabled();
     expect(screen.getByTestId("ios-install-help")).toHaveTextContent("Add to Home Screen");
     Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0 Safari/537.36", configurable: true });
   });

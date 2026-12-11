@@ -71,6 +71,9 @@ export interface LiveRepliesConfig {
   sales?: RevenueEntry[] | null;
   /** When the server read this data (ISO). */
   loadedAt?: string;
+  /** Opened from a phone alert for a reply not yet classified: show its client and highlight it. */
+  initialClientId?: string;
+  highlightInboundId?: string;
 }
 
 /** A captured, routed reply still unclassified this long after capture is shown as needing a person. */
@@ -96,7 +99,9 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
   const clients = live ? live.clients : DEMO_CHOICES;
   const canEdit = live ? live.canEdit : true;
   const linked = live?.initialReplyId ? live.initialReplies.find((r) => r.id === live.initialReplyId) : undefined;
-  const [clientId, setClientId] = useState<string>(live ? (linked?.clientId ?? live.clients[0]?.id ?? "") : DEMO_CLIENT_IDS.abc);
+  const [clientId, setClientId] = useState<string>(live
+    ? (linked?.clientId ?? (live.initialClientId && live.clients.some((c) => c.id === live.initialClientId) ? live.initialClientId : live.clients[0]?.id) ?? "")
+    : DEMO_CLIENT_IDS.abc);
   const [formOpen, setFormOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(linked?.id ?? null);
   const [q, setQ] = useState("");
@@ -218,6 +223,7 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
               unmatchedItems={inbound?.filter((m) => m.clientId === null) ?? []}
               clientName={clients.find((c) => c.id === clientId)?.businessName ?? "this client"}
               loadedAt={live.loadedAt}
+              highlightId={live.highlightInboundId}
               onAssign={async (m) => {
                 const res = await assignInboundAction(m.id, clientId);
                 if (!res.ok) return res.message;
@@ -812,14 +818,17 @@ export function classificationState(m: InboundItem, loadedAt?: string): "classif
   return ref - at > CLASSIFICATION_GRACE_MS ? "needs_person" : "classifying";
 }
 
-function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEdit, campaigns, onAnalyse, onDismissed, onAssign, loadedAt }: {
-  items: InboundItem[] | null; unmatched: number; unmatchedItems?: InboundItem[]; clientName?: string; canEdit: boolean; campaigns: LiveRepliesConfig["campaigns"]; loadedAt?: string;
+function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEdit, campaigns, onAnalyse, onDismissed, onAssign, loadedAt, highlightId }: {
+  items: InboundItem[] | null; unmatched: number; unmatchedItems?: InboundItem[]; clientName?: string; canEdit: boolean; campaigns: LiveRepliesConfig["campaigns"]; loadedAt?: string; highlightId?: string;
   onAnalyse: (m: InboundItem) => void; onDismissed: (id: string) => void;
   /** Owner/admin: assign an unrouted message to the current client. Returns an error message, or null. */
   onAssign?: (m: InboundItem) => Promise<string | null>;
 }) {
   const [assigning, setAssigning] = useState<string | null>(null);
   const { toast } = useToast();
+  useEffect(() => {
+    if (highlightId) document.getElementById(`inbound-${highlightId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [highlightId]);
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -849,7 +858,9 @@ function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEd
         {items.length === 0 ? <p className="text-sm text-muted">No captured replies waiting.</p> : (
           <ul className="divide-y divide-line">
             {items.map((m) => (
-              <li key={m.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
+              <li key={m.id} id={`inbound-${m.id}`} data-highlighted={m.id === highlightId ? "true" : undefined}
+                className={cn("space-y-2 py-3 first:pt-0 last:pb-0", m.id === highlightId && "-mx-2 rounded-xl bg-ice/60 px-2 ring-2 ring-brand/40")}>
+                {m.id === highlightId && <p className="text-xs font-semibold text-brand">From your phone alert</p>}
                 <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
                   <span className="tabular-nums">Received {formatDateTime(m.receivedAt)}</span>
                   <Badge tone={m.contactMatch === "sender_email" ? "teal" : "slate"} dot={false}>{m.contactMatch === "sender_email" ? "Customer matched" : m.contactMatch === "ambiguous" ? "Customer ambiguous" : "Customer not matched"}</Badge>
