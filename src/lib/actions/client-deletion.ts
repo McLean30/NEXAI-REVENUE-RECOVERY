@@ -18,7 +18,7 @@ import {
  *  2. Deletion runs in ONE database transaction (nrr_delete_client): either
  *     every record of that client is removed or nothing changes. The database
  *     re-checks the role and the typed business name.
- *  3. Only after that succeeds, and only if the owner asked and NRR 07 is
+ *  3. Only after that succeeds, and only if the owner asked and the Brevo clean-up scenario is
  *     configured, Make.com is asked to remove the NRR-created Brevo lists and
  *     unsent drafts. Each Brevo item is reported exactly as Make.com confirms it.
  */

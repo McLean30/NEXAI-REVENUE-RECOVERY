@@ -1,15 +1,17 @@
-# NRR 07 – Brevo Clean-up: webhook contract (optional)
+# Brevo Clean-up: webhook contract (optional)
+
+> Renamed from "the Brevo clean-up scenario – Brevo Clean-up". **NRR 07 is the Make SMS Campaign Sender (scenario 9285739)**; this optional Brevo clean-up scenario has no NRR number and has never been built. Its webhook variable is now `MAKE_BREVO_CLEANUP_WEBHOOK_URL` (the old `MAKE_NRR07_WEBHOOK_URL` is still read as a fallback).
 
 **Status:**
 - The dashboard side is built.
 - The Make.com scenario does not exist yet.
-- Until `MAKE_NRR07_WEBHOOK_URL` is set, a deleted client's Brevo items are listed on the Clients page for you to remove by hand.
+- Until `MAKE_BREVO_CLEANUP_WEBHOOK_URL` is set, a deleted client's Brevo items are listed on the Clients page for you to remove by hand.
 
 ## Purpose
 
 Deleting a client in Revenue Recovery removes every NRR record in one database transaction. That never touches Brevo.
 
-NRR 07 is the optional second step. It removes the Brevo assets **NRR itself created for that client**, and only those:
+The Brevo clean-up is the optional second step. It removes the Brevo assets **NRR itself created for that client**, and only those:
 - the client's campaign contact lists recorded by NRR 05;
 - the unsent draft campaigns recorded by NRR 03;
 - the client's NRR folder, only if it is then empty.
@@ -21,7 +23,7 @@ NRR 07 is the optional second step. It removes the Brevo assets **NRR itself cre
 - pass anything to an AI module.
 
 **When it runs:**
-1. The owner ticks "Also ask Brevo clean-up (NRR 07)…" in the Delete Client confirmation.
+1. The owner ticks "Also ask Brevo clean-up (the Brevo clean-up scenario)…" in the Delete Client confirmation.
 2. Only **after** the NRR deletion has committed, the dashboard sends one request.
 
 ## Request (dashboard server → Make.com)

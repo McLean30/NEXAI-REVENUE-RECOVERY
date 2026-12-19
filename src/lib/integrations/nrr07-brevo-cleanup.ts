@@ -1,6 +1,7 @@
 import "server-only";
 /**
- * NRR 07 – Brevo Clean-up (server only, optional).
+ * Brevo Clean-up (server only, optional). Formerly labelled "NRR 07"; NRR 07 is now
+ * the Make SMS Campaign Sender, so this scenario has no NRR number.
  *
  * After a client has been permanently deleted from NRR, the owner may ask a
  * Make.com scenario to remove the Brevo assets NRR created for that client:
@@ -10,14 +11,17 @@ import "server-only";
  *
  * Results are reported per item exactly as Make.com confirms them; anything it
  * doesn't confirm is shown as unconfirmed, to be checked in Brevo by hand.
- * Unset MAKE_NRR07_WEBHOOK_URL = manual clean-up only.
- * Contract: docs/nrr07-brevo-cleanup-contract.md.
+ * Unset MAKE_BREVO_CLEANUP_WEBHOOK_URL (or the legacy MAKE_NRR07_WEBHOOK_URL) = manual clean-up only.
+ * Contract: docs/brevo-cleanup-contract.md.
  */
 
 import { callMakeWebhook, getMakeWebhookUrl, MAKE_TIMEOUT_MS, type MakeCallResult, type ParseOutcome } from "./make-webhook";
 
+export const BREVO_CLEANUP_ENV = "MAKE_BREVO_CLEANUP_WEBHOOK_URL";
+/** Legacy name, still read so an existing setting keeps working. */
 export const NRR07_ENV = "MAKE_NRR07_WEBHOOK_URL";
-export const getNrr07WebhookUrl = (env: Record<string, string | undefined> = process.env) => getMakeWebhookUrl(NRR07_ENV, env);
+export const getNrr07WebhookUrl = (env: Record<string, string | undefined> = process.env) =>
+  getMakeWebhookUrl(BREVO_CLEANUP_ENV, env) ?? getMakeWebhookUrl(NRR07_ENV, env);
 
 export type CleanupOutcome = "deleted" | "not_found" | "skipped" | "failed";
 export interface CleanupItemResult { type: "list" | "draft_campaign"; id: string; outcome: CleanupOutcome; detail: string | null }

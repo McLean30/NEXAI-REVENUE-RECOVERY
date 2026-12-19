@@ -90,7 +90,7 @@ export function getServerConfigStatus(): ConfigStatus[] {
     { key: "NRR_CAMPAIGN_SENDING_ENABLED", label: "Live campaign sending switch (off until a real send is authorised)", configured: process.env.NRR_CAMPAIGN_SENDING_ENABLED === "true", serverOnly: true, milestone: "Live sending" },
     { key: "MAKE_NRR04_WEBHOOK_URL", label: "Make.com NRR 04 webhook", configured: has("MAKE_NRR04_WEBHOOK_URL"), serverOnly: true, milestone: "5" },
     { key: "MAKE_NRR05_WEBHOOK_URL", label: "Make.com NRR 05 Brevo audience sync webhook", configured: has("MAKE_NRR05_WEBHOOK_URL"), serverOnly: true, milestone: "Phase 6" },
-    { key: "MAKE_NRR07_WEBHOOK_URL", label: "Make.com NRR 07 Brevo clean-up webhook (optional)", configured: has("MAKE_NRR07_WEBHOOK_URL"), serverOnly: true, milestone: "Client deletion" },
+    { key: "MAKE_BREVO_CLEANUP_WEBHOOK_URL", label: "Make.com Brevo clean-up webhook (optional)", configured: has("MAKE_BREVO_CLEANUP_WEBHOOK_URL") || has("MAKE_NRR07_WEBHOOK_URL"), serverOnly: true, milestone: "Client deletion" },
     { key: "NRR_INBOUND_REPLIES_ENABLED", label: "Reply tracking endpoints switch (off until approved)", configured: process.env.NRR_INBOUND_REPLIES_ENABLED === "true", serverOnly: true, milestone: "Reply tracking" },
     { key: "NRR_INBOUND_SIGNING_SECRET", label: "Reply tracking request signing secret (shared with Make.com; 32+ characters)", configured: inboundSecretsOk("NRR_INBOUND_SIGNING_SECRET"), serverOnly: true, milestone: "Reply tracking" },
     { key: "NRR_INBOUND_DB_SECRET", label: "Reply tracking database secret (server only; 32+ characters, different from the signing secret)", configured: inboundSecretsOk("NRR_INBOUND_DB_SECRET"), serverOnly: true, milestone: "Reply tracking" },

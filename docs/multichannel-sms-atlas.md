@@ -49,6 +49,7 @@ Every new integration is **off** by default.
 | `20261219130000_nrr_sms_foundations.sql` | SMS campaigns, devices, checks, batches, messages, delivery events, inbound SMS, secret-gated machine functions, audit entity list | `…_nrr_sms_foundations.rollback.sql` |
 | `20261219140000_nrr_unified_inbox.sql` | lead triage columns and rules, SMS → lead, inbox counts | `…_nrr_unified_inbox.rollback.sql` |
 | `20261219150000_nrr_atlas.sql` | Atlas conversations/messages; `nrr_delete_client` extended to the new tables | `…_nrr_atlas.rollback.sql` |
+| `20261219160000_nrr_sms_controls_and_integrations.sql` | Sending pause and emergency shutdown. Atomic per-device and per-client daily limits, counting reserved and uncertain batches. Fresh pre-send availability gate. Quiet hours enforced in the database. NRR 07 per-recipient reconciliation and partial acceptance. NRR 08 fields. Scheduled jobs. Atlas run tracking and the tool-facts function. | `…_nrr_sms_controls_and_integrations.rollback.sql` |
 
 **Local verification (all suites pass):**
 
@@ -65,63 +66,31 @@ New suites: `nrr-multichannel-contacts-test.sql`, `nrr-sms-foundations-test.sql`
 **SMS** (all unset):
 - `NRR_SMS_ENABLED`, `NRR_SMS_MAKE_ENABLED`, `NRR_SMS_SEND_ENABLED`
 - `NRR_MAKE_SMS_SEND_WEBHOOK_URL`, `NRR_SMS_DEVICE_ID`
-- `NRR_SMS_BATCH_SIZE`, `NRR_SMS_DAILY_LIMIT`, `NRR_SMS_DEVICE_DAILY_LIMIT`, `NRR_SMS_QUIET_START`, `NRR_SMS_QUIET_END`
+- `NRR_SMS_BATCH_SIZE`, `NRR_SMS_DAILY_LIMIT`, `NRR_SMS_QUIET_START`, `NRR_SMS_QUIET_END` (server caps; per-client and per-phone limits are set on SMS Health)
 - `NRR_SMS_INBOUND_ENABLED`, `NRR_SMS_SIGNING_SECRET`, `NRR_SMS_DB_SECRET`
 
-**Atlas** (all unset): `NRR_ATLAS_MAKE_ENABLED`, `NRR_MAKE_ATLAS_WEBHOOK_URL`, `NRR_ATLAS_ENDPOINTS_ENABLED`.
+**Make API** (all unset): `MAKE_API_ZONE`, `MAKE_API_TOKEN`.
+
+**Atlas** (all unset): `NRR_ATLAS_MAKE_ENABLED`, `NRR_ATLAS_SCENARIO_ID`, `NRR_ATLAS_ENDPOINTS_ENABLED`, `NRR_ATLAS_TOOLS_DB_SECRET`.
+
+**SMS additions** (all unset): `NRR_SMS_RELAY_API_KEY`, `NRR_SMS_AVAILABILITY_CHECK_ENABLED`, `NRR_SMS_DEVICE_HEALTH_SCENARIO_ID`.
+
+**Brevo clean-up:** `MAKE_BREVO_CLEANUP_WEBHOOK_URL`, which replaces `MAKE_NRR07_WEBHOOK_URL`; the old name is still read.
 
 **Unchanged:** `NRR_CAMPAIGN_SENDING_ENABLED` stays unset/false.
 
 ## 5. Make scenario requirements (scenarios NOT modified)
 
-**NRR 07 SMS Campaign Sender (9285739)**
+The exact contracts are in **`docs/make-integration-contracts.md`**:
 
-Receives the request below:
+- NRR 07 per-recipient response.
+- NRR 08's 16 fields and authentication.
+- NRR 09 delivery events.
+- NRR 09B health and pre-send checks.
+- NRR 10 scenario inputs and outputs via Make's scenario-run API.
+- The Atlas specialist tools.
 
-```json
-{
-  "request_id": "...",
-  "batch_id": "...",
-  "client_id": "...",
-  "campaign_id": "...",
-  "provider": "textbee",
-  "approved": true,
-  "send_enabled": false,
-  "simulation": true,
-  "device_id": "...",
-  "recipient_count": 1,
-  "messages": [{ "customer_id": "...", "phone_number": "+447700900123", "message": "..." }]
-}
-```
-
-It must answer with JSON echoing `request_id`, a `status` and `simulation`:
-- `status` is one of `simulated`, `accepted`, `rejected`, `disabled` or `failed`. Anything else is treated as uncertain.
-- Optionally include `accepted_count` and `messages[{customer_id, status, provider_message_id}]`.
-- It must **not** send when `simulation` is true or `send_enabled` is false.
-- A response with `simulation:false` to a simulation request is recorded as uncertain.
-
-**NRR 08 Incoming SMS Replies (9285766)**
-- POST signed JSON `{message_id, device_id, sender, body, received_at}` to `/api/sms/inbound`.
-- **This shape is provisional and must be confirmed before live capture.**
-- Source-side filtering on the phone or in Make is required before activation, so that personal messages and OTPs never leave the device.
-
-**NRR 09 SMS Delivery Monitoring (9285792)**
-- POST `{event_id, provider_message_id | message_id, status, occurred_at}` to `/api/sms/delivery`.
-
-**NRR 09B Device Health (9292507)**
-- POST `{check_id, device_id, observed_at, online, battery_percent, charging, connectivity, signal_bars, sending_available, pending_messages, failed_last_hour, check_kind}` to `/api/sms/device-health`.
-- Send one every 12 h, plus a `pre_send` check before live batches.
-
-**Signing for all three:** header `x-nrr-signature: v1=<hmac-sha256 hex of "<ts>.<raw body>">` with `NRR_SMS_SIGNING_SECRET`, plus header `x-nrr-timestamp` (unix seconds, ±5 min).
-
-**NRR 10 Atlas (9299508; 10A 9299656, 10B 9300234, 10C 9300568, 10D 9300759)**
-- Receives the Atlas input contract: `request_id`, `conversation_id`, `operator_id`, `client_id`, `campaign_id`, `customer_id`, `request_type`, `message`, `simulation_mode`.
-- Must return the output contract: `request_id`, `conversation_id`, `client_id`, `summary`, `analysis`, `recommendations`, `opportunities`, `suggested_actions`, `suggested_message`, `priority`, `supporting_evidence`, `missing_information`, `requires_human_review`, `warnings`, `financials`.
-- Money is given as `{kind, amount_minor (int|null), unit:"GBP_minor"}`.
-- Invalid answers fall back to the built-in rules.
-- Sub-scenarios 10A–10D are expected to read `/api/atlas/*`, which still needs a signed machine-access mode before they can.
-
-**Naming note:** `docs/nrr07-brevo-cleanup-contract.md` describes an earlier, never-built "NRR 07 Brevo clean-up" idea (`MAKE_NRR07_WEBHOOK_URL`). The live Make NRR 07 is the SMS sender. The clean-up contract should be renumbered if it is ever built.
+Each change needed in Make before go-live is marked **Required change in Make (not done)** in that document.
 
 ## 6. Deployment sequence (when the owner approves — not done)
 
@@ -143,9 +112,10 @@ It must answer with JSON echoing `request_id`, a `status` and `simulation`:
 **SMS**
 - **No live SMS has been sent or received.** The Make adapters are tested against mocked responses only.
 - Per-message delivery needs NRR 07 to return `provider_message_id`s. Until then, delivery events can only match by NRR `message_id`.
-- `NRR_SMS_DEVICE_DAILY_LIMIT` is read but not yet enforced across clients in the database: the per-client daily limit is. Scheduled sending is stored (`scheduled_for`) and respected (a batch can't run early), but there is no automatic scheduler — a person runs each batch.
+- Per-phone and per-client daily limits are enforced atomically in the database. Reserved and uncertain submissions count towards both.
+- Scheduled jobs exist (schedule, pause, resume, cancel; approval re-validated when claimed), but there is **no automatic executor**: an owner/admin runs a due job. Unattended execution would need a dedicated service identity for the database functions, which is deliberately not built.
 - Device health shows only what NRR 09B reports. Battery and connectivity stay "Unknown" until it does.
-- Per-client SMS settings (enable, limits, sender label) exist in the database but have no settings screen yet.
+- Per-client SMS settings (on/off, daily limit, maximum batch, quiet hours), per-phone limits, the sending pause and emergency shutdown are managed on SMS Health (owners/admins). There is no sender-label field on that screen yet.
 
 **Inbox**
 - Outbound replies from the inbox are not available (interface notes only).

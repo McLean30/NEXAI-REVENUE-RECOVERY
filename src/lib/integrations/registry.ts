@@ -96,7 +96,7 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
   },
   {
     id: "nrr-07",
-    name: "NRR 07 – Brevo Clean-up",
+    name: "Brevo Clean-up (optional)",
     provider: "Make.com",
     purpose: "Optional: after a client is deleted, removes the Brevo lists and unsent drafts NRR created for it. Never deletes contacts.",
     milestone: "Client deletion",

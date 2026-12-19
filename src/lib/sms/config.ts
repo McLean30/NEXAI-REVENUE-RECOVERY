@@ -10,7 +10,7 @@
  *   NRR_SMS_DEVICE_ID               the authorised Textbee device id
  *   NRR_SMS_BATCH_SIZE              messages per request (default 20, max 100)
  *   NRR_SMS_DAILY_LIMIT             per client per day (default 100, max 1000)
- *   NRR_SMS_DEVICE_DAILY_LIMIT      per device per day across all clients (default 200, max 2000)
+ *   (Per-device daily limits are set per phone on SMS Health and enforced in the database.)
  *   NRR_SMS_QUIET_START / _END      hours (Europe/London), default 20 and 9
  *   NRR_SMS_INBOUND_ENABLED=true    accept incoming SMS / delivery / device-health events
  */
@@ -26,7 +26,6 @@ export interface SmsConfig {
   deviceId: string | null;
   batchSize: number;
   dailyLimit: number;
-  deviceDailyLimit: number;
   quietStartHour: number;
   quietEndHour: number;
 }
@@ -51,7 +50,6 @@ export function readSmsConfig(env: Record<string, string | undefined> = process.
     deviceId: device && /^[A-Za-z0-9_-]{4,100}$/.test(device) ? device : null,
     batchSize: int(env.NRR_SMS_BATCH_SIZE, 20, 1, 100),
     dailyLimit: int(env.NRR_SMS_DAILY_LIMIT, 100, 1, 1000),
-    deviceDailyLimit: int(env.NRR_SMS_DEVICE_DAILY_LIMIT, 200, 1, 2000),
     quietStartHour: int(env.NRR_SMS_QUIET_START, 20, 0, 23),
     quietEndHour: int(env.NRR_SMS_QUIET_END, 9, 0, 23),
   };
