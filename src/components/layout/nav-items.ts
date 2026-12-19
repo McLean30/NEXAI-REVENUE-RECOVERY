@@ -1,6 +1,8 @@
 import {
   Database,
   LayoutDashboard,
+  Activity,
+  Bot,
   MessageSquareReply,
   PoundSterling,
   Settings,
@@ -29,6 +31,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/", label: "Overview", shortLabel: "Overview", icon: LayoutDashboard },
       { href: "/clients", label: "Clients", shortLabel: "Clients", icon: Users },
+      { href: "/atlas", label: "Atlas", shortLabel: "Atlas", icon: Bot },
     ],
   },
   {
@@ -42,7 +45,10 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: "Workspace",
-    items: [{ href: "/settings", label: "Settings", shortLabel: "Settings", icon: Settings }],
+    items: [
+      { href: "/sms-health", label: "SMS Health", shortLabel: "SMS Health", icon: Activity },
+      { href: "/settings", label: "Settings", shortLabel: "Settings", icon: Settings },
+    ],
   },
 ];
 

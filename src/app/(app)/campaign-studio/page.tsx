@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { INTEGRATION_STATUS_LABELS, MAKE_SCENARIOS, formatVerifiedOn } from "@/lib/integrations/registry";
 import { Suspense } from "react";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
+import { ButtonLink } from "@/components/ui/button";
+import { MessageSquareText } from "lucide-react";
 import { DemoCampaignStudio, type ScenarioStatus } from "@/components/campaigns/demo-campaign-studio";
 import { LiveCampaignStudio } from "@/components/campaigns/live-campaign-studio";
 import { requireStaff } from "@/lib/auth/staff";
@@ -26,6 +28,7 @@ export default function CampaignStudioPage() {
         <PageHeader
           title="Campaign Studio"
           description="Review and edit AI-generated campaign drafts for the fictional demo client. Nothing here can send email."
+          actions={<ButtonLink href="/campaign-studio/sms" variant="secondary" icon={<MessageSquareText className="size-4" aria-hidden />}>SMS composer</ButtonLink>}
         />
         <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
           <DemoCampaignStudio scenarios={statuses} {...demoFacts()} />
@@ -38,6 +41,7 @@ export default function CampaignStudioPage() {
       <PageHeader
         title="Campaign Studio"
         description="Review and edit AI-generated campaign drafts, and prepare unsent Brevo drafts. Nothing here can send email."
+        actions={<ButtonLink href="/campaign-studio/sms" variant="secondary" icon={<MessageSquareText className="size-4" aria-hidden />}>SMS campaigns</ButtonLink>}
       />
       <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
         <LiveStudio scenarios={statuses} />
