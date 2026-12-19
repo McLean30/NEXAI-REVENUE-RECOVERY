@@ -7,20 +7,21 @@
 export interface AtlasFacts {
   scope: { clientId: string | null; clientName: string | null; clientCount: number };
   generatedAt: string;
+  /** Each count is null when it couldn't be read (e.g. a column not in this database) — never 0 for unknown. */
   customers: {
     total: number;
-    emailEligible: number;
-    smsEligible: number;
-    withMobile: number;
+    emailEligible: number | null;
+    smsEligible: number | null;
+    withMobile: number | null;
     /** Last purchase more than 18 months ago (known dates only). */
-    dormant: number;
-    unknownLastPurchase: number;
-    serviceDueSoon: number;
-    serviceOverdue: number;
+    dormant: number | null;
+    unknownLastPurchase: number | null;
+    serviceDueSoon: number | null;
+    serviceOverdue: number | null;
   } | null;
   quotations: { outstanding: number; withValue: number; valueMinor: number | null; expiringSoon: number } | null;
   replies: { unread: number; urgent: number; interested: number; callbacks: number; awaitingHandover: number; followUpDue: number } | null;
-  campaigns: { emailDrafts: number; smsCampaigns: number | null };
+  campaigns: { emailDrafts: number | null; smsCampaigns: number | null };
   revenue: {
     entries: number;
     confirmedMinor: number | null;
@@ -72,8 +73,7 @@ export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, no
     count(head("nrr_contacts").lt("next_service_due", today)),
   ]);
   const customers = total === null ? null : {
-    total, emailEligible: emailEligible ?? 0, smsEligible: smsEligible ?? 0, withMobile: withMobile ?? 0, dormant: dormant ?? 0,
-    unknownLastPurchase: unknownLast ?? 0, serviceDueSoon: dueSoon ?? 0, serviceOverdue: overdue ?? 0,
+    total, emailEligible, smsEligible, withMobile, dormant, unknownLastPurchase: unknownLast, serviceDueSoon: dueSoon, serviceOverdue: overdue,
   };
 
   let quotations: AtlasFacts["quotations"] = null;
@@ -100,7 +100,7 @@ export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, no
     }
   }
 
-  const emailDrafts = (await count(head("nrr_campaigns").eq("status", "draft"))) ?? 0;
+  const emailDrafts = await count(head("nrr_campaigns").eq("status", "draft"));
   const smsCampaigns = await count(head("nrr_sms_campaigns").not("state", "in", "(completed,cancelled)"));
 
   let revenue: AtlasFacts["revenue"] = null;

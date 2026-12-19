@@ -4,6 +4,8 @@
 -- the CREATE statements of nrr_sms_prepare_batch, nrr_sms_record_submission and
 -- nrr_sms_capture_inbound (and their grants) to restore the earlier versions.
 begin;
+drop function if exists public.nrr_atlas_tool_facts(text, uuid, text);
+drop table if exists nrr_private.atlas_tool_config;
 drop table if exists public.nrr_atlas_runs, public.nrr_sms_schedules, public.nrr_sms_provider_results, public.nrr_sms_controls;
 drop function if exists public.nrr_sms_prepare_batch(uuid, uuid, text, jsonb, int, int, text, boolean, uuid);
 drop function if exists public.nrr_sms_record_submission(uuid, text, text, int, jsonb);

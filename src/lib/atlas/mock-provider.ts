@@ -12,8 +12,9 @@ type FullRec = AtlasResponse["recommendations"][number];
 type Rec = Omit<FullRec, "value"> & { value?: FullRec["value"] };
 type Opp = AtlasResponse["opportunities"][number];
 
-const n = (x: number) => x.toLocaleString("en-GB");
-const plural = (x: number, one: string, many = `${one}s`) => `${n(x)} ${x === 1 ? one : many}`;
+/** Unknown counts read as "an unknown number of", never 0. */
+const n = (x: number | null) => (x === null ? "an unknown number of" : x.toLocaleString("en-GB"));
+const plural = (x: number | null, one: string, many = `${one}s`) => `${n(x)} ${x === 1 ? one : many}`;
 
 function financials(f: AtlasFacts): MoneyFigure[] {
   const r = f.revenue;
@@ -32,7 +33,7 @@ function missing(f: AtlasFacts): string[] {
   const m: string[] = [];
   if (!f.customers) m.push("Customer database figures couldn't be read.");
   else if (f.customers.total === 0) m.push("No customers have been imported yet.");
-  if (f.customers && f.customers.unknownLastPurchase > 0) m.push(`${plural(f.customers.unknownLastPurchase, "customer")} without a last purchase date.`);
+  if (f.customers && (f.customers.unknownLastPurchase ?? 0) > 0) m.push(`${plural(f.customers.unknownLastPurchase, "customer")} without a last purchase date.`);
   if (!f.quotations) m.push("Quotations aren't recorded in this database yet.");
   if (!f.replies) m.push("Reply triage (unified inbox) isn't available in this database yet.");
   if (!f.revenue) m.push("Revenue entries couldn't be read.");
@@ -80,20 +81,20 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     }
     case "losing_revenue": {
       summary = `Possible revenue leaks for ${who}, from the data available.`;
-      if (c && c.dormant > 0) opps.push({ title: "Dormant customers", description: `${plural(c.dormant, "customer")} haven't bought in over ${DORMANT_MONTHS} months.`, priority: "high", confidence: "medium", customer_count: c.dormant, value: null, evidence: [`Last purchase date before the ${DORMANT_MONTHS}-month cut-off`] });
+      if (c && (c.dormant ?? 0) > 0) opps.push({ title: "Dormant customers", description: `${plural(c.dormant, "customer")} haven't bought in over ${DORMANT_MONTHS} months.`, priority: "high", confidence: "medium", customer_count: c.dormant, value: null, evidence: [`Last purchase date before the ${DORMANT_MONTHS}-month cut-off`] });
       if (f.quotations && f.quotations.outstanding > 0) opps.push({ title: "Unconverted quotations", description: `${plural(f.quotations.outstanding, "quotation")} still outstanding.`, priority: "high", confidence: "high", customer_count: null, value: moneyFigure("outstanding_quotation_value", f.quotations.valueMinor), evidence: [] });
       if (f.replies && f.replies.unread + f.replies.followUpDue > 0) opps.push({ title: "Replies waiting", description: `${n(f.replies.unread)} unread and ${n(f.replies.followUpDue)} follow-ups due — interested customers can go cold.`, priority: "high", confidence: "high", customer_count: null, value: null, evidence: [] });
-      if (c && c.serviceOverdue > 0) opps.push({ title: "Overdue services", description: `${plural(c.serviceOverdue, "customer")} are past their next service date.`, priority: "medium", confidence: "high", customer_count: c.serviceOverdue, value: null, evidence: [] });
+      if (c && (c.serviceOverdue ?? 0) > 0) opps.push({ title: "Overdue services", description: `${plural(c.serviceOverdue, "customer")} are past their next service date.`, priority: "medium", confidence: "high", customer_count: c.serviceOverdue, value: null, evidence: [] });
       if (opps.length === 0) analysis = "No clear leaks are visible in the data available.";
       break;
     }
     case "dormant_customers": {
       summary = c ? `${plural(c.dormant, "customer")} of ${who} haven't bought in over ${DORMANT_MONTHS} months.` : "Customer data isn't available.";
-      if (c && c.dormant > 0) {
+      if (c && (c.dormant ?? 0) > 0) {
         opps.push({ title: "Win back dormant customers", description: "A reactivation campaign to eligible dormant customers.", priority: "high", confidence: "medium", customer_count: c.dormant, value: null, evidence: [] });
         actions.push({ label: "Review a dormant-customer segment", kind: "review_segment", requires_human_review: true });
       }
-      if (c && c.unknownLastPurchase > 0) warnings.push(`${plural(c.unknownLastPurchase, "customer")} have no last purchase date, so they can't be judged dormant or not.`);
+      if (c && (c.unknownLastPurchase ?? 0) > 0) warnings.push(`${plural(c.unknownLastPurchase, "customer")} have no last purchase date, so they can't be judged dormant or not.`);
       break;
     }
     case "outstanding_quotations": {
@@ -108,8 +109,8 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     }
     case "fill_diary": {
       summary = `Ways to fill the diary for ${who}.`;
-      if (c && c.serviceDueSoon > 0) opps.push({ title: "Services due in the next 30 days", description: "Remind customers whose next service is due.", priority: "high", confidence: "high", customer_count: c.serviceDueSoon, value: null, evidence: [] });
-      if (c && c.serviceOverdue > 0) opps.push({ title: "Overdue services", description: "Customers past their service date.", priority: "medium", confidence: "high", customer_count: c.serviceOverdue, value: null, evidence: [] });
+      if (c && (c.serviceDueSoon ?? 0) > 0) opps.push({ title: "Services due in the next 30 days", description: "Remind customers whose next service is due.", priority: "high", confidence: "high", customer_count: c.serviceDueSoon, value: null, evidence: [] });
+      if (c && (c.serviceOverdue ?? 0) > 0) opps.push({ title: "Overdue services", description: "Customers past their service date.", priority: "medium", confidence: "high", customer_count: c.serviceOverdue, value: null, evidence: [] });
       if (f.replies && f.replies.callbacks > 0) opps.push({ title: "Callback requests", description: "Customers who asked to be called.", priority: "high", confidence: "high", customer_count: f.replies.callbacks, value: null, evidence: [] });
       if (opps.length) suggested = { channel: "sms", text: `Hi {first_name}, it's ${f.scope.clientName ?? "{business_name}"}. Your service is due — reply YES and we'll find a time that suits you. Reply STOP to opt out.` };
       break;
@@ -125,7 +126,7 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     }
     case "next_campaign": {
       summary = `A suggested next campaign for ${who}.`;
-      const best = c && c.serviceDueSoon > 0 ? "service reminders" : c && c.dormant > 0 ? "dormant customer reactivation" : f.topServices[0] ? `a follow-up to customers who had ${f.topServices[0].label}` : null;
+      const best = c && (c.serviceDueSoon ?? 0) > 0 ? "service reminders" : c && (c.dormant ?? 0) > 0 ? "dormant customer reactivation" : f.topServices[0] ? `a follow-up to customers who had ${f.topServices[0].label}` : null;
       if (best) recs.push({ title: `Consider ${best}`, detail: "Prepare a draft and check the audience; only eligible customers can be contacted, and nothing is sent without approval.", priority: "medium", confidence: "medium", evidence: [], requires_human_review: true });
       else analysis = "There isn't enough customer data to suggest a campaign.";
       actions.push({ label: "Draft a campaign in Campaign Studio", kind: "draft_campaign", requires_human_review: true });

@@ -66,6 +66,8 @@ const INBOUND_PATHS = new Set(["/api/inbound/reply", "/api/inbound/classificatio
 const RELAY_PATHS = new Set(["/api/inbound/relay/reply", "/api/inbound/relay/classification"]);
 /** SMS machine endpoints (Make NRR 08/09/09B): signed requests, closed unless NRR_SMS_INBOUND_ENABLED=true. */
 const SMS_MACHINE_PATHS = new Set(["/api/sms/inbound", "/api/sms/delivery", "/api/sms/device-health"]);
+/** Atlas specialist endpoints: Make tool calls carry a single-request bearer token (checked in the route). */
+const ATLAS_TOOL_PATHS = new Set(["/api/atlas/customer-intelligence", "/api/atlas/campaign-intelligence", "/api/atlas/revenue-performance", "/api/atlas/operational-intelligence"]);
 const relayKeySet = () => (process.env.NRR_RELAY_API_KEY ?? "").length >= 43;
 
 export async function proxy(request: NextRequest) {
@@ -81,7 +83,11 @@ export async function proxy(request: NextRequest) {
     return res;
   }
 
-  if (RELAY_PATHS.has(request.nextUrl.pathname) && request.method === "POST" && relayKeySet()) {
+  if (ATLAS_TOOL_PATHS.has(request.nextUrl.pathname) && request.method === "POST" && process.env.NRR_ATLAS_ENDPOINTS_ENABLED === "true"
+      && (request.headers.get("authorization") ?? "").startsWith("Bearer ")) {
+    return NextResponse.next({ request });
+  }
+    if (RELAY_PATHS.has(request.nextUrl.pathname) && request.method === "POST" && relayKeySet()) {
     // No session work for machine requests: the route checks the key itself.
     return NextResponse.next({ request });
   }

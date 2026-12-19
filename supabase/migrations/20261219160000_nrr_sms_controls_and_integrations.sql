@@ -555,3 +555,46 @@ revoke all on function public.nrr_sms_capture_inbound(text, jsonb) from authenti
 
 -- Atlas entity already in the audit list; client deletion: schedules and provider results cascade
 -- with their campaign/batch rows, Atlas runs cascade with conversations.
+
+-- -----------------------------------------------------------------------------
+-- Atlas specialist tools (NRR 10's four tools → /api/atlas/*).
+-- When an operator asks Atlas, the server stores the request's aggregate facts
+-- (already limited by that operator's Row Level Security) and the sha256 of a
+-- random single-request token. Make's tools present the token; this function
+-- returns ONLY that request's snapshot, for 15 minutes, while the run is
+-- unfinished. Secret-gated and NOT granted to anon (activation is separate).
+-- -----------------------------------------------------------------------------
+alter table public.nrr_atlas_runs
+  add column facts jsonb check (facts is null or (jsonb_typeof(facts) = 'object' and pg_column_size(facts) <= 65536)),
+  add column tool_token_sha256 text check (tool_token_sha256 is null or tool_token_sha256 ~ '^[0-9a-f]{64}$');
+
+create table nrr_private.atlas_tool_config (
+  id             int primary key default 1 check (id = 1),
+  secret_sha256  text check (secret_sha256 is null or secret_sha256 ~ '^[0-9a-f]{64}$'),
+  enabled        boolean not null default false,
+  updated_at     timestamptz not null default now()
+);
+insert into nrr_private.atlas_tool_config (id) values (1);
+revoke all on table nrr_private.atlas_tool_config from public, anon, authenticated;
+
+create function public.nrr_atlas_tool_facts(p_secret text, p_request_id uuid, p_token text)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare cfg nrr_private.atlas_tool_config; r public.nrr_atlas_runs;
+begin
+  select * into cfg from nrr_private.atlas_tool_config where id = 1;
+  if cfg.secret_sha256 is null or not cfg.enabled or p_secret is null or length(p_secret) < 32
+     or encode(sha256(convert_to(p_secret, 'UTF8')), 'hex') <> cfg.secret_sha256 then
+    raise exception 'not permitted' using errcode = '42501';
+  end if;
+  select * into r from public.nrr_atlas_runs where request_id = p_request_id;
+  if r.request_id is null or r.tool_token_sha256 is null or p_token is null or length(p_token) < 32
+     or encode(sha256(convert_to(p_token, 'UTF8')), 'hex') <> r.tool_token_sha256 then
+    raise exception 'not permitted' using errcode = '42501';
+  end if;
+  if r.status not in ('starting', 'pending') or r.started_at < now() - interval '15 minutes' then
+    raise exception 'This Atlas request has expired' using errcode = '42501';
+  end if;
+  return jsonb_build_object('request_id', r.request_id, 'client_id', r.client_id, 'facts', r.facts);
+end;
+$$;
+revoke all on function public.nrr_atlas_tool_facts(text, uuid, text) from public, anon, authenticated;

@@ -52,7 +52,7 @@ export function AttentionQueue({ q }: { q: Queue }) {
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile icon={<Users className="size-4" aria-hidden />} label="Customers" value={f.customers ? f.customers.total.toLocaleString("en-GB") : "—"} sub={f.customers ? `${f.customers.emailEligible.toLocaleString("en-GB")} email · ${f.customers.smsEligible.toLocaleString("en-GB")} SMS eligible` : "Not available"} />
+        <Tile icon={<Users className="size-4" aria-hidden />} label="Customers" value={f.customers ? f.customers.total.toLocaleString("en-GB") : "—"} sub={f.customers ? `${f.customers.emailEligible?.toLocaleString("en-GB") ?? "—"} email · ${f.customers.smsEligible?.toLocaleString("en-GB") ?? "—"} SMS eligible` : "Not available"} />
         <Tile icon={<MessageSquare className="size-4" aria-hidden />} label="Interested replies" value={f.replies ? f.replies.interested.toLocaleString("en-GB") : "—"} sub={f.replies ? `${f.replies.awaitingHandover} ready to hand over` : "Inbox update not applied"} />
         <Tile icon={<PoundSterling className="size-4" aria-hidden />} label="Recovered revenue" value={f.revenue ? formatMinor({ amount_minor: f.revenue.confirmedMinor }) : "Not known"} sub={f.revenue ? `Commission outstanding ${formatMinor({ amount_minor: f.revenue.commissionOutstandingMinor })}` : "Not available"} />
         <Tile icon={<Activity className="size-4" aria-hidden />} label="SMS" value={q.sms ? `${q.sms.active} active` : "Not set up"}

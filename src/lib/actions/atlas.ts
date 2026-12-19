@@ -1,6 +1,6 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getStaffAccess } from "@/lib/auth/staff";
@@ -111,9 +111,16 @@ export async function askAtlasAction(input: unknown): Promise<Result<AskResult>>
     message: p.data.message,
     simulation_mode: true,
   };
+  // Facts are read as this operator (Row Level Security), before anything is started.
+  const facts = await gatherAtlasFacts(supabase, conv.client_id);
+  const toolToken = useMake ? randomBytes(32).toString("base64url") : undefined;
   if (useMake) {
     // Record the run BEFORE starting it: one active run per conversation, so a double click or a retry can't start a second execution.
-    const { error: runErr } = await supabase.from("nrr_atlas_runs").insert({ request_id: requestId, conversation_id: conv.id, operator_id: s.staff.userId, scenario_id: atlasScenarioId() });
+    // The specialist tools can read this request's facts snapshot with the token (only its hash is stored).
+    const { error: runErr } = await supabase.from("nrr_atlas_runs").insert({
+      request_id: requestId, conversation_id: conv.id, operator_id: s.staff.userId, scenario_id: atlasScenarioId(),
+      facts, tool_token_sha256: createHash("sha256").update(toolToken!).digest("hex"),
+    });
     if (runErr) return fail(runErr.code === "23505" ? "busy" : "error", runErr.code === "23505" ? "Atlas is still working on your previous question in this conversation." : "Couldn't start Atlas.");
   }
   const { error: qErr } = await supabase.from("nrr_atlas_messages").insert({
@@ -123,14 +130,13 @@ export async function askAtlasAction(input: unknown): Promise<Result<AskResult>>
   if (conv.title === "New conversation") {
     await supabase.from("nrr_atlas_conversations").update({ title: req.message.slice(0, 80) }).eq("id", conv.id);
   }
-  const facts = await gatherAtlasFacts(supabase, conv.client_id);
   if (!useMake) {
     const { provider, response } = askAtlasMock(req, facts);
     if (!(await saveAnswer(supabase, req, response, provider))) return fail("error", "Atlas answered but the answer couldn't be saved.");
     revalidatePath("/atlas");
     return { ok: true, data: { status: "answered", response, provider } };
   }
-  const run = await startAtlasExecution(req);
+  const run = await startAtlasExecution(req, { toolToken });
   if (run.kind === "uncertain") return settle(supabase, req, { state: "uncertain", reason: run.reason });
   if (run.kind === "not_started") {
     if (run.reason === "already_running") {

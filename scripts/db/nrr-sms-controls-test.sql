@@ -195,6 +195,23 @@ begin
   if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[runs private]'; end if;
   execute 'reset role';
 
+  -- 10. Atlas tool facts: secret + per-request token, only that request's snapshot, not granted to anon.
+  update public.nrr_atlas_runs set facts = '{"customers":{"total":3}}', tool_token_sha256 = encode(sha256(convert_to('tok-0123456789abcdef0123456789abcdef', 'UTF8')), 'hex')
+    where conversation_id = conv;
+  begin perform public.nrr_atlas_tool_facts('x'||repeat('s', 40), (select request_id from public.nrr_atlas_runs where conversation_id = conv), 'tok-0123456789abcdef0123456789abcdef'); ok := false;
+  exception when insufficient_privilege then ok := true; end;
+  if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[tool facts unconfigured]'; end if;
+  update nrr_private.atlas_tool_config set secret_sha256 = encode(sha256(convert_to(secret, 'UTF8')), 'hex'), enabled = true;
+  j := public.nrr_atlas_tool_facts(secret, (select request_id from public.nrr_atlas_runs where conversation_id = conv), 'tok-0123456789abcdef0123456789abcdef');
+  if (j -> 'facts' -> 'customers' ->> 'total')::int = 3 and (j ->> 'client_id')::uuid = c1 then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[tool facts]'; end if;
+  begin perform public.nrr_atlas_tool_facts(secret, (select request_id from public.nrr_atlas_runs where conversation_id = conv), 'wrong-token-0123456789abcdef0123456789'); ok := false;
+  exception when insufficient_privilege then ok := true; end;
+  if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[tool wrong token]'; end if;
+  update public.nrr_atlas_runs set status = 'completed' where conversation_id = conv;
+  begin perform public.nrr_atlas_tool_facts(secret, (select request_id from public.nrr_atlas_runs where conversation_id = conv), 'tok-0123456789abcdef0123456789abcdef'); ok := false;
+  exception when insufficient_privilege then ok := true; end;
+  if ok and not has_function_privilege('anon', 'public.nrr_atlas_tool_facts(text, uuid, text)', 'execute') then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[tool finished/anon]'; end if;
+
   raise exception 'NRR_RLS_REPORT passed=% failed=% %', passed, failed, report;
 end;
 $test$;

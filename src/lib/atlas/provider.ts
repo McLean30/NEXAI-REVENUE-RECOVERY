@@ -32,8 +32,10 @@ export function atlasMakeEnabled(env: Record<string, string | undefined> = proce
 }
 
 /** The scenario inputs: exactly the Atlas input contract (Start Scenario inputs of the same names). */
-export function atlasScenarioInput(req: AtlasRequest): Record<string, unknown> {
+export function atlasScenarioInput(req: AtlasRequest, toolToken?: string): Record<string, unknown> {
   return {
+    // Single-request token for the specialist tools (/api/atlas/*). Expires with the run (15 min max).
+    ...(toolToken ? { intelligence_token: toolToken } : {}),
     request_id: req.request_id, conversation_id: req.conversation_id, operator_id: req.operator_id, client_id: req.client_id,
     campaign_id: req.campaign_id, customer_id: req.customer_id, request_type: req.request_type, message: req.message,
     simulation_mode: req.simulation_mode,
@@ -96,10 +98,10 @@ export interface MakeDeps {
 }
 
 /** Start the scenario. The caller must have recorded the run first. */
-export async function startAtlasExecution(req: AtlasRequest, deps: MakeDeps = {}): Promise<RunOutcome> {
+export async function startAtlasExecution(req: AtlasRequest, deps: MakeDeps & { toolToken?: string } = {}): Promise<RunOutcome> {
   const cfg = makeApiConfig(deps.env ?? process.env);
   if (!cfg) return { kind: "not_started", status: 0, reason: "unauthorised", message: "Make API isn't configured." };
-  return runScenario(cfg, atlasScenarioId(deps.env ?? process.env), atlasScenarioInput(req), { fetchImpl: deps.fetchImpl });
+  return runScenario(cfg, atlasScenarioId(deps.env ?? process.env), atlasScenarioInput(req, deps.toolToken), { fetchImpl: deps.fetchImpl });
 }
 
 /** Check (and, within waitMs, keep checking) an execution that has started. Never re-runs. */
