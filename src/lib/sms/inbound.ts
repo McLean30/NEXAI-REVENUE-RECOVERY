@@ -21,6 +21,17 @@ export type OptOutSignal = "clear" | "ambiguous" | "none";
 const CLEAR_STOP = /^\s*(stop|stop all|stopall|unsubscribe|end|quit|cancel|opt ?out|remove me|remove)\s*[.!]*\s*$/i;
 const AMBIGUOUS_STOP = /\b(stop|unsubscribe|opt ?out|remove me|don'?t (text|message|contact) me|no more (texts|messages)|take me off|leave me alone|wrong number)\b/i;
 
+/**
+ * Combine our own detection with the flags Make sent (NRR 08). Ours decides;
+ * Make's flags can only make the result MORE cautious: if Make thinks it's an
+ * opt-out but we don't see a clear one, a person reviews it.
+ */
+export function combineOptOut(server: OptOutSignal, source: { detected: boolean | null; ambiguous: boolean | null }): OptOutSignal {
+  if (server === "clear") return "clear";
+  if (server === "ambiguous" || source.detected === true || source.ambiguous === true) return "ambiguous";
+  return "none";
+}
+
 export function detectOptOut(text: string): OptOutSignal {
   if (CLEAR_STOP.test(text)) return "clear";
   return AMBIGUOUS_STOP.test(text) ? "ambiguous" : "none";

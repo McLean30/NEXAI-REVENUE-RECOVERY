@@ -12,7 +12,8 @@ import { inQuietHours, readSmsConfig } from "@/lib/sms/config";
 import { approvalFingerprint, approvalStillValid, canTransition, toBatches } from "@/lib/sms/workflow";
 import { buildNrr07Request, parseNrr07Response } from "@/lib/sms/nrr07";
 import { MakeTextbeeProvider, SimulationProvider, providerFor } from "@/lib/sms/provider";
-import { handleSmsDelivery, handleSmsDeviceHealth, handleSmsInbound } from "@/lib/sms/endpoints";
+import { handleSmsDelivery, handleSmsDeviceHealth, handleSmsInbound, NRR08_FIELDS, nrr08MessageKey, parseNrr08 } from "@/lib/sms/endpoints";
+import { combineOptOut } from "@/lib/sms/inbound";
 import { signInbound } from "@/lib/inbound/handler";
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -136,7 +137,7 @@ describe("inbound SMS rules", () => {
 
 describe("device health", () => {
   const now = new Date("2026-12-19T12:00:00Z");
-  const fresh = { device_id: "d", observed_at: "2026-12-19T11:58:00Z", online: true, battery_percent: 80, charging: false, connectivity: "wifi" as const, sending_available: true };
+  const fresh = { device_id: "d", observed_at: "2026-12-19T11:58:00Z", online: true, battery_percent: 80, charging: false, connectivity: "wifi" as const, sending_available: true, check_kind: "pre_send" as const };
   it("is ok when fresh and healthy", () => {
     expect(assessDevice(fresh, now)).toMatchObject({ state: "online", level: "ok", sendingAvailable: true });
     expect(freshAvailability(fresh, now)).toEqual({ ok: true });
@@ -261,6 +262,44 @@ describe("providers", () => {
   });
 });
 
+const nrr08 = (over: Record<string, unknown> = {}) => ({
+  event_id: "evt-1", provider: "textbee", device_id: "textbee-01", event_type: "MESSAGE_RECEIVED", received_at: "2026-12-19T12:00:00Z",
+  message_body: "Yes please", sender_phone: "+447700900001", source_sms_id: "sms-1", simulation_mode: false, opt_out_detected: false,
+  opt_out_priority: "none", opt_out_ambiguous: false, source_event_type: "sms.received", provider_message_id: "pm-1",
+  source_idempotency_key: "idem-1", webhook_subscription_id: "sub-1", ...over,
+});
+
+describe("NRR 08 contract", () => {
+  it("lists exactly the 16 fields of the saved Make request", () => {
+    expect([...NRR08_FIELDS].sort()).toEqual([
+      "device_id", "event_id", "event_type", "message_body", "opt_out_ambiguous", "opt_out_detected", "opt_out_priority", "provider",
+      "provider_message_id", "received_at", "sender_phone", "simulation_mode", "source_event_type", "source_idempotency_key", "source_sms_id",
+      "webhook_subscription_id",
+    ]);
+    expect(Object.keys(nrr08()).sort()).toEqual([...NRR08_FIELDS].sort());
+  });
+  it("validates required fields and reports which are wrong", () => {
+    expect(parseNrr08(nrr08()).ok).toBe(true);
+    expect(parseNrr08(nrr08({ message_body: "", provider: "other", simulation_mode: "maybe", received_at: "never" }))).toEqual({ ok: false, invalid: ["provider", "received_at", "message_body", "simulation_mode"] });
+    // Optional fields may be null; booleans may arrive as text.
+    const p = parseNrr08(nrr08({ source_sms_id: null, opt_out_detected: "true", provider_message_id: "" }));
+    expect(p.ok && p.event).toMatchObject({ source_sms_id: null, opt_out_detected: true, provider_message_id: null });
+  });
+  it("deduplicates on Make's idempotency key, then the provider SMS id, then the event id", () => {
+    const k = (o: Record<string, unknown>) => { const p = parseNrr08(nrr08(o)); return p.ok ? nrr08MessageKey(p.event) : ""; };
+    expect(k({ event_id: "a" })).toBe(k({ event_id: "b" })); // same idempotency key
+    expect(k({ source_idempotency_key: null })).toBe(k({ source_idempotency_key: null, event_id: "other" })); // same SMS id
+    expect(k({ source_idempotency_key: null, source_sms_id: null, event_id: "a" })).not.toBe(k({ source_idempotency_key: null, source_sms_id: null, event_id: "b" }));
+    expect(k({ device_id: "textbee-02" })).not.toBe(k({}));
+  });
+  it("decides opt-outs itself; Make's flags can only make it more cautious", () => {
+    expect(combineOptOut("clear", { detected: false, ambiguous: false })).toBe("clear");
+    expect(combineOptOut("none", { detected: true, ambiguous: false })).toBe("ambiguous");
+    expect(combineOptOut("none", { detected: false, ambiguous: true })).toBe("ambiguous");
+    expect(combineOptOut("none", { detected: null, ambiguous: null })).toBe("none");
+  });
+});
+
 describe("SMS machine endpoints", () => {
   const SIGN = "s".repeat(40);
   const DBS = "d".repeat(40);
@@ -283,16 +322,39 @@ describe("SMS machine endpoints", () => {
     expect((await handleSmsDeviceHealth(signed({}), { env: { NRR_SMS_INBOUND_ENABLED: "true" }, now: () => now })).status).toBe(503);
   });
 
+  it("accepts the SMS relay key instead of a signature, and refuses a wrong one", async () => {
+    const KEY = "k".repeat(43);
+    const keyed = (k: string) => new Request("http://x/api/sms/inbound", { method: "POST", body: JSON.stringify(nrr08({ simulation_mode: true })), headers: { "x-nrr-relay-key": k } });
+    const e2 = { NRR_SMS_INBOUND_ENABLED: "true", NRR_SMS_RELAY_API_KEY: KEY, NRR_SMS_DB_SECRET: DBS };
+    expect((await handleSmsInbound(keyed(KEY), { env: e2, now: () => now, db: dbWith({}) })).status).toBe(202);
+    expect((await handleSmsInbound(keyed("x".repeat(43)), { env: e2, now: () => now, db: dbWith({}) })).status).toBe(401);
+  });
+
+  it("never stores simulation events or outgoing/status events", async () => {
+    const db = dbWith({});
+    expect(await (await handleSmsInbound(signed(nrr08({ simulation_mode: true })), { env, now: () => now, db })).json()).toMatchObject({ reason: "simulation" });
+    expect(await (await handleSmsInbound(signed(nrr08({ event_type: "MESSAGE_SENT" })), { env, now: () => now, db })).json()).toMatchObject({ reason: "not_an_incoming_sms" });
+    expect(db.rpc).not.toHaveBeenCalled();
+    expect((await handleSmsInbound(signed(nrr08({ message_body: "" })), { env, now: () => now, db })).status).toBe(400);
+  });
+
+  it("stores Make's opt-out flags separately from the server decision", async () => {
+    const db = dbWith({ status: "captured", matched: true, opt_out: "ambiguous" });
+    await handleSmsInbound(signed(nrr08({ message_body: "Thanks, all sorted", opt_out_detected: true })), { env, now: () => now, db });
+    const m = (db.rpc.mock.calls[0] as unknown as [string, { p_message: Record<string, unknown> }])[1].p_message;
+    expect(m).toMatchObject({ opt_out: "ambiguous", source_opt_out: { detected: true, ambiguous: false, priority: "none" }, source_idempotency_key: "idem-1", source_sms_id: "sms-1" });
+  });
+
   it("drops one-time codes before the database is called", async () => {
     const db = dbWith({});
-    const res = await handleSmsInbound(signed({ message_id: "m1", device_id: "textbee-01", sender: "+447700900001", body: "Your login code is 123456. Do not share it.", received_at: "2026-12-19T12:00:00Z" }), { env, now: () => now, db });
+    const res = await handleSmsInbound(signed(nrr08({ sender_phone: "+447700900001", message_body: "Your login code is 123456. Do not share it." })), { env, now: () => now, db });
     expect(res.status).toBe(202);
     expect(db.rpc).not.toHaveBeenCalled();
   });
 
   it("passes opt-out and safety signals, never the client, to the database", async () => {
     const db = dbWith({ status: "captured", matched: true, safety_emergency: true, opt_out: "none" });
-    const res = await handleSmsInbound(signed({ message_id: "m2", device_id: "textbee-01", sender: "07700 900001", body: "I can smell gas", received_at: "2026-12-19T12:00:00Z", client_id: U(7) }), { env, now: () => now, db });
+    const res = await handleSmsInbound(signed({ ...nrr08({ sender_phone: "07700 900001", message_body: "I can smell gas" }), client_id: U(7) }), { env, now: () => now, db });
     expect(res.status).toBe(200);
     const args = (db.rpc.mock.calls[0] as unknown as [string, { p_message: Record<string, unknown> }])[1].p_message;
     expect(args).toMatchObject({ sender: "+447700900001", safety_emergency: true, opt_out: "none" });

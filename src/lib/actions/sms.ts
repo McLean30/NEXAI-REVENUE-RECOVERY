@@ -1,6 +1,5 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { canEditClients, getStaffAccess } from "@/lib/auth/staff";
@@ -8,12 +7,10 @@ import { IS_LIVE_MODE } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/data/supabase-clients";
 import { normalisePhone } from "@/lib/contacts/normalise";
-import { checkSmsBody, personalise } from "@/lib/sms/compose";
-import { inQuietHours, readSmsConfig } from "@/lib/sms/config";
-import { freshAvailability, type DeviceHeartbeat } from "@/lib/sms/device-health";
-import { buildNrr07Request } from "@/lib/sms/nrr07";
-import { providerFor } from "@/lib/sms/provider";
-import { approvalFingerprint } from "@/lib/sms/workflow";
+import { checkSmsBody } from "@/lib/sms/compose";
+import { requestAvailabilityCheck } from "@/lib/sms/availability";
+import { runDueSchedule, type ScheduleRun } from "@/lib/sms/scheduler";
+import { loadForApproval, runBatch, type BatchRunResult } from "@/lib/sms/run-batch";
 
 /*
  * SMS campaign actions. Every action re-checks the session and role, runs as
@@ -134,21 +131,6 @@ export async function moveSmsCampaignAction(id: unknown, to: unknown): Promise<R
   return { ok: true, data: undefined };
 }
 
-interface AudienceRow { contact_id: string; phone_e164: string; first_name: string | null; previous_service: string | null; next_service_due: string | null; reason: string }
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function loadForApproval(supabase: any, id: string) {
-  const { data: c } = await supabase.from("nrr_sms_campaigns").select("*, nrr_clients(business_name)").eq("id", id).maybeSingle();
-  if (!c) return null;
-  const { data: rows, error } = await supabase.rpc("nrr_sms_audience", { p_sms_campaign_id: id });
-  if (error) return null;
-  const eligible = ((rows ?? []) as AudienceRow[]).filter((r) => r.reason === "eligible" && (!c.test_mode || (c.test_numbers ?? []).includes(r.phone_e164)));
-  const fingerprint = approvalFingerprint({
-    body: c.body, segmentId: c.segment_id, recipientIds: eligible.map((r) => r.contact_id), scheduledFor: c.scheduled_for, batchSize: c.batch_size, testMode: c.test_mode,
-  });
-  return { c, eligible, fingerprint };
-}
-
 /** Owner/admin approval for exactly the recipients shown (count re-checked in the database). */
 export async function approveSmsCampaignAction(id: unknown, confirmedCount: unknown): Promise<Result<{ count: number }>> {
   const auth = await authorise();
@@ -168,13 +150,6 @@ export async function approveSmsCampaignAction(id: unknown, confirmedCount: unkn
   return { ok: true, data: { count: (data as { count: number }).count } };
 }
 
-export interface BatchRunResult {
-  outcome: "simulated" | "accepted" | "rejected" | "disabled" | "failed" | "uncertain" | "done";
-  simulation: boolean;
-  recipients: number;
-  repeat: boolean;
-}
-
 /**
  * Prepare and submit the next batch. With the current switches this is always
  * a simulation. An "uncertain" outcome pauses the campaign and is never retried.
@@ -183,55 +158,10 @@ export async function runSmsBatchAction(id: unknown): Promise<Result<BatchRunRes
   const auth = await authorise();
   if (!auth.ok) return auth;
   if (typeof id !== "string" || !isUuid(id)) return fail("invalid", "Invalid SMS campaign.");
-  const config = readSmsConfig();
-  const live = config.sendEnabled;
-  const supabase = await db();
-  const loaded = await loadForApproval(supabase, id);
-  if (!loaded) return fail("not_found", "SMS campaign not found.");
-  const { c, eligible, fingerprint } = loaded;
-  if (!c.approved_fingerprint) return fail("invalid", "Approve the campaign first.");
-  if (c.approved_fingerprint !== fingerprint) return fail("invalid", "The message, audience or settings changed since approval. Review and approve again.");
-  if (c.scheduled_for && Date.parse(c.scheduled_for) > Date.now()) return fail("invalid", "This campaign is scheduled for later.");
-  const now = new Date();
-  if (live) {
-    if (inQuietHours(now, config.quietStartHour, config.quietEndHour)) return fail("invalid", `No texts are sent between ${config.quietStartHour}:00 and ${config.quietEndHour}:00 (UK time).`);
-    if (!config.deviceId) return fail("invalid", "No SMS device is configured.");
-    const { data: dev } = await supabase.from("nrr_sms_devices").select("id").eq("device_ref", config.deviceId).maybeSingle();
-    const { data: chk } = dev ? await supabase.from("nrr_sms_device_checks").select("*").eq("device_id", dev.id).order("observed_at", { ascending: false }).limit(1) : { data: [] };
-    const k = chk?.[0];
-    const hb: DeviceHeartbeat | null = k ? { device_id: config.deviceId, observed_at: k.observed_at, online: k.online, battery_percent: k.battery_percent, charging: k.charging, connectivity: k.connectivity, signal_bars: k.signal_bars, sending_available: k.sending_available, pending_messages: k.pending_messages, failed_last_hour: k.failed_last_hour } : null;
-    const fresh = freshAvailability(hb, now);
-    if (!fresh.ok) return fail("invalid", fresh.reason!);
-  }
-  const clientName = c.nrr_clients?.business_name ?? "";
-  const bodies: Record<string, string> = {};
-  for (const r of eligible) {
-    bodies[r.contact_id] = personalise(c.body, { first_name: r.first_name, business_name: clientName, previous_service: r.previous_service, next_service_due: r.next_service_due });
-  }
-  const requestId = randomUUID();
-  const { data: prep, error: prepErr } = await supabase.rpc("nrr_sms_prepare_batch", {
-    p_sms_campaign_id: id, p_request_id: requestId, p_fingerprint: fingerprint, p_bodies: bodies,
-    p_batch_size: config.batchSize, p_daily_limit: config.dailyLimit, p_device_ref: config.deviceId ?? "simulation", p_simulation: !live,
-  });
-  if (prepErr) return dbFail(prepErr, "Couldn't prepare the batch.");
-  const p = prep as { batch_id: string | null; done?: boolean; repeat?: boolean; messages?: { customer_id: string; phone_number: string; message: string }[] };
-  if (!p.batch_id) { refresh(id); return { ok: true, data: { outcome: "done", simulation: !live, recipients: 0, repeat: false } }; }
-  const built = buildNrr07Request({
-    requestId, batchId: p.batch_id, clientId: c.client_id, campaignId: id, deviceId: config.deviceId ?? "simulation", approved: true,
-    sendEnabled: live, messages: p.messages ?? [], maxBatch: 100,
-  });
-  if (!built.ok) {
-    await supabase.rpc("nrr_sms_record_submission", { p_batch_id: p.batch_id, p_outcome: "rejected", p_note: `local:${built.reason}`, p_accepted: 0 });
-    refresh(id);
-    return fail("invalid", "The batch failed a final check and was not submitted.");
-  }
-  const provider = providerFor(config);
-  const res = await provider.submit(built.request);
-  // A live answer to a simulation request, or anything unexpected, is recorded as uncertain.
-  const outcome = !live && res.outcome === "accepted" ? "uncertain" : res.outcome;
-  await supabase.rpc("nrr_sms_record_submission", { p_batch_id: p.batch_id, p_outcome: outcome, p_note: res.note ?? provider.name, p_accepted: res.acceptedCount });
+  const r = await runBatch(await db(), id);
   refresh(id);
-  return { ok: true, data: { outcome, simulation: !live, recipients: built.request.recipient_count, repeat: p.repeat === true } };
+  if (!r.ok) return r.dbError ? dbFail(r.dbError, r.message) : fail(r.code, r.message);
+  return { ok: true, data: r.data };
 }
 
 /* ------------------------------------------------------------- devices */
@@ -254,9 +184,10 @@ export async function updateSmsDeviceAction(id: unknown, input: unknown): Promis
   if (!auth.ok) return auth;
   if (!auth.isAdmin) return fail("forbidden", "Only an owner or admin can manage SMS devices.");
   if (typeof id !== "string" || !isUuid(id)) return fail("invalid", "Invalid device.");
-  const p = z.object({ authorised: z.boolean().optional(), paused: z.boolean().optional(), pausedReason: z.string().trim().max(300).optional() }).strict().safeParse(input);
-  if (!p.success) return fail("invalid", "Invalid change.");
+  const p = z.object({ authorised: z.boolean().optional(), paused: z.boolean().optional(), pausedReason: z.string().trim().max(300).optional(), dailyLimit: z.number().int().min(1).max(2000).optional() }).strict().safeParse(input);
+  if (!p.success) return fail("invalid", "Invalid change (device daily limit 1–2000).");
   const patch: Record<string, unknown> = {};
+  if (p.data.dailyLimit !== undefined) patch.daily_limit = p.data.dailyLimit;
   if (p.data.authorised !== undefined) patch.authorised = p.data.authorised;
   if (p.data.paused !== undefined) { patch.paused = p.data.paused; patch.paused_reason = p.data.paused ? p.data.pausedReason || "Paused by an administrator." : null; }
   const { error } = await (await db()).from("nrr_sms_devices").update(patch).eq("id", id);
@@ -288,4 +219,131 @@ export async function dismissInboundSmsAction(id: unknown): Promise<Result> {
   if (error) return dbFail(error, "Couldn't update the SMS.");
   revalidatePath("/replies-leads");
   return { ok: true, data: undefined };
+}
+
+/* ------------------------------------------------------------- controls (owner/admin) */
+
+const controlsSchema = z.object({
+  sendingPaused: z.boolean(),
+  pausedReason: z.string().trim().max(300).optional(),
+  emergencyShutdown: z.boolean(),
+  shutdownReason: z.string().trim().max(300).optional(),
+}).strict();
+
+/** Global sending pause and emergency shutdown. A reason is required to turn either on. */
+export async function updateSmsControlsAction(input: unknown): Promise<Result> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!auth.isAdmin) return fail("forbidden", "Only an owner or admin can change SMS controls.");
+  const p = controlsSchema.safeParse(input);
+  if (!p.success) return fail("invalid", "Invalid change.");
+  const d = p.data;
+  if (d.sendingPaused && !d.pausedReason) return fail("invalid", "Give a reason for pausing.");
+  if (d.emergencyShutdown && !d.shutdownReason) return fail("invalid", "Give a reason for the emergency shutdown.");
+  const { error } = await (await db()).from("nrr_sms_controls").update({
+    sending_paused: d.sendingPaused, paused_reason: d.sendingPaused ? d.pausedReason : null,
+    emergency_shutdown: d.emergencyShutdown, shutdown_reason: d.emergencyShutdown ? d.shutdownReason : null,
+  }).eq("id", 1);
+  if (error) return dbFail(error, "Couldn't change the SMS controls.");
+  revalidatePath("/sms-health");
+  return { ok: true, data: undefined };
+}
+
+const clientSettingsSchema = z.object({
+  clientId: z.string().refine(isUuid),
+  smsEnabled: z.boolean(),
+  dailyLimit: z.number().int().min(1).max(1000),
+  batchSize: z.number().int().min(1).max(100),
+  quietStartHour: z.number().int().min(0).max(23),
+  quietEndHour: z.number().int().min(0).max(23),
+  senderLabel: z.string().trim().max(40).optional(),
+}).strict();
+
+/** Per-client SMS settings: on/off, daily limit, maximum batch size, quiet hours (UK time). */
+export async function saveClientSmsSettingsAction(input: unknown): Promise<Result> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!auth.isAdmin) return fail("forbidden", "Only an owner or admin can change SMS settings.");
+  const p = clientSettingsSchema.safeParse(input);
+  if (!p.success) return fail("invalid", "Check the limits: daily 1–1000, batch 1–100, hours 0–23.");
+  const d = p.data;
+  const { error } = await (await db()).from("nrr_sms_settings").upsert({
+    client_id: d.clientId, sms_enabled: d.smsEnabled, daily_limit: d.dailyLimit, batch_size: d.batchSize,
+    quiet_start_hour: d.quietStartHour, quiet_end_hour: d.quietEndHour, sender_label: d.senderLabel || null, updated_at: new Date().toISOString(),
+  });
+  if (error) return dbFail(error, "Couldn't save the client's SMS settings.");
+  revalidatePath("/sms-health");
+  return { ok: true, data: undefined };
+}
+
+/** Ask the SMS phone for a fresh availability check (runs NRR 09B once; disabled by default). */
+export async function requestAvailabilityCheckAction(deviceId: unknown): Promise<Result<{ requestId: string }>> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!auth.isAdmin) return fail("forbidden", "Only an owner or admin can run an availability check.");
+  if (typeof deviceId !== "string" || !isUuid(deviceId)) return fail("invalid", "Invalid device.");
+  const { data: dev } = await (await db()).from("nrr_sms_devices").select("device_ref").eq("id", deviceId).maybeSingle();
+  if (!dev) return fail("not_found", "Device not found.");
+  const r = await requestAvailabilityCheck(dev.device_ref);
+  if (!r.requested) return fail(r.reason, r.reason === "disabled" ? "On-demand availability checks aren't switched on yet." : "Invalid device id.");
+  if (r.run.kind === "started") return { ok: true, data: { requestId: r.requestId } };
+  if (r.run.kind === "uncertain") return fail("uncertain", "The check may have started. Wait a minute and refresh before asking again.");
+  return fail(r.run.reason, `The check didn't start: ${r.run.message}`);
+}
+
+/* ------------------------------------------------------------- schedules */
+
+export async function scheduleSmsCampaignAction(id: unknown, runAt: unknown): Promise<Result<{ scheduleId: string }>> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (typeof id !== "string" || !isUuid(id)) return fail("invalid", "Invalid SMS campaign.");
+  const at = typeof runAt === "string" ? Date.parse(runAt) : NaN;
+  if (!Number.isFinite(at)) return fail("invalid", "Choose a date and time.");
+  const { data, error } = await (await db()).rpc("nrr_sms_schedule_campaign", { p_sms_campaign_id: id, p_run_at: new Date(at).toISOString() });
+  if (error) return dbFail(error, "Couldn't schedule the campaign.");
+  refresh(id);
+  return { ok: true, data: { scheduleId: data as string } };
+}
+
+export async function setSmsScheduleStatusAction(scheduleId: unknown, action: unknown, campaignId: unknown): Promise<Result> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (typeof scheduleId !== "string" || !isUuid(scheduleId)) return fail("invalid", "Invalid schedule.");
+  const a = z.enum(["cancel", "pause", "resume"]).safeParse(action);
+  if (!a.success) return fail("invalid", "Invalid action.");
+  const { error } = await (await db()).rpc("nrr_sms_set_schedule_status", { p_schedule_id: scheduleId, p_action: a.data });
+  if (error) return dbFail(error, "Couldn't change the schedule.");
+  refresh(typeof campaignId === "string" && isUuid(campaignId) ? campaignId : undefined);
+  return { ok: true, data: undefined };
+}
+
+/** Owner/admin: run a due scheduled job now (one batch, all checks re-run). There is no automatic executor. */
+export async function runDueScheduleAction(scheduleId: unknown, campaignId: unknown): Promise<Result<ScheduleRun>> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!auth.isAdmin) return fail("forbidden", "Only an owner or admin can run a scheduled job.");
+  if (typeof scheduleId !== "string" || !isUuid(scheduleId)) return fail("invalid", "Invalid schedule.");
+  const r = await runDueSchedule(await db(), scheduleId);
+  refresh(typeof campaignId === "string" && isUuid(campaignId) ? campaignId : undefined);
+  return { ok: true, data: r };
+}
+
+/* ------------------------------------------------------------- reconciliation */
+
+/** Owner/admin: after checking the phone, record which uncertain recipients were really sent. */
+export async function resolveUncertainBatchAction(batchId: unknown, resolution: unknown, note: unknown, campaignId: unknown): Promise<Result<{ remaining: number }>> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!auth.isAdmin) return fail("forbidden", "Only an owner or admin can reconcile a batch.");
+  if (typeof batchId !== "string" || !isUuid(batchId)) return fail("invalid", "Invalid batch.");
+  const p = z.array(z.object({ messageId: z.string().refine(isUuid), status: z.enum(["sent_confirmed", "not_sent"]) })).min(1).max(100).safeParse(resolution);
+  if (!p.success) return fail("invalid", "Mark each recipient as sent or not sent.");
+  const n = z.string().trim().min(10).max(300).safeParse(note);
+  if (!n.success) return fail("invalid", "Explain how you checked (at least 10 characters).");
+  const { data, error } = await (await db()).rpc("nrr_sms_resolve_uncertain", {
+    p_batch_id: batchId, p_resolution: p.data.map((x) => ({ message_id: x.messageId, status: x.status })), p_note: n.data,
+  });
+  if (error) return dbFail(error, "Couldn't reconcile the batch.");
+  refresh(typeof campaignId === "string" && isUuid(campaignId) ? campaignId : undefined);
+  return { ok: true, data: { remaining: (data as { remaining_uncertain: number }).remaining_uncertain } };
 }

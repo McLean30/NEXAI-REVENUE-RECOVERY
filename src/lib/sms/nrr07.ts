@@ -13,6 +13,15 @@
 
 import { z } from "zod";
 
+/*
+ * NRR 07 response (required from Make — see docs/make-integration-contracts.md):
+ *   { request_id, batch_id, status: simulated|accepted|partially_accepted|rejected|disabled|failed,
+ *     simulation, accepted_count, rejected_count,
+ *     messages: [{ customer_id, phone_number, status: accepted|rejected|failed|unknown,
+ *                  provider_message_id, error }] }
+ * One entry per recipient, echoing customer_id AND phone_number from the request.
+ */
+
 export interface Nrr07Message {
   customer_id: string;
   phone_number: string;
@@ -87,6 +96,7 @@ export function buildNrr07Request(i: BuildInput): BuildResult {
 export type SubmissionOutcome =
   | "simulated" // processed in simulation; nothing sent
   | "accepted" // the gateway accepted the batch (NOT delivered)
+  | "partially_accepted" // some recipients accepted, some refused
   | "rejected" // refused before sending; safe to fix and resubmit
   | "disabled" // sending is switched off on the Make side
   | "failed" // definitely not sent
@@ -102,7 +112,13 @@ const responseSchema = z
     rejected_count: z.number().int().min(0).optional(),
     message: z.string().max(500).optional(),
     messages: z
-      .array(z.object({ customer_id: z.string().max(100), status: z.string().max(40), provider_message_id: z.string().max(200).optional() }).passthrough())
+      .array(z.object({
+        customer_id: z.string().max(100),
+        phone_number: z.string().max(40).optional(),
+        status: z.string().max(40),
+        provider_message_id: z.string().max(200).nullable().optional(),
+        error: z.string().max(300).nullable().optional(),
+      }).passthrough())
       .max(100)
       .optional(),
   })
@@ -112,7 +128,8 @@ export interface ParsedNrr07Response {
   outcome: SubmissionOutcome;
   simulation: boolean;
   acceptedCount: number | null;
-  perMessage: { customer_id: string; status: string; provider_message_id?: string }[];
+  /** Per recipient, as reported. Matched to OUR messages by customer_id + phone_number — never by position. */
+  perMessage: { customer_id: string; phone_number?: string; status: string; provider_message_id?: string | null }[];
   note?: string;
 }
 
@@ -133,6 +150,7 @@ export function parseNrr07Response(text: string, expected: { requestId: string; 
   const outcome: SubmissionOutcome =
     s === "simulated" || (s === "ok" && sim) ? "simulated"
     : s === "accepted" || s === "queued" ? "accepted"
+    : s === "partially_accepted" || s === "partial" ? "partially_accepted"
     : s === "rejected" || s === "invalid" ? "rejected"
     : s === "disabled" || s === "send_disabled" ? "disabled"
     : s === "failed" || s === "error" ? "failed"

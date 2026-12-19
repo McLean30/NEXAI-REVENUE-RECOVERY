@@ -103,6 +103,14 @@ export interface SmsCampaignDetail {
   canManage: boolean;
   isAdmin: boolean;
   sampleRecipient: { first_name: string | null; previous_service: string | null; next_service_due: string | null } | null;
+  schedules: { id: string; runAt: string; status: string; lastResult: Record<string, unknown> | null }[];
+  /** Recipients of uncertain batches (masked numbers), for owner/admin reconciliation. */
+  uncertain: { batchId: string; messageId: string; firstName: string | null; phoneMasked: string }[];
+}
+
+/** "+447700900123" → "+44 7700 9•• •23" style masking: enough to compare with the phone, not to copy. */
+export function maskPhone(e164: string): string {
+  return e164.length > 7 ? `${e164.slice(0, e164.length - 6)}••••${e164.slice(-2)}` : "••••";
 }
 
 export async function getSmsCampaign(id: string): Promise<SmsCampaignDetail | null | "not_ready"> {
@@ -113,12 +121,14 @@ export async function getSmsCampaign(id: string): Promise<SmsCampaignDetail | nu
   if (missing(error)) return "not_ready";
   if (error) throw new Error("Unable to load this SMS campaign.");
   if (!c) return null;
-  const [counts, segs, batches, msgs, sample] = await Promise.all([
+  const [counts, segs, batches, msgs, sample, schedules, uncertain] = await Promise.all([
     supabase.rpc("nrr_sms_audience_counts", { p_sms_campaign_id: id }),
     supabase.from("nrr_segments").select("id, name").eq("client_id", c.client_id).order("name").limit(100),
     supabase.from("nrr_sms_batches").select("id, batch_no, status, simulation, recipient_count, accepted_count, response_note, prepared_at").eq("sms_campaign_id", id).order("batch_no", { ascending: false }).limit(50),
     supabase.from("nrr_sms_messages").select("status").eq("sms_campaign_id", id).limit(5000),
     supabase.rpc("nrr_sms_audience", { p_sms_campaign_id: id }).eq("reason", "eligible").limit(1),
+    supabase.from("nrr_sms_schedules").select("id, run_at, status, last_result").eq("sms_campaign_id", id).order("created_at", { ascending: false }).limit(10),
+    supabase.from("nrr_sms_messages").select("id, batch_id, phone_e164, nrr_contacts(first_name)").eq("sms_campaign_id", id).eq("status", "uncertain").limit(100),
   ]);
   const a = (counts.data ?? {}) as { total?: number; eligible?: number; excluded?: Record<string, number> };
   const isAdmin = staff.role === "owner" || staff.role === "admin";
@@ -136,6 +146,10 @@ export async function getSmsCampaign(id: string): Promise<SmsCampaignDetail | nu
     canManage: canEditClients(staff.role),
     isAdmin,
     sampleRecipient: sample.data?.[0] ? { first_name: sample.data[0].first_name, previous_service: sample.data[0].previous_service, next_service_due: sample.data[0].next_service_due } : null,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    schedules: (schedules.data ?? []).map((x: any) => ({ id: x.id, runAt: x.run_at, status: x.status, lastResult: x.last_result })),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    uncertain: (uncertain.data ?? []).map((m: any) => ({ batchId: m.batch_id, messageId: m.id, firstName: m.nrr_contacts?.first_name ?? null, phoneMasked: maskPhone(m.phone_e164) })),
   };
 }
 
@@ -146,7 +160,12 @@ export interface DeviceHealthView {
   authorised: boolean;
   paused: boolean;
   pausedReason: string | null;
+  dailyLimit: number;
+  /** Today's live messages through this phone, including reserved and uncertain ones. */
+  usedToday: number;
   latest: DeviceHeartbeat | null;
+  /** Latest pre-send availability check (sending needs one from the last 10 minutes). */
+  lastAvailability: { observedAt: string; available: boolean } | null;
   assessment: HealthAssessment;
   history: { observedAt: string; level: HealthAssessment["level"]; state: HealthAssessment["state"]; summary: string }[];
 }
@@ -164,10 +183,18 @@ export async function getSmsHealth(): Promise<DeviceHealthView[] | "not_ready"> 
     const hb = (checks ?? []).map((k: any): DeviceHeartbeat => ({
       device_id: d.device_ref, observed_at: k.observed_at, online: k.online, battery_percent: k.battery_percent, charging: k.charging,
       connectivity: k.connectivity, signal_bars: k.signal_bars, sending_available: k.sending_available, pending_messages: k.pending_messages, failed_last_hour: k.failed_last_hour,
+      check_kind: k.check_kind,
     }));
     const now = new Date();
+    const dayStart = londonDayStart(now);
+    const { data: used } = await supabase.from("nrr_sms_messages").select("id, nrr_sms_batches!inner(device_id, simulation, status, prepared_at)")
+      .eq("nrr_sms_batches.device_id", d.id).eq("nrr_sms_batches.simulation", false).gte("nrr_sms_batches.prepared_at", dayStart.toISOString())
+      .in("nrr_sms_batches.status", ["prepared", "submitted", "accepted", "partially_accepted", "uncertain"]).limit(5000);
+    const pre = hb.find((h: DeviceHeartbeat) => h.check_kind === "pre_send");
     out.push({
       id: d.id, label: d.label, deviceRef: d.device_ref, authorised: d.authorised, paused: d.paused, pausedReason: d.paused_reason,
+      dailyLimit: d.daily_limit ?? 200, usedToday: (used ?? []).length,
+      lastAvailability: pre ? { observedAt: pre.observed_at, available: pre.online === true && pre.sending_available === true } : null,
       latest: hb[0] ?? null,
       assessment: assessDevice(hb[0] ?? null, now),
       history: hb.map((h: DeviceHeartbeat) => {
@@ -177,6 +204,61 @@ export async function getSmsHealth(): Promise<DeviceHealthView[] | "not_ready"> 
     });
   }
   return out;
+}
+
+/** Midnight in Europe/London for the given instant (as a UTC Date). */
+export function londonDayStart(now: Date): Date {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(now);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  const sinceMidnightMs = ((get("hour") % 24) * 60 + get("minute")) * 60_000 + now.getUTCSeconds() * 1000 + now.getUTCMilliseconds();
+  return new Date(now.getTime() - sinceMidnightMs);
+}
+
+export interface SmsControlsView {
+  sendingPaused: boolean;
+  pausedReason: string | null;
+  emergencyShutdown: boolean;
+  shutdownReason: string | null;
+  shutdownAt: string | null;
+}
+
+export interface ClientSmsSettingsView {
+  clientId: string;
+  clientName: string;
+  smsEnabled: boolean;
+  dailyLimit: number;
+  batchSize: number;
+  quietStartHour: number;
+  quietEndHour: number;
+  senderLabel: string | null;
+  /** true when no settings row exists yet (defaults shown). */
+  isDefault: boolean;
+}
+
+/** Global controls and per-client settings (owner/admin page). */
+export async function getSmsControlsAndSettings(): Promise<{ controls: SmsControlsView; clients: ClientSmsSettingsView[] } | "not_ready"> {
+  const supabase = await db();
+  const { data: ctl, error } = await supabase.from("nrr_sms_controls").select("*").eq("id", 1).maybeSingle();
+  if (missing(error)) return "not_ready";
+  const [{ data: clients }, { data: settings }] = await Promise.all([
+    supabase.from("nrr_clients").select("id, business_name").neq("status", "archived").order("business_name"),
+    supabase.from("nrr_sms_settings").select("*"),
+  ]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const byClient = new Map<string, any>((settings ?? []).map((x: any) => [x.client_id, x]));
+  return {
+    controls: {
+      sendingPaused: ctl?.sending_paused === true, pausedReason: ctl?.paused_reason ?? null,
+      emergencyShutdown: ctl?.emergency_shutdown === true, shutdownReason: ctl?.shutdown_reason ?? null, shutdownAt: ctl?.shutdown_at ?? null,
+    },
+    clients: ((clients ?? []) as { id: string; business_name: string }[]).map((c) => {
+      const x = byClient.get(c.id);
+      return {
+        clientId: c.id, clientName: c.business_name, smsEnabled: x?.sms_enabled === true, dailyLimit: x?.daily_limit ?? 100, batchSize: x?.batch_size ?? 20,
+        quietStartHour: x?.quiet_start_hour ?? 20, quietEndHour: x?.quiet_end_hour ?? 9, senderLabel: x?.sender_label ?? null, isDefault: !x,
+      };
+    }),
+  };
 }
 
 export interface UnmatchedSms {

@@ -26,6 +26,8 @@ const base = {
   pausedReason: null, linkedCampaignId: null, audience: { total: 5, eligible: 2, excluded: { no_mobile: 2, sms_opt_out: 1 } }, segments: [], batches: [],
   delivery: { total: 0, delivered: 0, failed: 0, pending: 0, uncertain: 0, deliveryRate: null }, canManage: true, isAdmin: true,
   sampleRecipient: { first_name: "Jamie", previous_service: null, next_service_due: null },
+  schedules: [] as { id: string; runAt: string; status: string; lastResult: Record<string, unknown> | null }[],
+  uncertain: [] as { batchId: string; messageId: string; firstName: string | null; phoneMasked: string }[],
 };
 const wrap = (ui: React.ReactNode) => render(<ToastProvider>{ui}</ToastProvider>);
 
@@ -87,7 +89,7 @@ describe("SMS Health", () => {
     const now = new Date();
     const stale = { device_id: "tb-1", observed_at: new Date(now.getTime() - 20 * 3_600_000).toISOString(), online: true, battery_percent: 90, sending_available: true };
     const bad = { device_id: "tb-2", observed_at: now.toISOString(), online: true, battery_percent: 4, charging: false, connectivity: "none" as const, sending_available: false };
-    const view = (id: string, hb: typeof stale | typeof bad) => ({ id, label: `Phone ${id}`, deviceRef: hb.device_id, authorised: true, paused: false, pausedReason: null, latest: hb, assessment: assessDevice(hb, now), history: [] });
+    const view = (id: string, hb: typeof stale | typeof bad) => ({ id, label: `Phone ${id}`, deviceRef: hb.device_id, authorised: true, paused: false, pausedReason: null, dailyLimit: 200, usedToday: 0, lastAvailability: null, latest: hb, assessment: assessDevice(hb, now), history: [] });
     render(<ToastProvider><SmsHealth devices={[view("a", stale), view("b", bad)]} switches={switches} isAdmin /></ToastProvider>);
     expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
     expect(screen.getByText(/more than 13 hours old/)).toBeInTheDocument();

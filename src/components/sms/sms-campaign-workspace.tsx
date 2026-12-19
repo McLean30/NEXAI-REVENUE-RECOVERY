@@ -16,6 +16,7 @@ import { SMS_STATE_LABELS, type SmsState } from "@/lib/sms/workflow";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import type { SmsCampaignDetail, SmsSwitches } from "@/lib/data/sms";
 import { SmsPhonePreview } from "./sms-phone-preview";
+import { SmsReconcilePanel, SmsSchedulePanel } from "./sms-schedule-panel";
 
 export const EXCLUSION_LABELS: Record<string, string> = {
   no_mobile: "No mobile number",
@@ -216,6 +217,9 @@ export function SmsCampaignWorkspace({ campaign: c, switches }: { campaign: SmsC
               </CardBody>
             </Card>
           )}
+
+          <SmsReconcilePanel c={c} />
+          <SmsSchedulePanel c={c} />
 
           {(c.approved || c.batches.length > 0) && (
             <Card>

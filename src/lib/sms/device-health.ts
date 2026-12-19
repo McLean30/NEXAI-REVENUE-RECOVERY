@@ -20,6 +20,8 @@ export interface DeviceHeartbeat {
   sending_available?: boolean | null;
   pending_messages?: number | null;
   failed_last_hour?: number | null;
+  /** "scheduled" (NRR 09B every 12 h), "pre_send" (fresh availability check) or "manual". */
+  check_kind?: "scheduled" | "pre_send" | "manual" | null;
 }
 
 export interface HealthAssessment {
@@ -66,9 +68,14 @@ export function assessDevice(h: DeviceHeartbeat | null, now: Date = new Date()):
   return { state, level, sendingAvailable, warnings, critical, recommendPause: critical.length > 0, lastHeartbeatAt: h.observed_at, stale };
 }
 
-/** Is there a fresh enough "available" check to prepare a live batch? */
+/**
+ * Is there a fresh, explicit availability check to prepare a live batch? Only
+ * a "pre_send" check from the last 10 minutes counts — the 12-hourly health
+ * heartbeat never authorises sending, and stale or unknown state never does.
+ */
 export function freshAvailability(h: DeviceHeartbeat | null, now: Date = new Date()): { ok: boolean; reason?: string } {
   if (!h) return { ok: false, reason: "No availability check has been received from the SMS phone." };
+  if (h.check_kind !== "pre_send") return { ok: false, reason: "Run a fresh availability check before sending (the routine health check doesn't count)." };
   const age = now.getTime() - Date.parse(h.observed_at);
   if (!Number.isFinite(age) || age > PRE_SEND_CHECK_MINUTES * 60_000) return { ok: false, reason: `Run a fresh availability check (the last one is older than ${PRE_SEND_CHECK_MINUTES} minutes).` };
   const a = assessDevice(h, now);

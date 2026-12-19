@@ -9,7 +9,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/form-controls";
 import { EmptyState } from "@/components/ui/misc";
 import { useToast } from "@/components/ui/toast";
-import { registerSmsDeviceAction, updateSmsDeviceAction } from "@/lib/actions/sms";
+import { registerSmsDeviceAction, requestAvailabilityCheckAction, updateSmsDeviceAction } from "@/lib/actions/sms";
 import type { DeviceHealthView, SmsSwitches } from "@/lib/data/sms";
 import { formatDateTime } from "@/lib/format";
 
@@ -73,7 +73,12 @@ export function SmsHealth({ devices, switches, isAdmin }: { devices: DeviceHealt
                 <Item label="Last heartbeat" value={a.lastHeartbeatAt ? formatDateTime(a.lastHeartbeatAt) : "Never"} />
                 <Item label="Authorised" value={d.authorised ? "Yes" : "No"} />
                 <Item label="Paused" value={d.paused ? d.pausedReason ?? "Yes" : "No"} />
+                <Item label="Sent today / limit" value={`${d.usedToday} / ${d.dailyLimit}`} />
               </dl>
+              <p className="text-xs text-muted">
+                Last availability check: {d.lastAvailability ? `${formatDateTime(d.lastAvailability.observedAt)} — ${d.lastAvailability.available ? "available" : "not available"}` : "none"}.
+                {" "}Live sending needs one from the last 10 minutes; the 12-hourly health check doesn&apos;t count.
+              </p>
               {a.critical.map((w) => <p key={w} className="flex gap-2 text-[#912018]"><AlertOctagon className="mt-0.5 size-4 shrink-0" aria-hidden />{w}</p>)}
               {a.warnings.map((w) => <p key={w} className="flex gap-2 text-amber-800"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />{w}</p>)}
               {a.recommendPause && !d.paused && <p className="rounded-xl bg-[#fdeeee] p-3 text-[#912018]">Recommendation: pause SMS sending until this is resolved.</p>}
@@ -82,6 +87,8 @@ export function SmsHealth({ devices, switches, isAdmin }: { devices: DeviceHealt
                   <Button size="sm" variant="secondary" loading={busy} onClick={() => run(updateSmsDeviceAction(d.id, { authorised: !d.authorised }), d.authorised ? "Device de-authorised" : "Device authorised")}>
                     {d.authorised ? "De-authorise" : "Authorise for sending"}
                   </Button>
+                  <Button size="sm" variant="secondary" loading={busy} onClick={() => run(requestAvailabilityCheckAction(d.id), "Availability check requested — refresh in a minute")}>Check availability now</Button>
+                  <DeviceLimit id={d.id} limit={d.dailyLimit} onSave={(n) => run(updateSmsDeviceAction(d.id, { dailyLimit: n }), "Daily limit saved")} busy={busy} />
                   <Button size="sm" variant={d.paused ? "secondary" : "danger"} loading={busy} onClick={() => run(updateSmsDeviceAction(d.id, { paused: !d.paused }), d.paused ? "Device unpaused" : "Device paused")}>
                     {d.paused ? "Unpause device" : "Pause device"}
                   </Button>
@@ -127,5 +134,16 @@ function Item({ label, value, icon }: { label: string; value: string; icon?: Rea
       <dt className="flex items-center gap-1 text-[11px] font-semibold text-muted">{icon}{label}</dt>
       <dd className="truncate font-semibold text-navy">{value}</dd>
     </div>
+  );
+}
+
+function DeviceLimit({ id, limit, onSave, busy }: { id: string; limit: number; onSave: (n: number) => void; busy: boolean }) {
+  const [n, setN] = useState(limit);
+  return (
+    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); onSave(n); }}>
+      <label htmlFor={`limit-${id}`} className="text-xs text-muted">Daily limit</label>
+      <Input id={`limit-${id}`} type="number" min={1} max={2000} value={n} onChange={(e) => setN(Math.max(1, Math.min(2000, Math.trunc(Number(e.target.value) || 1))))} className="w-24" />
+      <Button size="sm" variant="ghost" type="submit" disabled={busy || n === limit}>Save</Button>
+    </form>
   );
 }
