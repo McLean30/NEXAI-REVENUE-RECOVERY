@@ -64,6 +64,8 @@ const INBOUND_PATHS = new Set(["/api/inbound/reply", "/api/inbound/classificatio
  * then answers 404 "disabled" and nothing is written.
  */
 const RELAY_PATHS = new Set(["/api/inbound/relay/reply", "/api/inbound/relay/classification"]);
+/** SMS machine endpoints (Make NRR 08/09/09B): signed requests, closed unless NRR_SMS_INBOUND_ENABLED=true. */
+const SMS_MACHINE_PATHS = new Set(["/api/sms/inbound", "/api/sms/delivery", "/api/sms/device-health"]);
 const relayKeySet = () => (process.env.NRR_RELAY_API_KEY ?? "").length >= 43;
 
 export async function proxy(request: NextRequest) {
@@ -119,6 +121,9 @@ export async function proxy(request: NextRequest) {
   // each request by signature, not by a session. Closed (as every other API
   // route) unless explicitly enabled.
   if (INBOUND_PATHS.has(pathname) && request.method === "POST" && process.env.NRR_INBOUND_REPLIES_ENABLED === "true") {
+    return response;
+  }
+  if (SMS_MACHINE_PATHS.has(pathname) && request.method === "POST" && process.env.NRR_SMS_INBOUND_ENABLED === "true") {
     return response;
   }
 
