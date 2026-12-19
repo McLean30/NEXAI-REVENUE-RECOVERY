@@ -240,7 +240,7 @@ export function ImportWizard({ clients, initialClientId }: { clients: ClientOpti
     const recs = v.rows.filter((r) => r.record).map((r) => r.record!);
     const res = await matchContactsExtendedAction(clientId, {
       emails: recs.flatMap((r) => (r.email ? [r.email] : [])),
-      phones: recs.flatMap((r) => (!r.email && r.phone ? [r.phone] : [])),
+      phones: recs.flatMap((r) => (r.email ? [] : [r.phone, r.mobile].filter((x): x is string => Boolean(x)))),
       references: recs.flatMap((r) => (!r.email && r.customer_reference ? [r.customer_reference] : [])),
     });
     setChecking(false);
@@ -275,7 +275,7 @@ export function ImportWizard({ clients, initialClientId }: { clients: ClientOpti
     const isExisting = (r: ValidatedRow) => {
       const c = r.record!;
       if (c.email) return matches.emails.has(c.email);
-      return (!!c.phone && matches.phones.has(c.phone)) || (!!c.customer_reference && matches.references.has(c.customer_reference));
+      return (!!c.phone && matches.phones.has(c.phone)) || (!!c.mobile && matches.phones.has(c.mobile)) || (!!c.customer_reference && matches.references.has(c.customer_reference));
     };
     const existing = importable.filter(isExisting).length;
     const keptSuppressed = importable.filter((r) => r.record!.email && matches.suppressed.has(r.record!.email)).length;
@@ -310,6 +310,7 @@ export function ImportWizard({ clients, initialClientId }: { clients: ClientOpti
       invalid_email: s.invalidEmail, invalid_phone: s.invalidPhone, with_purchase_history: s.withPurchaseHistory,
       suspected_duplicates: s.suspectedDuplicates, duplicate_references: s.duplicateReferences, conflicting_duplicates: s.conflictingDuplicates,
       formula_values: s.formulaValues, formula_cells: table.sheet.formulaCells, opt_outs: s.optOuts, existing_matches: counts.existing,
+      with_mobile: s.withMobile, mobile_only: s.mobileOnly, invalid_mobile: s.invalidMobile, sms_opt_outs: s.smsOptOuts,
     };
     const issues = validation.rows.flatMap((r) => r.issues).slice(0, 2000).map((i) => ({ row: i.row, field: i.field, code: i.code }));
     const start = await startImportAction({
@@ -957,7 +958,11 @@ function HealthReport({
     { label: "Already stored for this client", value: counts.existing, icon: Copy },
     { label: "Already suppressed (stay suppressed)", value: counts.keptSuppressed, icon: ShieldOff },
     { label: "No email address (telephone only)", value: summary.phoneOnly, icon: UserX, warn: true },
-    { label: "No telephone number", value: summary.missingPhone, icon: Info },
+    { label: "No email address (mobile only)", value: summary.mobileOnly, icon: UserX, warn: true },
+    { label: "No telephone or mobile number", value: summary.missingPhone, icon: Info },
+    { label: "Customers with a mobile number", value: summary.withMobile, icon: Info },
+    { label: "Unrecognised mobile numbers", value: summary.invalidMobile, icon: CircleAlert, warn: true },
+    { label: "SMS opt-outs (suppressed for SMS)", value: summary.smsOptOuts, icon: ShieldOff },
     { label: "No customer name", value: summary.missingName, icon: UserX, warn: true },
     { label: "Invalid email addresses", value: summary.invalidEmail, icon: CircleAlert, warn: true },
     { label: "Unrecognised phone numbers", value: summary.invalidPhone, icon: CircleAlert, warn: true },

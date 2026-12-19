@@ -82,7 +82,7 @@ export function parseConsentSignal(raw: string): ConsentSignal {
   const v = raw.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
   if (!v) return "none";
   if (/^(soft opt in|soft optin|soft)$/.test(v)) return "soft_opt_in";
-  if (/^(unsubscribed|unsubscribe|opted out|opt out|optout|withdrawn|consent withdrawn)$/.test(v)) return "unsubscribed";
+  if (/^(unsubscribed|unsubscribe|opted out|opt out|optout|withdrawn|consent withdrawn|stop|stop all|stopall|end|quit|cancel)$/.test(v)) return "unsubscribed";
   if (/^(no|n|false|0|declined|refused|objected|do not contact|dnc|do not email|no marketing)$/.test(v)) return "objected";
   if (/^(yes|y|true|1|consented|consent|opted in|opt in|optin|subscribed|granted|agreed|consent given)$/.test(v)) return "consent";
   return "unrecognised";
@@ -161,7 +161,36 @@ export function normalisePhone(raw: string): PhoneParse {
   }
   if (!/^0\d{9,10}$/.test(digits)) return { ok: false, reason: "invalid_phone" };
   const national = digits.slice(1);
-  return { ok: true, value: "+44" + national, kind: national.startsWith("7") ? "uk_mobile" : "uk_landline" };
+  return { ok: true, value: "+44" + national, kind: UK_MOBILE_NATIONAL.test(national) ? "uk_mobile" : "uk_landline" };
+}
+
+/**
+ * UK mobile ranges (071–075, 077–079 and 07624). 070 personal numbers and 076
+ * pagers are not mobiles and can't be used for SMS.
+ */
+const UK_MOBILE_NATIONAL = /^7(?:[1-57-9]\d{8}|624\d{6})$/;
+
+/** True for an E.164 UK mobile, e.g. +447700900123. */
+export function isUkMobileE164(e164: string | null | undefined): boolean {
+  return Boolean(e164 && e164.startsWith("+44") && UK_MOBILE_NATIONAL.test(e164.slice(3)));
+}
+
+/**
+ * The number SMS may use for a customer: the explicit mobile, else a UK
+ * mobile held in the telephone field. Mirrors nrr_private.contact_sms_number.
+ * Having a number NEVER means the customer may be sent marketing texts.
+ */
+export function smsNumberFor(contact: { mobile_e164?: string | null; phone?: string | null }): string | null {
+  if (contact.mobile_e164) return contact.mobile_e164;
+  return isUkMobileE164(contact.phone) ? contact.phone! : null;
+}
+
+/** Money as written in a spreadsheet ("£1,250.00", "1250") to pence. Null when blank or unreadable: never 0 for unknown. */
+export function parseMoneyToPence(raw: string): number | null {
+  const s = raw.trim().replace(/^(GBP|£)\s*/i, "").replace(/,/g, "");
+  if (!/^\d{1,9}(\.\d{1,2})?$/.test(s)) return null;
+  const [whole, frac = ""] = s.split(".");
+  return Number(whole) * 100 + Number((frac + "00").slice(0, 2));
 }
 
 /** Lower-case letters only, for comparing names ("O'Brien, Ann" ~ "ann obrien"). */

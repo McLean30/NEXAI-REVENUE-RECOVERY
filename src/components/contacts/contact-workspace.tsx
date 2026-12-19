@@ -13,6 +13,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { EligibilityBadge } from "./eligibility-badge";
 import { MarketingStatusCard } from "./marketing-status";
+import { ChannelsCard, type QuotationSummary } from "./channels-card";
 import {
   SUPPRESSION_REASONS, SUPPRESSION_REASON_LABELS, type EffectiveEligibility, type SuppressionReason,
 } from "@/lib/contacts/eligibility";
@@ -28,6 +29,8 @@ interface Props {
   clientName: string;
   suppressions: SuppressionRecord[];
   activeSuppression: SuppressionRecord | null;
+  smsSuppressions?: SuppressionRecord[];
+  quotations?: QuotationSummary[];
   events: ContactEvent[];
   importFileName: string | null;
   batches: Record<string, EligibilityBatchRecord>;
@@ -61,10 +64,10 @@ export function ContactWorkspace(props: Props) {
     <>
       <header className="mb-6 flex flex-col gap-4 sm:mb-8 md:flex-row md:items-center md:justify-between">
         <div className="min-w-0">
-          <h1 className="truncate text-2xl font-bold text-navy sm:text-[28px]">{name || c.email || c.phone || "Name not recorded"}</h1>
+          <h1 className="truncate text-2xl font-bold text-navy sm:text-[28px]">{name || c.email || c.phone || c.mobile_e164 || "Name not recorded"}</h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted">
             <EligibilityBadge value={effective} />
-            <span className="break-all">{c.email ?? (c.phone ? `${c.phone} · no email address` : "No email address")}</span>
+            <span className="break-all">{c.email ?? (c.phone || c.mobile_e164 ? `${c.phone ?? c.mobile_e164} · no email address` : "No email address")}</span>
             <span aria-hidden>·</span>
             <Link href={`/clients/${c.client_id}`} className="inline-flex items-center gap-1 font-semibold text-brand hover:underline">
               <Building2 className="size-3.5" aria-hidden /> {props.clientName}
@@ -84,6 +87,7 @@ export function ContactWorkspace(props: Props) {
             canChange={isAdmin}
             lastChange={lastStatusChange(props.events)}
           />
+          <ChannelsCard contact={c} smsSuppressions={props.smsSuppressions ?? []} quotations={props.quotations ?? []} canEdit={canEdit} isAdmin={isAdmin} />
           <HistoryCard
             contact={c}
             canEdit={canEdit}

@@ -96,9 +96,9 @@ describe("column recognition", () => {
     const a = analyseColumns(headers, rows);
     const m = Object.fromEntries(a.map((c) => [c.header, c.target]));
     expect(m).toMatchObject({
-      First: "first_name", Surname: "last_name", "Contact Email": "email", Mobile: "phone",
+      First: "first_name", Surname: "last_name", "Contact Email": "email", Mobile: "mobile",
       Service: "previous_service", "Last Invoice": "last_purchase_date",
-      "Customer Since": "__additional", "Total Spend": "__additional", "Email Address": "__additional", Telephone: "__additional",
+      "Customer Since": "__additional", "Total Spend": "customer_value", "Email Address": "__additional", Telephone: "phone",
     });
     // "Customer" holds codes here, not names: it isn't used as the name.
     expect(m.Customer).not.toBe("full_name");
@@ -106,6 +106,7 @@ describe("column recognition", () => {
     for (const c of a) expect(c.notes.length).toBeGreaterThan(0);
     expect(a.find((c) => c.header === "Customer Since")!.notes.join()).toMatch(/joined/);
     expect(a.find((c) => c.header === "Total Spend")!.notes.join()).toMatch(/money/);
+    expect(a.find((c) => c.header === "Mobile")!.notes.join()).toMatch(/SMS/);
   });
 
   it("doesn't assume similar names mean the same thing: 'Last Job' holding dates is a date", () => {
@@ -156,7 +157,7 @@ describe("Excel workbooks", () => {
     const rows = s.rows.slice(h + 1);
     const a = analyseColumns(headers, rows);
     const m = Object.fromEntries(a.map((c) => [c.header, c.target]));
-    expect(m).toMatchObject({ Customer: "full_name", "Contact Email": "email", Telephone: "phone", "Previous Work": "previous_service", "Last Invoice": "last_purchase_date", "Total Spend": "__additional", "Opt In": "marketing_consent" });
+    expect(m).toMatchObject({ Customer: "full_name", "Contact Email": "email", Telephone: "phone", "Previous Work": "previous_service", "Last Invoice": "last_purchase_date", "Total Spend": "customer_value", "Opt In": "marketing_consent" });
     const v = validateRows(headers, rows, targetsFrom(a), TODAY, { firstDataRow: h + 2 });
     const sm = v.summary;
     // Every non-blank row is accounted for exactly once.
@@ -184,10 +185,12 @@ describe("Excel workbooks", () => {
     const s = (await xlsx("07-custom-fields.xlsx"))[0];
     const a = analyseColumns(s.rows[0], s.rows.slice(1));
     const m = Object.fromEntries(a.map((c) => [c.header, c.target]));
-    expect(m).toMatchObject({ Branch: "__additional", "Preferred Engineer": "__additional", "Referral Source": "__additional", Password: "__ignore", "Customer Since": "__additional", "Last Job": "last_purchase_date", Mobile: "phone", Telephone: "__additional" });
+    expect(m).toMatchObject({ Branch: "__additional", "Preferred Engineer": "__additional", "Referral Source": "__additional", Password: "__ignore", "Customer Since": "__additional", "Last Job": "last_purchase_date", Mobile: "mobile", Telephone: "phone" });
     const v = validateRows(s.rows[0], s.rows.slice(1), targetsFrom(a), TODAY);
     expect(v.summary.valid).toBe(60);
-    expect(v.rows[0].record?.additional_fields).toMatchObject({ Branch: expect.any(String), "Total Spend": expect.stringMatching(/^£/) });
+    expect(v.rows[0].record?.additional_fields).toMatchObject({ Branch: expect.any(String) });
+    expect(v.rows[0].record?.historical_value_pence).toBeGreaterThan(0);
+    expect(v.rows[0].record?.mobile).toMatch(/^\+447/);
     expect(JSON.stringify(v.rows.map((r) => r.record))).not.toContain("hunter2");
   });
 

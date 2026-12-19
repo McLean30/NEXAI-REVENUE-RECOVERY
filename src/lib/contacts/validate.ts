@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CONTACT_FIELDS, FIELD_BY_KEY, MAX_ADDITIONAL_FIELDS, type ColumnTarget, type ContactFieldKey } from "./fields";
 import {
-  isValidEmail, nameKey, normaliseEmail, normalisePhone, parseConsentSignal, parseUkDate, splitFullName, type DateOrder,
+  isValidEmail, nameKey, normaliseEmail, normalisePhone, parseConsentSignal, parseMoneyToPence, parseUkDate, splitFullName, type DateOrder,
 } from "./normalise";
 
 /** A validated, normalised row as sent to the database import function. */
@@ -28,6 +28,17 @@ export interface ContactImportRow {
   opt_out_exercised: boolean | null;
   last_marketing_contact_at: string | null;
   suppress_reason: "unsubscribed" | "marketing_objection" | null;
+  /** SMS-capable mobile (E.164) from a dedicated mobile column. */
+  mobile: string | null;
+  /** SMS marketing eligibility: never verified from a file. */
+  sms_eligibility_status: "unknown" | "pending_review" | "consent_recorded" | "ineligible";
+  sms_consent_date: string | null;
+  sms_opt_out: boolean;
+  postcode: string | null;
+  next_service_due: string | null;
+  /** Known historical value in pence; null = unknown (never 0 for unknown). */
+  historical_value_pence: number | null;
+  quote_refs: string[];
 }
 
 export type IssueCode =
@@ -50,7 +61,16 @@ export type IssueCode =
   | "soft_opt_in_needs_review"
   | "opt_out_recorded"
   | "opt_out_without_email"
-  | "additional_fields_limit";
+  | "additional_fields_limit"
+  | "invalid_mobile"
+  | "not_a_mobile"
+  | "mobile_only"
+  | "sms_consent_without_evidence"
+  | "sms_consent_needs_review"
+  | "sms_opt_out_recorded"
+  | "sms_opt_out_without_mobile"
+  | "invalid_postcode"
+  | "invalid_value";
 
 export const ISSUE_LABELS: Record<IssueCode, string> = {
   missing_email: "No email address",
@@ -73,6 +93,15 @@ export const ISSUE_LABELS: Record<IssueCode, string> = {
   opt_out_recorded: "Customer has opted out: will be suppressed",
   opt_out_without_email: "Opted out but has no email to suppress: marked ineligible",
   additional_fields_limit: "Too many additional columns: extras not kept",
+  invalid_mobile: "Mobile number not recognised (left blank)",
+  not_a_mobile: "Number in the mobile column is not a mobile: kept as the telephone number, can't receive SMS",
+  mobile_only: "No email address: stored with a mobile only, can't be emailed",
+  sms_consent_without_evidence: "SMS consent stated but no SMS consent date: needs review",
+  sms_consent_needs_review: "SMS permission value needs review before any text is sent",
+  sms_opt_out_recorded: "Customer has opted out of SMS: the mobile will be suppressed for SMS",
+  sms_opt_out_without_mobile: "Opted out of SMS but has no mobile to suppress: marked not eligible for SMS",
+  invalid_postcode: "Postcode not recognised (left blank)",
+  invalid_value: "Customer value not recognised (left blank, shown as unknown)",
 };
 
 export type RowStatus = "valid" | "review" | "duplicate" | "rejected";
@@ -110,6 +139,10 @@ export interface ValidationSummary {
   invalidEmail: number;
   invalidPhone: number;
   withPurchaseHistory: number;
+  withMobile: number;
+  invalidMobile: number;
+  mobileOnly: number;
+  smsOptOuts: number;
   suspectedDuplicates: number;
   duplicateReferences: number;
   conflictingDuplicates: number;
@@ -127,7 +160,21 @@ const REVIEW_CODES = new Set<IssueCode>([
   "invalid_date", "future_date", "value_too_long", "unrecognised_consent", "consent_without_evidence",
   "soft_opt_in_needs_review", "additional_fields_limit", "invalid_email", "phone_only", "invalid_phone",
   "duplicate_reference", "suspected_duplicate", "formula_text", "opt_out_without_email",
+  "invalid_mobile", "not_a_mobile", "mobile_only", "sms_consent_without_evidence", "sms_consent_needs_review", "sms_opt_out_without_mobile",
+  "invalid_postcode", "invalid_value",
 ]);
+
+const FAR_FUTURE = new Date(Date.UTC(9999, 0, 1));
+const UK_POSTCODE = /^([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})$/;
+
+/** Upper-case a postcode; UK postcodes get their standard single space. */
+export function normalisePostcode(raw: string): string | null {
+  const s = raw.trim().toUpperCase().replace(/\s+/g, " ");
+  if (!s) return null;
+  const uk = s.match(UK_POSTCODE);
+  if (uk) return `${uk[1]} ${uk[2]}`;
+  return /^[A-Z0-9][A-Z0-9 -]{1,9}$/.test(s) ? s : null;
+}
 
 /** A cell starting with "=" is formula text exported as a value; never stored. */
 const looksLikeFormula = (v: string) => /^=/.test(v);
@@ -149,14 +196,16 @@ export function validateRows(
   const firstRow = options.firstDataRow ?? 2;
   const seenEmail = new Map<string, number>();
   const seenPhoneOnly = new Map<string, number>();
+  const seenMobileOnly = new Map<string, number>();
   const refOwner = new Map<string, { row: number; email: string | null }>();
-  const nameIndex = new Map<string, { row: number; phone: string | null; ref: string | null }[]>();
+  const nameIndex = new Map<string, { row: number; phone: string | null; mobile: string | null; ref: string | null }[]>();
   const firstRecord = new Map<number, ContactImportRow>();
   const segmentCounts = new Map<string, number>();
   const out: ValidatedRow[] = [];
   const summary: ValidationSummary = {
     totalRows: 0, valid: 0, review: 0, duplicate: 0, rejected: 0, blankRowsSkipped: 0, optOuts: 0, consentRecorded: 0, unknownEligibility: 0,
     missingEmail: 0, missingPhone: 0, missingName: 0, phoneOnly: 0, invalidEmail: 0, invalidPhone: 0, withPurchaseHistory: 0,
+    withMobile: 0, invalidMobile: 0, mobileOnly: 0, smsOptOuts: 0,
     suspectedDuplicates: 0, duplicateReferences: 0, conflictingDuplicates: 0, formulaValues: 0, segments: [],
   };
   const colFor = (key: ContactFieldKey) => mapping.indexOf(key);
@@ -203,10 +252,27 @@ export function validateRows(
     const emailOk = Boolean(email) && isValidEmail(email);
     const phoneRaw = cell("phone");
     const phoneParsed = normalisePhone(phoneRaw);
-    const phone = phoneParsed.ok ? phoneParsed.value : null;
-    if (!emailOk && !phone) {
+    let phone = phoneParsed.ok ? phoneParsed.value : null;
+    // A dedicated mobile column: only real mobiles are kept as the SMS number.
+    const mobileRaw = cell("mobile");
+    const mobileParsed = normalisePhone(mobileRaw);
+    let mobile: string | null = null;
+    let mobileIssue: IssueCode | null = null;
+    if (mobileRaw) {
+      if (!mobileParsed.ok) mobileIssue = "invalid_mobile";
+      else if (mobileParsed.kind === "uk_mobile" || mobileParsed.kind === "international") mobile = mobileParsed.value;
+      else if (mobileParsed.kind === "uk_landline") {
+        mobileIssue = "not_a_mobile";
+        if (!phone) phone = mobileParsed.value;
+      }
+    }
+    if (!emailOk && !phone && !mobile) {
       if (rawEmail) summary.invalidEmail++;
-      return reject(rawEmail ? "invalid_email" : cols.phone >= 0 ? "missing_contact_details" : "missing_email");
+      return reject(rawEmail ? "invalid_email" : cols.phone >= 0 || cols.mobile >= 0 ? "missing_contact_details" : "missing_email");
+    }
+    if (mobileIssue) {
+      issues.push({ row: rowNumber, field: "mobile", code: mobileIssue });
+      if (mobileIssue === "invalid_mobile") summary.invalidMobile++;
     }
     if (rawEmail && !emailOk) {
       issues.push({ row: rowNumber, field: "email", code: "invalid_email" });
@@ -234,12 +300,22 @@ export function validateRows(
       summary.duplicate++;
       return;
     }
+    if (!emailOk && !phone && mobile && seenMobileOnly.has(mobile)) {
+      out.push({ rowNumber, status: "duplicate", record: null, issues: [{ row: rowNumber, field: "mobile", code: "duplicate_in_file" }], duplicateOf: seenMobileOnly.get(mobile) });
+      summary.duplicate++;
+      return;
+    }
     if (emailOk) seenEmail.set(email, rowNumber);
-    else {
-      seenPhoneOnly.set(phone!, rowNumber);
+    else if (phone) {
+      seenPhoneOnly.set(phone, rowNumber);
       issues.push({ row: rowNumber, field: "email", code: "phone_only" });
       summary.phoneOnly++;
+    } else {
+      seenMobileOnly.set(mobile!, rowNumber);
+      issues.push({ row: rowNumber, field: "email", code: "mobile_only" });
+      summary.mobileOnly++;
     }
+    if (mobile) summary.withMobile++;
 
     // Names
     let first = text("first_name");
@@ -251,7 +327,7 @@ export function validateRows(
       if (last && last.length > 100) { issues.push({ row: rowNumber, field: "full_name", code: "value_too_long" }); last = null; }
     }
     if (!first && !last) summary.missingName++;
-    if (!phone) summary.missingPhone++;
+    if (!phone && !mobile) summary.missingPhone++;
     if (!emailOk) summary.missingEmail++;
 
     // Same reference, different customer; or same name with the same phone/reference.
@@ -268,13 +344,13 @@ export function validateRows(
     const key = nameKey(first, last);
     if (key) {
       const prior = nameIndex.get(key) ?? [];
-      const match = prior.find((p) => (phone && p.phone === phone) || (ref && p.ref && p.ref.toLowerCase() === ref.toLowerCase()));
+      const match = prior.find((p) => (phone && p.phone === phone) || (mobile && p.mobile === mobile) || (ref && p.ref && p.ref.toLowerCase() === ref.toLowerCase()));
       if (match && !issues.some((i) => i.code === "duplicate_reference")) {
         issues.push({ row: rowNumber, field: "row", code: "suspected_duplicate" });
         summary.suspectedDuplicates++;
         duplicateOf = match.row;
       }
-      prior.push({ row: rowNumber, phone, ref });
+      prior.push({ row: rowNumber, phone, mobile, ref });
       nameIndex.set(key, prior);
     }
 
@@ -317,6 +393,51 @@ export function validateRows(
         issues.push({ row: rowNumber, field: "marketing_consent", code: "unrecognised_consent" });
         break;
     }
+
+    // SMS marketing eligibility: its own evidence, never verified from a file,
+    // and never implied by having a mobile number.
+    const smsConsentDate = date("sms_consent_date");
+    const smsNumber = mobile ?? (phoneParsed.ok && phoneParsed.kind === "uk_mobile" ? phone : null);
+    const smsSignal = parseConsentSignal(cell("sms_marketing_consent"));
+    let smsStatus: ContactImportRow["sms_eligibility_status"] = "unknown";
+    let smsOptOut = false;
+    switch (smsSignal) {
+      case "consent":
+        if (smsConsentDate && smsNumber) smsStatus = "consent_recorded";
+        else {
+          smsStatus = "pending_review";
+          issues.push({ row: rowNumber, field: "sms_marketing_consent", code: "sms_consent_without_evidence" });
+        }
+        break;
+      case "soft_opt_in":
+      case "unrecognised":
+        smsStatus = "pending_review";
+        issues.push({ row: rowNumber, field: "sms_marketing_consent", code: "sms_consent_needs_review" });
+        break;
+      case "unsubscribed":
+      case "objected":
+        smsStatus = "ineligible";
+        smsOptOut = true;
+        summary.smsOptOuts++;
+        issues.push({ row: rowNumber, field: "sms_marketing_consent", code: smsNumber ? "sms_opt_out_recorded" : "sms_opt_out_without_mobile" });
+        break;
+    }
+
+    const postcodeRaw = cell("postcode");
+    const postcode = postcodeRaw ? normalisePostcode(postcodeRaw) : null;
+    if (postcodeRaw && !postcode) issues.push({ row: rowNumber, field: "postcode", code: "invalid_postcode" });
+    const dueRaw = cell("next_service_due");
+    let nextServiceDue: string | null = null;
+    if (dueRaw) {
+      const parsed = parseUkDate(dueRaw, FAR_FUTURE, order);
+      if (parsed.ok) nextServiceDue = parsed.value;
+      else issues.push({ row: rowNumber, field: "next_service_due", code: "invalid_date" });
+    }
+    const valueRaw = cell("customer_value");
+    const historicalValue = valueRaw ? parseMoneyToPence(valueRaw) : null;
+    if (valueRaw && historicalValue === null) issues.push({ row: rowNumber, field: "customer_value", code: "invalid_value" });
+    const quoteText = text("quote_reference");
+    const quoteRefs = quoteText ? [...new Set(quoteText.split(/[;,|]/).map((q) => q.trim()).filter((q) => q && q.length <= 100))].slice(0, 20) : [];
 
     const additional: Record<string, string> = {};
     let kept = 0;
@@ -361,6 +482,14 @@ export function validateRows(
       opt_out_exercised: optOut,
       last_marketing_contact_at: date("last_marketing_contact_date"),
       suppress_reason: suppress,
+      mobile,
+      sms_eligibility_status: smsStatus,
+      sms_consent_date: smsConsentDate,
+      sms_opt_out: smsOptOut,
+      postcode,
+      next_service_due: nextServiceDue,
+      historical_value_pence: historicalValue,
+      quote_refs: quoteRefs,
     };
     if (record.last_purchase_date || record.previous_service || record.previous_category) summary.withPurchaseHistory++;
     const seg = record.previous_category ?? record.previous_service;
@@ -438,6 +567,15 @@ const rowObject = z
     opt_out_exercised: z.boolean().nullable(),
     last_marketing_contact_at: isoDate,
     suppress_reason: z.enum(["unsubscribed", "marketing_objection"]).nullable(),
+    // Multichannel fields are optional so older clients (and the legacy batch import) keep working.
+    mobile: z.string().regex(/^\+[1-9]\d{7,14}$/, "Mobile must be normalised").nullable().default(null),
+    sms_eligibility_status: z.enum(["unknown", "pending_review", "consent_recorded", "ineligible"]).default("unknown"),
+    sms_consent_date: isoDate.default(null),
+    sms_opt_out: z.boolean().default(false),
+    postcode: z.string().trim().min(2).max(10).regex(/^[A-Z0-9][A-Z0-9 -]{1,9}$/).nullable().default(null),
+    next_service_due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
+    historical_value_pence: z.number().int().min(0).max(100_000_000_000).nullable().default(null),
+    quote_refs: z.array(optText(100).unwrap()).max(20).default([]),
   })
   .strict();
 
@@ -451,12 +589,15 @@ const enforceEvidence = <T extends z.infer<typeof rowObject>>(r: T): T => {
     r.opt_out_exercised = true;
   }
   if (!r.email) r.suppress_reason = null;
+  // SMS: "recorded" needs a date and a mobile; an SMS opt-out is always ineligible.
+  if (r.sms_eligibility_status === "consent_recorded" && (!r.sms_consent_date || !(r.mobile || (r.phone && /^\+447/.test(r.phone))))) r.sms_eligibility_status = "pending_review";
+  if (r.sms_opt_out) r.sms_eligibility_status = "ineligible";
   return r;
 };
 
 /** A row for the staged (all-or-nothing) import: an email or a phone number is required. */
 export const contactImportRowSchema = rowObject
-  .refine((r) => r.email !== null || r.phone !== null, "An email or telephone number is required")
+  .refine((r) => r.email !== null || r.phone !== null || r.mobile !== null, "An email, telephone or mobile number is required")
   .transform(enforceEvidence);
 
 /** Up to 500 rows per staging request. */

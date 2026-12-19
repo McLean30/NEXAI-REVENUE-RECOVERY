@@ -7,6 +7,7 @@ import type {
   ClientOption, ContactEvent, ContactListRow, ContactRecord, ContactStats, EligibilityBatchRecord, ImportRecord, SegmentRecord, SuppressionRecord,
 } from "@/lib/contacts/types";
 import { isUuid } from "./supabase-clients";
+import { smsNumberFor } from "@/lib/contacts/normalise";
 
 /*
  * Server-side reads for customer databases. Every function re-checks staff
@@ -66,11 +67,25 @@ export async function listContacts(
   return { rows, total: count ?? 0 };
 }
 
+export interface QuotationRecord {
+  id: string;
+  reference: string;
+  description: string | null;
+  /** GBP pence; null = unknown. */
+  amount_pence: number | null;
+  status: "outstanding" | "accepted" | "lost" | "expired" | "withdrawn";
+  issued_on: string | null;
+  expires_on: string | null;
+}
+
 export interface ContactDetail {
   contact: ContactRecord;
   clientName: string;
   suppressions: SuppressionRecord[];
   activeSuppression: SuppressionRecord | null;
+  /** SMS opt-outs for this customer's SMS number (same client only). */
+  smsSuppressions: SuppressionRecord[];
+  quotations: QuotationRecord[];
   events: ContactEvent[];
   importFileName: string | null;
   batches: Record<string, EligibilityBatchRecord>;
@@ -85,7 +100,7 @@ export async function getContactDetail(contactId: string): Promise<ContactDetail
   const c = contact as ContactRecord;
   const [client, supp, events, imp] = await Promise.all([
     supabase.from("nrr_clients").select("business_name").eq("id", c.client_id).maybeSingle(),
-    // Suppressions are keyed by email: a phone-only contact can't have one.
+    // Email suppressions are keyed by email; SMS suppressions by the SMS number.
     c.email
       ? supabase
           .from("nrr_contact_suppressions")
@@ -105,6 +120,25 @@ export async function getContactDetail(contactId: string): Promise<ContactDetail
       : Promise.resolve({ data: null }),
   ]);
   const suppressions = (supp.data ?? []) as SuppressionRecord[];
+  const smsNumber = smsNumberFor(c);
+  let smsSuppressions: SuppressionRecord[] = [];
+  if (smsNumber) {
+    const { data: s } = await supabase
+      .from("nrr_contact_suppressions")
+      .select("id, reason, notes, source, created_at, lifted_at, lift_reason, channel, phone_e164")
+      .eq("client_id", c.client_id)
+      .eq("phone_e164", smsNumber)
+      .order("created_at", { ascending: false });
+    smsSuppressions = (s ?? []) as SuppressionRecord[];
+  }
+  const { data: q } = await supabase
+    .from("nrr_quotations")
+    .select("id, reference, description, amount_pence, status, issued_on, expires_on")
+    .eq("client_id", c.client_id)
+    .eq("contact_id", c.id)
+    .order("created_at", { ascending: false })
+    .limit(20);
+  const quotations = (q ?? []) as QuotationRecord[];
   const evts = (events.data ?? []) as ContactEvent[];
   const batchIds = [...new Set(evts.map((e) => e.details?.batch_id).filter((v): v is string => typeof v === "string" && isUuid(v)))];
   const batches: Record<string, EligibilityBatchRecord> = {};
@@ -116,7 +150,9 @@ export async function getContactDetail(contactId: string): Promise<ContactDetail
     contact: c,
     clientName: client.data?.business_name ?? "Unknown client",
     suppressions,
-    activeSuppression: suppressions.find((s) => !s.lifted_at) ?? null,
+    activeSuppression: suppressions.find((s) => !s.lifted_at && (s.channel ?? "email") !== "sms") ?? null,
+    smsSuppressions,
+    quotations,
     events: evts,
     importFileName: imp.data?.file_name ?? null,
     batches,

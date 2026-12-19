@@ -11,6 +11,7 @@ export type ContactFieldKey =
   | "full_name"
   | "customer_reference"
   | "phone"
+  | "mobile"
   | "previous_service"
   | "previous_category"
   | "customer_type"
@@ -20,7 +21,13 @@ export type ContactFieldKey =
   | "consent_date"
   | "consent_source"
   | "marketing_preference"
-  | "last_marketing_contact_date";
+  | "last_marketing_contact_date"
+  | "sms_marketing_consent"
+  | "sms_consent_date"
+  | "postcode"
+  | "next_service_due"
+  | "customer_value"
+  | "quote_reference";
 
 /** What to do with a CSV column. */
 export type ColumnTarget = ContactFieldKey | "__additional" | "__ignore";
@@ -29,7 +36,7 @@ export interface ContactFieldDef {
   key: ContactFieldKey;
   label: string;
   description: string;
-  kind: "email" | "text" | "date" | "consent";
+  kind: "email" | "text" | "date" | "consent" | "money";
   maxLength?: number;
   aliases: string[];
 }
@@ -41,6 +48,7 @@ export const CONTACT_FIELDS: ContactFieldDef[] = [
   { key: "full_name", label: "Full name (split into first/last)", description: "Used when there is a single name column.", kind: "text", maxLength: 200, aliases: ["name", "customername", "fullname", "clientname", "contactname", "customer", "client", "contact"] },
   { key: "customer_reference", label: "Customer reference", description: "The client's own ID for the customer.", kind: "text", maxLength: 100, aliases: ["customerref", "customerreference", "customerid", "reference", "ref", "accountnumber", "accountno", "customernumber", "clientid", "id", "customerno", "accountref", "custref", "customercode", "clientref", "clientreference", "accountid", "custno", "customerid"] },
   { key: "phone", label: "Telephone", description: "", kind: "text", maxLength: 40, aliases: ["mobile", "phone", "telephone", "tel", "phonenumber", "contactnumber", "mobilenumber", "telephonenumber", "mobilephone", "phoneno", "telno", "landline", "cell", "mob"] },
+  { key: "mobile", label: "Mobile number (SMS)", description: "A mobile that can receive texts. Having a mobile never means the customer can be sent marketing texts.", kind: "text", maxLength: 40, aliases: ["smsnumber", "textnumber", "mobileforsms", "smsmobile", "sms", "textmobile", "mobileno", "mobilenumbersms", "cellphone", "cellnumber", "personalmobile"] },
   { key: "previous_service", label: "Previous service or product", description: "What they bought or had done.", kind: "text", maxLength: 200, aliases: ["lastjob", "service", "lastservice", "previousservice", "jobtype", "product", "lastproduct", "treatment", "servicetype", "lastpurchaseitem", "previousproduct", "job", "previouswork", "workdone", "lastwork", "services", "servicesprovided", "jobdescription", "itempurchased", "treatmenttype", "purchase", "lastworkdone"] },
   { key: "previous_category", label: "Purchase category", description: "Broad category of the last purchase.", kind: "text", maxLength: 120, aliases: ["category", "servicecategory", "productcategory", "purchasecategory", "previouscategory", "jobcategory"] },
   { key: "customer_type", label: "Customer type", description: "e.g. Residential, Commercial, New, Returning.", kind: "text", maxLength: 60, aliases: ["customertype", "type", "accounttype", "clienttype"] },
@@ -50,6 +58,12 @@ export const CONTACT_FIELDS: ContactFieldDef[] = [
   { key: "consent_date", label: "Consent date", description: "", kind: "date", aliases: ["consentdate", "optindate", "dateofconsent", "consentgiven", "subscribeddate"] },
   { key: "consent_source", label: "Consent source", description: "Where consent was collected.", kind: "text", maxLength: 300, aliases: ["consentsource", "optinsource", "signupsource", "source", "leadsource"] },
   { key: "marketing_preference", label: "Marketing preference", description: "", kind: "text", maxLength: 300, aliases: ["marketingpreference", "preferences", "contactpreference", "preference", "communicationpreference"] },
+  { key: "sms_marketing_consent", label: "SMS marketing consent", description: "e.g. Yes / No / STOP. Never verified from a file: it needs review.", kind: "consent", aliases: ["smsconsent", "smsoptin", "textconsent", "textoptin", "smsmarketing", "textmarketing", "smsmarketingconsent", "smspermission", "textpermission", "smsoptout"] },
+  { key: "sms_consent_date", label: "SMS consent date", description: "", kind: "date", aliases: ["smsconsentdate", "smsoptindate", "textconsentdate"] },
+  { key: "postcode", label: "Postcode", description: "Used for location filters.", kind: "text", maxLength: 10, aliases: ["postcode", "postalcode", "zip", "zipcode", "post", "pc"] },
+  { key: "next_service_due", label: "Next service due", description: "Future dates are allowed here.", kind: "date", aliases: ["nextservice", "nextservicedue", "nextservicedate", "servicedue", "duedate", "renewaldate", "nextdue", "nextvisit", "nextappointmentdue", "motdue"] },
+  { key: "customer_value", label: "Historical customer value (£)", description: "Total the customer has spent, if known. Blank stays unknown, never £0.", kind: "money", aliases: ["totalspend", "lifetimevalue", "ltv", "customervalue", "totalspent", "totalvalue", "spend", "revenue", "historicalvalue"] },
+  { key: "quote_reference", label: "Outstanding quotation reference", description: "Separate several with commas or semicolons.", kind: "text", maxLength: 500, aliases: ["quote", "quoteref", "quotereference", "quotationref", "quotation", "quotationreference", "quoteno", "quotenumber", "estimateref", "estimate", "outstandingquote", "openquote"] },
   { key: "last_marketing_contact_date", label: "Last marketing contact date", description: "Only if the client actually knows it.", kind: "date", aliases: ["lastmarketingcontact", "lastemailed", "lastcontacted", "lastcontactdate", "lastmarketingemail", "lastemaildate", "lastcampaigndate"] },
 ];
 
@@ -106,8 +120,8 @@ export function checkMapping(mapping: ColumnTarget[]): MappingProblem[] {
   const problems: MappingProblem[] = [];
   const counts = new Map<ColumnTarget, number>();
   for (const t of mapping) counts.set(t, (counts.get(t) ?? 0) + 1);
-  if (!counts.has("email") && !counts.has("phone")) {
-    problems.push({ code: "no_email", message: "Choose which column contains the email address (or, if the file has no emails, the telephone number)." });
+  if (!counts.has("email") && !counts.has("phone") && !counts.has("mobile")) {
+    problems.push({ code: "no_email", message: "Choose which column contains the email address (or, if the file has no emails, the telephone or mobile number)." });
   }
   for (const [t, n] of counts) {
     if (t !== "__ignore" && t !== "__additional" && n > 1) {

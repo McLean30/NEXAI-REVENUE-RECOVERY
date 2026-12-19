@@ -82,7 +82,30 @@ export interface ContactRecord {
   first_import_id: string | null;
   created_at: string;
   updated_at: string;
+  // Multichannel (optional so records loaded before the migration still type-check).
+  /** SMS-capable mobile (E.164). Having one never means SMS marketing is allowed. */
+  mobile_e164?: string | null;
+  sms_eligibility_status?: SmsEligibilityStatus;
+  sms_consent_date?: string | null;
+  sms_consent_source?: string | null;
+  sms_evidence_reference?: string | null;
+  sms_eligibility_reviewed_at?: string | null;
+  preferred_channel?: "email" | "sms" | "phone" | "none" | null;
+  last_email_contact_at?: string | null;
+  last_sms_contact_at?: string | null;
+  last_email_response_at?: string | null;
+  last_sms_response_at?: string | null;
+  postcode?: string | null;
+  locality?: string | null;
+  last_completed_service?: string | null;
+  last_service_date?: string | null;
+  next_service_due?: string | null;
+  /** GBP pence; null = unknown (never shown as £0). */
+  historical_value_pence?: number | null;
+  outstanding_quote_refs?: string[];
 }
+
+export type SmsEligibilityStatus = "unknown" | "pending_review" | "consent_recorded" | "verified_eligible" | "ineligible";
 
 export interface SuppressionRecord {
   id: string;
@@ -92,6 +115,8 @@ export interface SuppressionRecord {
   created_at: string;
   lifted_at: string | null;
   lift_reason: string | null;
+  channel?: "email" | "sms" | "all";
+  phone_e164?: string | null;
 }
 
 export interface ContactEvent {
