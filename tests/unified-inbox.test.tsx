@@ -11,9 +11,10 @@ const { LeadTriagePanel, SafetyBanner } = await import("@/components/replies/lea
 const { UnmatchedSmsQueue } = await import("@/components/replies/unmatched-sms");
 const { ToastProvider } = await import("@/components/ui/toast");
 
-const base = {
-  channel: "email" as const, classification: null, priority: "normal" as const, qualification: "unqualified" as const, stage: "new" as const,
-  readAt: null, assignedTo: null, followUpRequired: false, followUpDue: null, handover: "not_ready" as const, safetyEmergency: false, automationAllowed: false,
+import type { LeadTriage } from "@/lib/replies/triage";
+const base: LeadTriage = {
+  channel: "email", classification: null, priority: "normal", qualification: "unqualified", stage: "new",
+  readAt: null, assignedTo: null, followUpRequired: false, followUpDue: null, handover: "not_ready", safetyEmergency: false, automationAllowed: false,
 };
 
 describe("classification model", () => {

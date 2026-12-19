@@ -47,3 +47,10 @@ Each runs in one transaction, removes only the objects its migration created,
 restores the 2B audit rule and policy (workflow rollback), and removes the
 migration's history entry. Both were tested locally: applying both migrations
 and then both rollbacks restores the schema exactly.
+
+## Multichannel / SMS / inbox / Atlas (branch claude/nrr-multichannel-foundations, NOT applied anywhere)
+
+Roll back in reverse order: `20261219150000_nrr_atlas` → `20261219140000_nrr_unified_inbox` →
+`20261219130000_nrr_sms_foundations` → `20261219120000_nrr_multichannel_contacts`, then re-run the
+`nrr_delete_client` definition from `20261208120000_nrr_client_deletion.sql`. Each rollback file lists
+the data it removes (SMS rows, SMS leads, mobile-only contacts).
