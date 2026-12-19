@@ -3,6 +3,7 @@
  * nrr_revenue_entries) to the shapes the dashboard components use.
  */
 
+import { triageFromRow } from "@/lib/replies/triage";
 import { readAudienceState } from "@/lib/segmentation/audience";
 import type { DemoCampaignDraft, PreparationRecord, BrevoDraftAttempt } from "./demo-campaign-store";
 import type { DemoReplyRecord } from "./demo-reply-store";
@@ -104,6 +105,7 @@ export function replyFromRow(row: ReplyRow, clientName: string, noteSavedAt: str
     meta: { durationMs: 0, completedAt: row.created_at },
     campaignId: row.campaign_id,
     campaignLinkedAt: row.campaign_linked_at ?? null,
+    triage: triageFromRow(row as unknown as Record<string, unknown>),
     ...(row.source !== undefined
       ? {
           contactId: row.contact_id ?? null,

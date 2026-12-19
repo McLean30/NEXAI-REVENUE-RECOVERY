@@ -1,3 +1,5 @@
+import { UnmatchedSmsQueue } from "@/components/replies/unmatched-sms";
+import { listUnmatchedSms } from "@/lib/data/sms";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
@@ -53,7 +55,11 @@ async function LiveReplies({ searchParams }: { searchParams: PageProps<"/replies
   ]);
   // When this data was read: shown next to Refresh, and the reference for "classification didn't complete".
   const loadedAt = new Date().toISOString();
+  const isAdmin = staff.role === "owner" || staff.role === "admin";
+  const unmatched = isAdmin ? await listUnmatchedSms().catch(() => "not_ready" as const) : "not_ready";
   return (
+    <>
+    {unmatched !== "not_ready" && <UnmatchedSmsQueue items={unmatched} />}
     <DemoRepliesLeads
       segments={[]}
       live={{
@@ -66,9 +72,11 @@ async function LiveReplies({ searchParams }: { searchParams: PageProps<"/replies
         inbound: workspace.inbound,
         sales,
         loadedAt,
+        currentUserId: staff.userId,
         ...(inbound && !inbound.replyId ? { initialClientId: inbound.clientId, highlightInboundId: inbound.id } : {}),
       }}
     />
+    </>
   );
 }
 

@@ -178,3 +178,38 @@ export async function getSmsHealth(): Promise<DeviceHealthView[] | "not_ready"> 
   }
   return out;
 }
+
+export interface UnmatchedSms {
+  id: string;
+  sender: string;
+  body: string;
+  receivedAt: string;
+  optOut: "clear" | "ambiguous" | "none";
+  safetyEmergency: boolean;
+  candidates: { id: string; name: string }[];
+}
+
+/** SMS replies that more than one client could own (owners/admins only; RLS returns nothing to others). */
+export async function listUnmatchedSms(): Promise<UnmatchedSms[] | "not_ready"> {
+  const supabase = await db();
+  const { data, error } = await supabase
+    .from("nrr_inbound_sms")
+    .select("id, sender_e164, body, received_at, opt_out, safety_emergency, candidate_client_ids")
+    .is("client_id", null)
+    .is("reviewed_at", null)
+    .order("received_at", { ascending: false })
+    .limit(50);
+  if (missing(error)) return "not_ready";
+  if (error) throw new Error("Unable to load unmatched SMS.");
+  const ids = [...new Set((data ?? []).flatMap((r: { candidate_client_ids: string[] }) => r.candidate_client_ids))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const { data: cl } = await supabase.from("nrr_clients").select("id, business_name").in("id", ids);
+    for (const c of cl ?? []) names.set(c.id, c.business_name);
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (data ?? []).map((r: any) => ({
+    id: r.id, sender: r.sender_e164, body: r.body, receivedAt: r.received_at, optOut: r.opt_out, safetyEmergency: r.safety_emergency,
+    candidates: (r.candidate_client_ids as string[]).map((id) => ({ id, name: names.get(id) ?? "Unknown client" })),
+  }));
+}

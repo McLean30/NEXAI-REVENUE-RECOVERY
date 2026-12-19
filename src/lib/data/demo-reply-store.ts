@@ -49,6 +49,8 @@ export interface DemoReplyRecord {
   activities?: LeadActivity[] | null;
   /** Live: the linked customer's record, loaded from the database. Demo: looked up from the fictional dataset. */
   contact?: LeadContact | null;
+  /** Unified inbox triage (channel, classification, priority...). Absent before the inbox update. */
+  triage?: import("@/lib/replies/triage").LeadTriage | null;
 }
 
 type Listener = () => void;

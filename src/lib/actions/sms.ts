@@ -264,3 +264,28 @@ export async function updateSmsDeviceAction(id: unknown, input: unknown): Promis
   revalidatePath("/sms-health");
   return { ok: true, data: undefined };
 }
+
+/** Owner/admin: give an unmatched SMS to ONE of the clients that texted that number (database re-checks). */
+export async function assignInboundSmsAction(id: unknown, clientId: unknown): Promise<Result> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!auth.isAdmin) return fail("forbidden", "Only an owner or admin can assign an unmatched SMS.");
+  if (typeof id !== "string" || !isUuid(id) || typeof clientId !== "string" || !isUuid(clientId)) return fail("invalid", "Invalid request.");
+  const { data, error } = await (await db()).from("nrr_inbound_sms").update({ client_id: clientId }).eq("id", id).is("client_id", null).select("id");
+  if (error) return dbFail(error, "Couldn't assign the SMS.");
+  if (!data?.length) return fail("not_found", "This SMS has already been handled.");
+  revalidatePath("/replies-leads");
+  return { ok: true, data: undefined };
+}
+
+/** Owner/admin: mark an unmatched SMS as reviewed without assigning it (e.g. not a customer). */
+export async function dismissInboundSmsAction(id: unknown): Promise<Result> {
+  const auth = await authorise();
+  if (!auth.ok) return auth;
+  if (!auth.isAdmin) return fail("forbidden", "Only an owner or admin can review unmatched SMS.");
+  if (typeof id !== "string" || !isUuid(id)) return fail("invalid", "Invalid request.");
+  const { error } = await (await db()).from("nrr_inbound_sms").update({ reviewed_at: new Date().toISOString() }).eq("id", id);
+  if (error) return dbFail(error, "Couldn't update the SMS.");
+  revalidatePath("/replies-leads");
+  return { ok: true, data: undefined };
+}

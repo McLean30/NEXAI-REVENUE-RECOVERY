@@ -35,6 +35,8 @@ import {
   type LeadWorkspaceConfig,
 } from "./lead-workspace";
 import { cn } from "@/lib/utils";
+import { INBOX_VIEWS, CLASSIFICATION_LABELS, PRIORITY_LABELS, matchesView, triageSort, type InboxView } from "@/lib/replies/triage";
+import { ChannelBadge, LeadTriagePanel, PRIORITY_TONES, SafetyBanner } from "./lead-triage";
 
 const NO_DRAFTS: DemoCampaignDraft[] = [];
 const CLIENT_TIMEOUT_MS = 65_000;
@@ -74,6 +76,8 @@ export interface LiveRepliesConfig {
   /** Opened from a phone alert for a reply not yet classified: show its client and highlight it. */
   initialClientId?: string;
   highlightInboundId?: string;
+  /** The signed-in team member (for "Assigned to me"). */
+  currentUserId?: string;
 }
 
 /** A captured, routed reply still unclassified this long after capture is shown as needing a person. */
@@ -107,7 +111,8 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   const [status, setStatus] = useState("");
-  const ids = { client: useId(), q: useId(), cat: useId(), status: useId() };
+  const [view, setView] = useState<InboxView>("");
+  const ids = { client: useId(), q: useId(), cat: useId(), status: useId(), view: useId() };
   const client = clients.find((c) => c.id === clientId) ?? clients[0];
   const hasDatabase = live ? !!client : clientId === DEMO_CLIENT_IDS.abc;
   const clientCampaigns = live ? live.campaigns.filter((c) => c.clientId === clientId) : [];
@@ -136,9 +141,11 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
   const filtered = useMemo(() => {
     const t = q.trim().toLowerCase();
     return forClient.filter((r) =>
-      (!cat || r.analysis.category === cat) && (!status || r.status === status) &&
-      (!t || `${r.campaignName} ${r.replyText} ${r.analysis.summary} ${r.analysis.recommended_action}`.toLowerCase().includes(t)));
-  }, [forClient, q, cat, status]);
+      (!cat || r.analysis.category === cat) && (!status || r.status === status) && matchesView(r.triage, view, live?.currentUserId ?? null) &&
+      (!t || `${r.campaignName} ${r.replyText} ${r.analysis.summary} ${r.analysis.recommended_action} ${r.triage?.classification ? CLASSIFICATION_LABELS[r.triage.classification] : ""} ${r.contact ? contactName(r.contact) : ""}`.toLowerCase().includes(t)))
+      .sort(triageSort);
+  }, [forClient, q, cat, status, view, live?.currentUserId]);
+  const hasTriage = forClient.some((r) => r.triage);
   const selected = filtered.find((r) => r.id === selectedId) ?? filtered[0] ?? null;
   const awaiting = forClient.filter((r) => r.status === "awaiting_review").length;
 
@@ -252,6 +259,14 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
                   <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
                   <Input id={ids.q} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search replies" className="pl-9" />
                 </div>
+                {hasTriage && (
+                  <div>
+                    <label htmlFor={ids.view} className="sr-only">Show</label>
+                    <Select id={ids.view} name="view" value={view} onChange={(e) => setView(e.target.value as InboxView)}>
+                      {INBOX_VIEWS.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
+                    </Select>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
                   <div>
                     <label htmlFor={ids.cat} className="sr-only">Filter by category</label>
@@ -286,7 +301,11 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
                         className={cn("block w-full px-4 py-3 text-left transition-colors hover:bg-canvas/70", selected?.id === r.id && "bg-ice/60")}
                       >
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone={CATEGORY_TONES[r.analysis.category]}>{REPLY_CATEGORY_LABELS[r.analysis.category]}</Badge>
+                          {r.triage && r.triage.readAt === null && <span className="size-2 rounded-full bg-brand" role="img" aria-label="Unread" />}
+                          {r.triage && <ChannelBadge channel={r.triage.channel} />}
+                          {r.triage?.safetyEmergency && <Badge tone="rose">Safety</Badge>}
+                          {r.triage && !r.triage.safetyEmergency && r.triage.priority !== "normal" && r.triage.priority !== "low" && <Badge tone={PRIORITY_TONES[r.triage.priority]} dot={false}>{PRIORITY_LABELS[r.triage.priority]}</Badge>}
+                          <Badge tone={CATEGORY_TONES[r.analysis.category]}>{r.triage?.classification ? CLASSIFICATION_LABELS[r.triage.classification] : REPLY_CATEGORY_LABELS[r.analysis.category]}</Badge>
                           <Badge tone={STATUS_TONES[r.status]} dot={false}>{LEAD_STATUS_LABELS[r.status].replace(" (recorded manually)", "")}</Badge>
                         </span>
                         {r.source === "inbox" && (r.subject || r.contact) && (
@@ -314,7 +333,10 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
             </Card>
 
             {selected ? (
-              <ReplyDetail key={selected.id} record={selected} backend={backend} canEdit={canEdit} workspace={workspace} onDeleted={() => setSelectedId(null)} />
+              <ReplyDetail key={selected.id} record={selected} backend={backend} canEdit={canEdit} workspace={workspace} onDeleted={() => setSelectedId(null)}
+                currentUserId={live?.currentUserId ?? null}
+                related={selected.contactId ? forClient.filter((r) => r.contactId === selected.contactId && r.id !== selected.id) : []}
+                onOpen={setSelectedId} />
             ) : (
               <Card>
                 <EmptyState
@@ -599,8 +621,9 @@ function Loading({ startedAt }: { startedAt: number }) {
 
 // --- Detail + manual lead management ------------------------------------------
 
-function ReplyDetail({ record: r, backend, canEdit, workspace, onDeleted }: {
+function ReplyDetail({ record: r, backend, canEdit, workspace, onDeleted, currentUserId = null, related = [], onOpen }: {
   record: DemoReplyRecord; backend: ReplyBackend; canEdit: boolean; workspace: LeadWorkspaceConfig; onDeleted: () => void;
+  currentUserId?: string | null; related?: DemoReplyRecord[]; onOpen?: (id: string) => void;
 }) {
   const { toast } = useToast();
   const live = backend.mode === "live";
@@ -630,7 +653,32 @@ function ReplyDetail({ record: r, backend, canEdit, workspace, onDeleted }: {
         <p className="text-sm">The AI only suggests. You decide what happens and contact the customer or client personally.</p>
       </div>
 
+      {r.triage?.safetyEmergency && <SafetyBanner />}
+
       <LeadSummary record={r} contact={contact} campaignName={campaignNameFor(r, workspace.campaigns)} />
+
+      {live && r.triage && <LeadTriagePanel replyId={r.id} triage={r.triage} canEdit={canEdit} currentUserId={currentUserId} />}
+
+      {related.length > 0 && (
+        <Card data-testid="customer-timeline">
+          <CardHeader title="This customer's other replies" description="Email and SMS together, newest first." icon={<CircleUserRound className="size-[18px]" />} />
+          <CardBody>
+            <ul className="divide-y divide-line">
+              {[...related].sort((a, b) => (b.receivedAt ?? b.createdAt).localeCompare(a.receivedAt ?? a.createdAt)).map((o) => (
+                <li key={o.id}>
+                  <button type="button" onClick={() => onOpen?.(o.id)} className="flex w-full flex-col gap-1 py-2 text-left hover:bg-canvas/70 sm:flex-row sm:items-center sm:justify-between">
+                    <span className="flex min-w-0 items-center gap-2">
+                      {o.triage && <ChannelBadge channel={o.triage.channel} />}
+                      <span className="truncate text-sm text-ink">{o.replyText}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-muted">{formatDateTime(o.receivedAt ?? o.createdAt)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </CardBody>
+        </Card>
+      )}
 
       {a.category === "unsubscribe" && (
         <div role="note" className="flex gap-3 rounded-xl border-2 border-[#f6cbc7] bg-[#fdeeee] p-4 text-[#7f1d16]" data-testid="flag-unsubscribe">
