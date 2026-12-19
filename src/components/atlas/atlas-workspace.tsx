@@ -9,7 +9,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, Select, Textarea } from "@/components/ui/form-controls";
 import { EmptyState } from "@/components/ui/misc";
 import { useToast } from "@/components/ui/toast";
-import { archiveAtlasConversationAction, askAtlasAction, startAtlasConversationAction } from "@/lib/actions/atlas";
+import { archiveAtlasConversationAction, askAtlasAction, checkAtlasRunAction, startAtlasConversationAction } from "@/lib/actions/atlas";
 import { QUICK_ACTIONS, type AtlasRequestType } from "@/lib/atlas/contract";
 import type { AtlasConversationSummary, AtlasMessageView } from "@/lib/data/atlas";
 import { formatDateTime } from "@/lib/format";
@@ -32,6 +32,8 @@ export function AtlasWorkspace({
   const [scope, setScope] = useState<string>(clients[0]?.id ?? (isAdmin ? "all" : ""));
   const [text, setText] = useState("");
   const [pending, setPending] = useState<string | null>(null);
+  const [slowRun, setSlowRun] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   const [, startTransition] = useTransition();
   const active = conversations.find((c) => c.id === activeId) ?? null;
   const clientName = (cid: string | null) => (cid === null ? "All clients" : clients.find((c) => c.id === cid)?.businessName ?? "Client");
@@ -52,7 +54,23 @@ export function AtlasWorkspace({
     setPending(null);
     if (!r.ok) { toast({ tone: "error", title: "Atlas couldn't answer", description: r.message }); return; }
     setText("");
+    if (r.data.status === "pending") setSlowRun(r.data.requestId);
     startTransition(() => router.refresh());
+  }
+
+  async function checkSlow() {
+    if (!slowRun) return;
+    setChecking(true);
+    const r = await checkAtlasRunAction(slowRun);
+    setChecking(false);
+    if (!r.ok) {
+      if (r.code === "finished") setSlowRun(null);
+      toast({ tone: r.code === "finished" ? "success" : "error", title: r.code === "finished" ? "Already answered" : "No answer yet", description: r.message });
+      startTransition(() => router.refresh());
+      return;
+    }
+    if (r.data.status === "answered") { setSlowRun(null); startTransition(() => router.refresh()); }
+    else toast({ tone: "success", title: "Atlas is still working", description: "Check again in a moment. The question won't be sent twice." });
   }
 
   return (
@@ -120,6 +138,13 @@ export function AtlasWorkspace({
                 ) : m.response ? <AtlasAnswer r={m.response} provider={m.provider} /> : <p className="text-sm text-muted">{m.content}</p>}
               </li>
             ))}
+            {slowRun && !pending && (
+              <li className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white p-3 text-sm" aria-live="polite">
+                <Loader2 className="size-4 animate-spin text-brand" aria-hidden />
+                <span className="flex-1">Atlas is taking longer than usual. Your question won&apos;t be sent twice.</span>
+                <Button size="sm" variant="secondary" loading={checking} onClick={checkSlow}>Check for answer</Button>
+              </li>
+            )}
             {pending && (
               <>
                 <li className="flex justify-end"><p className="max-w-[85%] rounded-2xl rounded-br-md bg-brand px-4 py-2 text-sm text-white">{pending}</p></li>

@@ -9,7 +9,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/data/supabase-clients";
 import { ATLAS_REQUEST_TYPES, type AtlasRequest, type AtlasResponse } from "@/lib/atlas/contract";
 import { gatherAtlasFacts } from "@/lib/atlas/facts";
-import { askAtlasProvider } from "@/lib/atlas/provider";
+import { askAtlasMock, atlasFallback, atlasMakeEnabled, atlasScenarioId, awaitAtlasExecution, startAtlasExecution, type AtlasRunStep } from "@/lib/atlas/provider";
 
 /*
  * Atlas actions. The server sets every trusted ID: the operator from the
@@ -57,7 +57,37 @@ const askSchema = z.object({
   customerId: z.string().refine(isUuid).nullable().optional(),
 }).strict();
 
-export async function askAtlasAction(input: unknown): Promise<Result<{ response: AtlasResponse; provider: "mock" | "make" }>> {
+export type AskResult =
+  | { status: "answered"; response: AtlasResponse; provider: "mock" | "make" }
+  /** Atlas is still working: check again with checkAtlasRunAction(requestId). Nothing is re-run. */
+  | { status: "pending"; requestId: string };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function saveAnswer(supabase: any, req: AtlasRequest, response: AtlasResponse, provider: "mock" | "make") {
+  const { error } = await supabase.from("nrr_atlas_messages").insert({
+    conversation_id: req.conversation_id, role: "atlas", request_id: req.request_id, request_type: req.request_type,
+    content: response.summary.slice(0, 4000), response, provider, simulation: req.simulation_mode,
+  });
+  return !error || error.code === "23505"; // already saved by an earlier check
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function settle(supabase: any, req: AtlasRequest, step: AtlasRunStep): Promise<Result<AskResult>> {
+  if (step.state === "pending") {
+    await supabase.from("nrr_atlas_runs").update({ last_polled_at: new Date().toISOString() }).eq("request_id", req.request_id);
+    return { ok: true, data: { status: "pending", requestId: req.request_id } };
+  }
+  if (step.state === "uncertain") {
+    await supabase.from("nrr_atlas_runs").update({ status: "uncertain", error: { reason: step.reason } }).eq("request_id", req.request_id);
+    return fail("uncertain", "Atlas may or may not have started. It won't be run again automatically — ask again in a minute if no answer appears.");
+  }
+  if (!(await saveAnswer(supabase, req, step.response, step.provider))) return fail("error", "Atlas answered but the answer couldn't be saved.");
+  await supabase.from("nrr_atlas_runs").update({ status: step.state === "answered" ? "completed" : "failed", ...(step.state === "fallback" ? { error: { reason: step.reason } } : {}) }).eq("request_id", req.request_id);
+  revalidatePath("/atlas");
+  return { ok: true, data: { status: "answered", response: step.response, provider: step.provider } };
+}
+
+export async function askAtlasAction(input: unknown): Promise<Result<AskResult>> {
   const s = await session();
   if (!s.ok) return s;
   const p = askSchema.safeParse(input);
@@ -68,6 +98,7 @@ export async function askAtlasAction(input: unknown): Promise<Result<{ response:
   const { data: conv, error: convErr } = await supabase.from("nrr_atlas_conversations").select("id, client_id, title").eq("id", p.data.conversationId).maybeSingle();
   if (convErr && notReady(convErr)) return fail("not_ready", "Atlas isn't set up in this database yet.");
   if (!conv) return fail("not_found", "Conversation not found.");
+  const useMake = atlasMakeEnabled();
   const requestId = randomUUID();
   const req: AtlasRequest = {
     request_id: requestId,
@@ -80,22 +111,57 @@ export async function askAtlasAction(input: unknown): Promise<Result<{ response:
     message: p.data.message,
     simulation_mode: true,
   };
+  if (useMake) {
+    // Record the run BEFORE starting it: one active run per conversation, so a double click or a retry can't start a second execution.
+    const { error: runErr } = await supabase.from("nrr_atlas_runs").insert({ request_id: requestId, conversation_id: conv.id, operator_id: s.staff.userId, scenario_id: atlasScenarioId() });
+    if (runErr) return fail(runErr.code === "23505" ? "busy" : "error", runErr.code === "23505" ? "Atlas is still working on your previous question in this conversation." : "Couldn't start Atlas.");
+  }
   const { error: qErr } = await supabase.from("nrr_atlas_messages").insert({
     conversation_id: conv.id, role: "operator", request_id: requestId, request_type: req.request_type, content: req.message,
   });
   if (qErr) return fail("error", "Couldn't save your question.");
-  const facts = await gatherAtlasFacts(supabase, conv.client_id);
-  const { provider, response } = await askAtlasProvider(req, facts);
-  const { error: aErr } = await supabase.from("nrr_atlas_messages").insert({
-    conversation_id: conv.id, role: "atlas", request_id: requestId, request_type: req.request_type, content: response.summary.slice(0, 4000),
-    response, provider, simulation: true,
-  });
-  if (aErr) return fail("error", "Atlas answered but the answer couldn't be saved.");
   if (conv.title === "New conversation") {
     await supabase.from("nrr_atlas_conversations").update({ title: req.message.slice(0, 80) }).eq("id", conv.id);
   }
-  revalidatePath("/atlas");
-  return { ok: true, data: { response, provider } };
+  const facts = await gatherAtlasFacts(supabase, conv.client_id);
+  if (!useMake) {
+    const { provider, response } = askAtlasMock(req, facts);
+    if (!(await saveAnswer(supabase, req, response, provider))) return fail("error", "Atlas answered but the answer couldn't be saved.");
+    revalidatePath("/atlas");
+    return { ok: true, data: { status: "answered", response, provider } };
+  }
+  const run = await startAtlasExecution(req);
+  if (run.kind === "uncertain") return settle(supabase, req, { state: "uncertain", reason: run.reason });
+  if (run.kind === "not_started") {
+    if (run.reason === "already_running") {
+      await supabase.from("nrr_atlas_runs").update({ status: "failed", error: { reason: run.reason } }).eq("request_id", requestId);
+      return fail("busy", "Atlas is busy with another request. Please ask again in a moment.");
+    }
+    return settle(supabase, req, atlasFallback(req, facts, run.reason));
+  }
+  await supabase.from("nrr_atlas_runs").update({ status: "pending", execution_id: run.executionId }).eq("request_id", requestId);
+  return settle(supabase, req, await awaitAtlasExecution(run.executionId, req, facts));
+}
+
+/** Fetch the result of a slow Atlas run. Only reads the existing execution; never starts another. */
+export async function checkAtlasRunAction(requestId: unknown): Promise<Result<AskResult>> {
+  const s = await session();
+  if (!s.ok) return s;
+  if (typeof requestId !== "string" || !isUuid(requestId)) return fail("invalid", "Invalid request.");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = (await createSupabaseServerClient()) as any;
+  const { data: run } = await supabase.from("nrr_atlas_runs").select("request_id, conversation_id, client_id, execution_id, status").eq("request_id", requestId).maybeSingle();
+  if (!run) return fail("not_found", "That request wasn't found.");
+  if (run.status === "completed" || run.status === "failed") return fail("finished", "This answer is already in the conversation.");
+  if (!run.execution_id) return fail("uncertain", "Atlas may or may not have started this request, so there's nothing to check. Ask again if no answer appears.");
+  const { data: q } = await supabase.from("nrr_atlas_messages").select("request_type, content").eq("request_id", requestId).eq("role", "operator").maybeSingle();
+  if (!q) return fail("not_found", "That request wasn't found.");
+  const req: AtlasRequest = {
+    request_id: run.request_id, conversation_id: run.conversation_id, operator_id: s.staff.userId, client_id: run.client_id,
+    campaign_id: null, customer_id: null, request_type: q.request_type, message: q.content, simulation_mode: true,
+  };
+  const facts = await gatherAtlasFacts(supabase, run.client_id);
+  return settle(supabase, req, await awaitAtlasExecution(run.execution_id, req, facts, { waitMs: 8_000 }));
 }
 
 export async function archiveAtlasConversationAction(id: unknown): Promise<Result<null>> {

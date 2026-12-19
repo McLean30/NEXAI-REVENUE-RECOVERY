@@ -36,7 +36,9 @@ begin
   update public.nrr_contacts set sms_eligibility_status = 'verified_eligible', sms_consent_date = '2026-11-01' where id in (k_ok, k_ok2, k_stop, k_dup, k_c2);
   insert into public.nrr_contact_suppressions (client_id, channel, phone_e164, reason) values (c1, 'sms', '+447700900004', 'unsubscribed');
   insert into public.nrr_sms_devices (device_ref, label, authorised) values ('textbee-test-01', 'Test phone', true) returning id into dev;
-  insert into public.nrr_sms_settings (client_id, sms_enabled, daily_limit, batch_size) values (c1, true, 100, 20);
+  insert into public.nrr_sms_device_checks (device_id, event_key, observed_at, online, battery_percent, connectivity, sending_available, check_kind)
+  values (dev, 'pre-send-fixture-1', now(), true, 80, 'wifi', true, 'pre_send');
+  insert into public.nrr_sms_settings (client_id, sms_enabled, daily_limit, batch_size, quiet_start_hour, quiet_end_hour) values (c1, true, 100, 20, 0, 0);
 
   -- 1. Operator creates a campaign; it starts as draft and can't self-approve.
   perform set_config('request.jwt.claim.sub', u_op::text, true);
@@ -128,11 +130,12 @@ begin
   execute 'reset role';
   update public.nrr_sms_settings set daily_limit = 2 where client_id = c1;
   insert into public.nrr_sms_campaigns (client_id, name, body) values (c1, 'Second', 'SMS Heating STOP') returning id into sc2;
-  update public.nrr_sms_campaigns set test_mode = false, approved_fingerprint = fp, approved_count = 2, state = 'approval' where id = sc2;
+  update public.nrr_sms_campaigns set test_mode = false where id = sc2;
+  update public.nrr_sms_campaigns set approved_fingerprint = fp, approved_count = 2, state = 'approval' where id = sc2;
   perform set_config('request.jwt.claim.sub', u_owner::text, true);
   execute 'set local role authenticated';
   begin perform public.nrr_sms_prepare_batch(sc2, req4, fp, jsonb_build_object(k_ok::text, 'x STOP'), 5, 100, 'textbee-test-01', false); ok := false;
-  exception when raise_exception then ok := true; end;
+  exception when raise_exception then ok := position('daily SMS limit' in sqlerrm) > 0; end;
   if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[daily limit]'; end if;
   execute 'reset role';
 
@@ -159,7 +162,7 @@ begin
   -- 12. Device checks deduplicated; unknown device ignored.
   j := public.nrr_sms_record_device_check(secret, '{"event_key":"chk-00000001","device_id":"textbee-test-01","observed_at":"2026-12-19T09:00:00Z","online":true,"battery_percent":80,"sending_available":true}');
   j := public.nrr_sms_record_device_check(secret, '{"event_key":"chk-00000001","device_id":"textbee-test-01","observed_at":"2026-12-19T09:00:00Z","online":true}');
-  select count(*) into n from public.nrr_sms_device_checks where device_id = dev;
+  select count(*) into n from public.nrr_sms_device_checks where device_id = dev and event_key like 'chk-%';
   if j ->> 'status' = 'duplicate' and n = 1 then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[device dedupe]'; end if;
   j := public.nrr_sms_record_device_check(secret, '{"event_key":"chk-00000002","device_id":"nope-0000","observed_at":"2026-12-19T09:00:00Z"}');
   if j ->> 'status' = 'unknown_device' then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[unknown device]'; end if;

@@ -3,44 +3,124 @@ import "server-only";
  * Atlas providers. Server-only.
  *
  *  - mock (default): deterministic answers from the facts; no network.
- *  - make: the existing Make NRR 10 scenario, only when
- *    NRR_ATLAS_MAKE_ENABLED=true and NRR_MAKE_ATLAS_WEBHOOK_URL is a
- *    https://*.make.com URL. It receives only the input contract; the 10A–10D
- *    sub-scenarios are expected to read intelligence from the
- *    /api/atlas/* boundaries (prepared, disabled). Any invalid answer falls
- *    back to the mock with a warning — Atlas never fails silently.
+ *  - make: the existing on-demand Make scenario NRR 10 (9299508:
+ *    Start Scenario → Atlas Agent with four specialist tools → validated
+ *    financial output → Return Data), run through Make's authenticated
+ *    scenario-execution API (see src/lib/integrations/make-api.ts).
+ *    Enabled only when NRR_ATLAS_MAKE_ENABLED=true AND MAKE_API_ZONE and
+ *    MAKE_API_TOKEN are set (server-only). NOT enabled.
+ *
+ * One request = at most one execution: the caller records the run (unique per
+ * request and one active per conversation) before starting it, and a result
+ * is only ever fetched again — never re-run — when it is slow or uncertain.
  */
 
-import { callMakeWebhook, getMakeWebhookUrl } from "@/lib/integrations/make-webhook";
+import { getExecution, makeApiConfig, runScenario, type ExecutionOutcome, type RunOutcome } from "@/lib/integrations/make-api";
 import { parseAtlasResponse, type AtlasRequest, type AtlasResponse } from "./contract";
 import type { AtlasFacts } from "./facts";
 import { mockAtlas } from "./mock-provider";
 
-export const ATLAS_WEBHOOK_ENV = "NRR_MAKE_ATLAS_WEBHOOK_URL";
+export const DEFAULT_ATLAS_SCENARIO_ID = 9299508;
+
+export function atlasScenarioId(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.NRR_ATLAS_SCENARIO_ID ?? DEFAULT_ATLAS_SCENARIO_ID);
+  return Number.isInteger(n) && n > 0 ? n : DEFAULT_ATLAS_SCENARIO_ID;
+}
 
 export function atlasMakeEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.NRR_ATLAS_MAKE_ENABLED === "true" && getMakeWebhookUrl(ATLAS_WEBHOOK_ENV, env) !== null;
+  return env.NRR_ATLAS_MAKE_ENABLED === "true" && makeApiConfig(env) !== null;
 }
 
-export async function askAtlasProvider(
-  req: AtlasRequest,
-  facts: AtlasFacts,
-  opts: { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch } = {},
-): Promise<{ provider: "mock" | "make"; response: AtlasResponse }> {
-  const env = opts.env ?? process.env;
-  if (!atlasMakeEnabled(env)) return { provider: "mock", response: mockAtlas(req, facts) };
-  const url = getMakeWebhookUrl(ATLAS_WEBHOOK_ENV, env)!;
-  const res = await callMakeWebhook<AtlasResponse>(req, {
-    url, env, fetchImpl: opts.fetchImpl, timeoutMs: 45_000,
-    parse: (text) => {
-      let json: unknown;
-      try { json = JSON.parse(text); } catch { return { ok: false, code: "invalid_json" }; }
-      const p = parseAtlasResponse(json, req);
-      return p.ok ? { ok: true, value: p.response } : { ok: false, code: "missing_fields", missing: [p.reason] };
-    },
-  });
-  if (res.ok) return { provider: "make", response: res.data };
-  const fallback = mockAtlas(req, facts);
-  fallback.warnings = [`The Atlas AI service didn't give a usable answer (${res.code}). This answer comes from the built-in rules.`, ...fallback.warnings].slice(0, 20);
-  return { provider: "mock", response: fallback };
+/** The scenario inputs: exactly the Atlas input contract (Start Scenario inputs of the same names). */
+export function atlasScenarioInput(req: AtlasRequest): Record<string, unknown> {
+  return {
+    request_id: req.request_id, conversation_id: req.conversation_id, operator_id: req.operator_id, client_id: req.client_id,
+    campaign_id: req.campaign_id, customer_id: req.customer_id, request_type: req.request_type, message: req.message,
+    simulation_mode: req.simulation_mode,
+  };
 }
+
+/**
+ * Find the Atlas answer in the scenario outputs. Expected: a scenario output
+ * named `atlas_response` holding the output contract (object or JSON text).
+ * Also accepts the contract directly as the outputs object.
+ */
+export function extractAtlasOutput(outputs: Record<string, unknown> | null): unknown {
+  if (!outputs) return null;
+  const v = outputs.atlas_response ?? outputs.response ?? (("request_id" in outputs) ? outputs : null);
+  if (typeof v === "string") {
+    try { return JSON.parse(v); } catch { return null; }
+  }
+  return v ?? null;
+}
+
+export type AtlasRunStep =
+  | { state: "answered"; provider: "make"; response: AtlasResponse }
+  | { state: "pending" }
+  /** Make finished but the answer was unusable, or Make refused: a built-in answer with a warning. */
+  | { state: "fallback"; provider: "mock"; response: AtlasResponse; reason: string }
+  /** Unknown whether Atlas started; nothing is re-run. */
+  | { state: "uncertain"; reason: string };
+
+function fallback(req: AtlasRequest, facts: AtlasFacts, why: string): AtlasRunStep {
+  const r = mockAtlas(req, facts);
+  r.warnings = [`The Atlas AI scenario didn't give a usable answer (${why}). This answer comes from the built-in rules.`, ...r.warnings].slice(0, 20);
+  return { state: "fallback", provider: "mock", response: r, reason: why };
+}
+
+/** Interpret one execution result. */
+export function interpretExecution(ex: ExecutionOutcome, req: AtlasRequest, facts: AtlasFacts): AtlasRunStep {
+  switch (ex.kind) {
+    case "running":
+    case "unavailable":
+      return { state: "pending" };
+    case "not_found":
+      return { state: "uncertain", reason: "execution_not_found" };
+    case "failed":
+      return fallback(req, facts, "scenario_error");
+    case "finished": {
+      const parsed = parseAtlasResponse(extractAtlasOutput(ex.outputs), req);
+      if (!parsed.ok) return fallback(req, facts, parsed.reason);
+      if (ex.status === "WARNING") parsed.response.warnings = ["The Atlas AI scenario finished with warnings.", ...parsed.response.warnings].slice(0, 20);
+      return { state: "answered", provider: "make", response: parsed.response };
+    }
+  }
+}
+
+export interface MakeDeps {
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  /** How long to keep checking in this request before handing back "pending". */
+  waitMs?: number;
+}
+
+/** Start the scenario. The caller must have recorded the run first. */
+export async function startAtlasExecution(req: AtlasRequest, deps: MakeDeps = {}): Promise<RunOutcome> {
+  const cfg = makeApiConfig(deps.env ?? process.env);
+  if (!cfg) return { kind: "not_started", status: 0, reason: "unauthorised", message: "Make API isn't configured." };
+  return runScenario(cfg, atlasScenarioId(deps.env ?? process.env), atlasScenarioInput(req), { fetchImpl: deps.fetchImpl });
+}
+
+/** Check (and, within waitMs, keep checking) an execution that has started. Never re-runs. */
+export async function awaitAtlasExecution(executionId: string, req: AtlasRequest, facts: AtlasFacts, deps: MakeDeps = {}): Promise<AtlasRunStep> {
+  const env = deps.env ?? process.env;
+  const cfg = makeApiConfig(env);
+  if (!cfg) return { state: "pending" };
+  const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const deadline = Date.now() + (deps.waitMs ?? 30_000);
+  let delay = 1500;
+  for (;;) {
+    const step = interpretExecution(await getExecution(cfg, atlasScenarioId(env), executionId, { fetchImpl: deps.fetchImpl }), req, facts);
+    if (step.state !== "pending" || Date.now() + delay > deadline) return step;
+    await sleep(delay);
+    delay = Math.min(delay * 1.5, 5000);
+  }
+}
+
+/** Mock-only path (Make not enabled). */
+export function askAtlasMock(req: AtlasRequest, facts: AtlasFacts): { provider: "mock"; response: AtlasResponse } {
+  return { provider: "mock", response: mockAtlas(req, facts) };
+}
+
+export { fallback as atlasFallback };

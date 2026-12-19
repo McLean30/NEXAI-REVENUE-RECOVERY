@@ -81,6 +81,27 @@ const money = z.object({
 const priority = z.enum(["urgent", "high", "medium", "low"]);
 const confidence = z.enum(["high", "medium", "low"]);
 
+/**
+ * NRR 10 returns recommendation/opportunity amounts as integer GBP pence
+ * (verified: £3,300 → 330000, £1,000 → 100000, unknown → null) in
+ * `amount_pence` or `estimated_value_pence`. They are used AS IS — never
+ * multiplied or divided again. A non-integer is rejected, not rounded.
+ */
+const withPence = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+    const o = { ...(raw as Record<string, unknown>) };
+    const key = "amount_pence" in o ? "amount_pence" : "estimated_value_pence" in o ? "estimated_value_pence" : null;
+    if (key && (o.value === undefined || o.value === null)) {
+      const v = o[key];
+      o.value = v === null ? { kind: "estimated_opportunity_value", amount_minor: null, unit: "GBP_minor" }
+        : { kind: "estimated_opportunity_value", amount_minor: v, unit: "GBP_minor", basis: "Atlas estimate" };
+    }
+    delete o.amount_pence;
+    delete o.estimated_value_pence;
+    return o;
+  }, schema);
+
 const recommendation = z.object({
   title: z.string().min(1).max(200),
   detail: z.string().max(2000),
@@ -88,6 +109,7 @@ const recommendation = z.object({
   confidence,
   evidence: z.array(z.string().max(400)).max(10).default([]),
   requires_human_review: z.boolean().default(true),
+  value: money.nullable().default(null),
 });
 
 const opportunity = z.object({
@@ -112,8 +134,8 @@ export const atlasResponseSchema = z.object({
   client_id: z.string().max(100).nullable(),
   summary: z.string().min(1).max(4000),
   analysis: z.string().max(8000).default(""),
-  recommendations: z.array(recommendation).max(20).default([]),
-  opportunities: z.array(opportunity).max(20).default([]),
+  recommendations: z.array(withPence(recommendation)).max(20).default([]),
+  opportunities: z.array(withPence(opportunity)).max(20).default([]),
   suggested_actions: z.array(suggestedAction).max(20).default([]),
   suggested_message: z.object({ channel: z.enum(["email", "sms"]), text: z.string().max(2000) }).nullable().default(null),
   priority: priority.default("medium"),

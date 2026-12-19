@@ -5,7 +5,8 @@ vi.mock("server-only", () => ({}));
 
 const { parseAtlasResponse, formatMinor, moneyFigure, QUICK_ACTIONS, ATLAS_REQUEST_TYPES } = await import("@/lib/atlas/contract");
 const { mockAtlas } = await import("@/lib/atlas/mock-provider");
-const { askAtlasProvider, atlasMakeEnabled } = await import("@/lib/atlas/provider");
+const { atlasMakeEnabled, atlasScenarioInput, awaitAtlasExecution, extractAtlasOutput, interpretExecution, startAtlasExecution } = await import("@/lib/atlas/provider");
+const { runScenario, getExecution, makeApiConfig } = await import("@/lib/integrations/make-api");
 const { AtlasAnswer } = await import("@/components/atlas/atlas-answer");
 type Facts = import("@/lib/atlas/facts").AtlasFacts;
 
@@ -116,26 +117,107 @@ describe("mock provider", () => {
   });
 });
 
-describe("provider selection", () => {
-  it("uses the mock unless Make is explicitly enabled with a make.com URL", async () => {
+const ENV = { NRR_ATLAS_MAKE_ENABLED: "true", MAKE_API_ZONE: "eu2.make.com", MAKE_API_TOKEN: "test-token-not-real-0123456789" };
+const cfg = makeApiConfig(ENV)!;
+
+describe("Make scenario-run API client", () => {
+  it("is configured only with a known zone and a token, and never sends the token anywhere else", () => {
+    expect(makeApiConfig({})).toBeNull();
+    expect(makeApiConfig({ MAKE_API_ZONE: "evil.example", MAKE_API_TOKEN: "x".repeat(30) })).toBeNull();
+    expect(cfg.zone).toBe("eu2.make.com");
     expect(atlasMakeEnabled({})).toBe(false);
-    expect(atlasMakeEnabled({ NRR_ATLAS_MAKE_ENABLED: "true", NRR_MAKE_ATLAS_WEBHOOK_URL: "https://evil.example/x" })).toBe(false);
+    expect(atlasMakeEnabled({ ...ENV, NRR_ATLAS_MAKE_ENABLED: "" })).toBe(false);
+    expect(atlasMakeEnabled(ENV)).toBe(true);
+  });
+
+  it("runs the scenario once with responsive=false and the input contract as scenario inputs", async () => {
+    const f = vi.fn(async () => Response.json({ executionId: "exec_0123456789" }));
+    const r = await runScenario(cfg, 9299508, atlasScenarioInput(req()), { fetchImpl: f as unknown as typeof fetch });
+    expect(r).toEqual({ kind: "started", executionId: "exec_0123456789" });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit & { headers: Record<string, string> }];
+    expect(url).toBe("https://eu2.make.com/api/v2/scenarios/9299508/run");
+    expect(init.headers.authorization).toBe("Token test-token-not-real-0123456789");
+    const body = JSON.parse(String(init.body));
+    expect(body.responsive).toBe(false);
+    expect(Object.keys(body.data).sort()).toEqual(["campaign_id", "client_id", "conversation_id", "customer_id", "message", "operator_id", "request_id", "request_type", "simulation_mode"]);
+  });
+
+  it("classifies refusals, and treats timeouts/5xx/unreadable answers as uncertain (never retried)", async () => {
+    const one = (res: () => Promise<Response>) => vi.fn(res) as unknown as typeof fetch;
+    expect(await runScenario(cfg, 1, {}, { fetchImpl: one(async () => Response.json({ message: "Scenario is already being executed." }, { status: 400 })) })).toMatchObject({ kind: "not_started", reason: "already_running" });
+    expect(await runScenario(cfg, 1, {}, { fetchImpl: one(async () => Response.json({ message: "Scenario is not activated" }, { status: 400 })) })).toMatchObject({ kind: "not_started", reason: "inactive" });
+    expect(await runScenario(cfg, 1, {}, { fetchImpl: one(async () => Response.json({ message: "Invalid token" }, { status: 401 })) })).toMatchObject({ kind: "not_started", reason: "unauthorised" });
+    expect(await runScenario(cfg, 1, {}, { fetchImpl: one(async () => new Response("x", { status: 502 })) })).toEqual({ kind: "uncertain", reason: "server_error", status: 502 });
+    expect(await runScenario(cfg, 1, {}, { fetchImpl: one(async () => new Response("not json", { status: 200 })) })).toMatchObject({ kind: "uncertain", reason: "unreadable" });
+    const timeout = vi.fn(async () => { throw Object.assign(new Error("t"), { name: "TimeoutError" }); });
+    expect(await runScenario(cfg, 1, {}, { fetchImpl: timeout as unknown as typeof fetch })).toEqual({ kind: "uncertain", reason: "timeout" });
+    expect(timeout).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads execution status: running, finished, error, not found, unavailable", async () => {
+    const g = (res: Response) => getExecution(cfg, 1, "exec_0123456789", { fetchImpl: (async () => res) as unknown as typeof fetch });
+    expect(await g(Response.json({ status: "RUNNING" }))).toEqual({ kind: "running" });
+    expect(await g(Response.json({ status: "SUCCESS", outputs: { atlas_response: "{}" } }))).toEqual({ kind: "finished", status: "SUCCESS", outputs: { atlas_response: "{}" } });
+    expect(await g(Response.json({ status: "ERROR", error: { name: "DataError", message: "bad" } }))).toEqual({ kind: "failed", error: { name: "DataError", message: "bad" } });
+    expect(await g(new Response("", { status: 404 }))).toEqual({ kind: "not_found" });
+    expect(await g(new Response("", { status: 503 }))).toEqual({ kind: "unavailable", status: 503 });
+  });
+});
+
+describe("Atlas over Make", () => {
+  it("polls an existing execution until it finishes — and never calls run again", async () => {
+    const answer = mockAtlas(req(), facts());
+    let n = 0;
+    const f = vi.fn(async (url: string) => {
+      if (String(url).endsWith("/run")) throw new Error("must not re-run");
+      n++;
+      return Response.json(n < 3 ? { status: "RUNNING" } : { status: "SUCCESS", outputs: { atlas_response: JSON.stringify(answer) } });
+    });
+    const step = await awaitAtlasExecution("exec_0123456789", req(), facts(), { env: ENV, fetchImpl: f as unknown as typeof fetch, sleep: async () => {}, waitMs: 60_000 });
+    expect(step.state).toBe("answered");
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+
+  it("hands back 'pending' when the wait runs out, without starting anything", async () => {
+    const f = vi.fn(async () => Response.json({ status: "RUNNING" }));
+    const step = await awaitAtlasExecution("exec_0123456789", req(), facts(), { env: ENV, fetchImpl: f as unknown as typeof fetch, sleep: async () => {}, waitMs: 0 });
+    expect(step).toEqual({ state: "pending" });
+  });
+
+  it("falls back to built-in rules with a warning when the answer is unusable", () => {
+    const step = interpretExecution({ kind: "finished", status: "SUCCESS", outputs: { atlas_response: { request_id: "other" } } }, req(), facts());
+    expect(step.state).toBe("fallback");
+    if (step.state === "fallback") expect(step.response.warnings[0]).toMatch(/didn't give a usable answer/);
+    expect(interpretExecution({ kind: "not_found" }, req(), facts())).toEqual({ state: "uncertain", reason: "execution_not_found" });
+  });
+
+  it("isn't attempted without configuration", async () => {
     const f = vi.fn();
-    const r = await askAtlasProvider(req(), facts(), { env: {}, fetchImpl: f as unknown as typeof fetch });
-    expect(r.provider).toBe("mock");
+    expect((await startAtlasExecution(req(), { env: {}, fetchImpl: f as unknown as typeof fetch })).kind).toBe("not_started");
     expect(f).not.toHaveBeenCalled();
   });
 
-  it("falls back to the mock with a warning when Make answers badly", async () => {
-    const env = { NRR_ATLAS_MAKE_ENABLED: "true", NRR_MAKE_ATLAS_WEBHOOK_URL: "https://hook.eu1.make.com/atlas" };
-    const bad = vi.fn(async () => Response.json({ request_id: "other", summary: "x" }));
-    const r = await askAtlasProvider(req(), facts(), { env, fetchImpl: bad as unknown as typeof fetch });
-    expect(r.provider).toBe("mock");
-    expect(r.response.warnings[0]).toMatch(/didn't give a usable answer/);
-    const good = vi.fn(async () => Response.json(mockAtlas(req(), facts())));
-    expect((await askAtlasProvider(req(), facts(), { env, fetchImpl: good as unknown as typeof fetch })).provider).toBe("make");
-    const sent = JSON.parse((good.mock.calls[0] as unknown as [string, { body: string }])[1].body);
-    expect(Object.keys(sent).sort()).toEqual(["campaign_id", "client_id", "conversation_id", "customer_id", "message", "operator_id", "request_id", "request_type", "simulation_mode"]);
+  it("takes amounts in integer pence exactly as Atlas sends them: £3,300 = 330000, £1,000 = 100000, unknown = null", () => {
+    const base = mockAtlas(req(), facts());
+    const out = extractAtlasOutput({ atlas_response: JSON.stringify({
+      ...base,
+      recommendations: [{ title: "Follow up quotes", detail: "x", priority: "high", confidence: "medium", amount_pence: 330000 }],
+      opportunities: [
+        { title: "Dormant", description: "x", priority: "medium", confidence: "low", estimated_value_pence: 100000 },
+        { title: "Unknown", description: "x", priority: "low", confidence: "low", amount_pence: null },
+      ],
+    }) });
+    const p = parseAtlasResponse(out, req());
+    expect(p.ok).toBe(true);
+    if (!p.ok) return;
+    expect(p.response.recommendations[0].value).toMatchObject({ amount_minor: 330000, unit: "GBP_minor" });
+    expect(formatMinor(p.response.recommendations[0].value!)).toBe("£3,300.00");
+    expect(p.response.opportunities[0].value?.amount_minor).toBe(100000);
+    expect(formatMinor(p.response.opportunities[0].value!)).toBe("£1,000.00");
+    expect(p.response.opportunities[1].value?.amount_minor).toBeNull();
+    expect(formatMinor(p.response.opportunities[1].value!)).toBe("Not known");
+    // Pounds with decimals are refused rather than "fixed".
+    expect(parseAtlasResponse({ ...base, opportunities: [{ title: "x", description: "x", priority: "low", confidence: "low", amount_pence: 3300.5 }] }, req()).ok).toBe(false);
   });
 });
 

@@ -8,7 +8,8 @@
 import { moneyFigure, type AtlasRequest, type AtlasResponse, type MoneyFigure } from "./contract";
 import { DORMANT_MONTHS, type AtlasFacts } from "./facts";
 
-type Rec = AtlasResponse["recommendations"][number];
+type FullRec = AtlasResponse["recommendations"][number];
+type Rec = Omit<FullRec, "value"> & { value?: FullRec["value"] };
 type Opp = AtlasResponse["opportunities"][number];
 
 const n = (x: number) => x.toLocaleString("en-GB");
@@ -168,7 +169,7 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     client_id: req.client_id,
     summary,
     analysis,
-    recommendations: recs,
+    recommendations: recs.map((r) => ({ ...r, value: r.value ?? null })),
     opportunities: opps,
     suggested_actions: actions,
     suggested_message: suggested,
