@@ -50,7 +50,6 @@ and then both rollbacks restores the schema exactly.
 
 ## Multichannel / SMS / inbox / Atlas (branch claude/nrr-multichannel-foundations, NOT applied anywhere)
 
-Roll back in reverse order: `20261219150000_nrr_atlas` → `20261219140000_nrr_unified_inbox` →
-`20261219130000_nrr_sms_foundations` → `20261219120000_nrr_multichannel_contacts`, then re-run the
-`nrr_delete_client` definition from `20261208120000_nrr_client_deletion.sql`. Each rollback file lists
+Roll back in reverse order (each file restores the earlier definitions it replaced): `20261219160000_nrr_sms_controls_and_integrations` → `20261219150000_nrr_atlas` → `20261219140000_nrr_unified_inbox` →
+`20261219130000_nrr_sms_foundations` → `20261219120000_nrr_multichannel_contacts`. Verified locally: after all five, the pre-branch SQL suites pass again. Each rollback file lists
 the data it removes (SMS rows, SMS leads, mobile-only contacts).

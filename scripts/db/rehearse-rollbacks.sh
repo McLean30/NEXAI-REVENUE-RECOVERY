@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# LOCAL ONLY. Applies every migration to a scratch database, runs the multichannel
+# rollbacks in reverse order, then re-runs the pre-branch SQL suites. Never point this
+# at a shared database. Run as postgres:  su postgres -c "cd $(pwd) && bash scripts/db/rehearse-rollbacks.sh"
+DB=nrr_rollback_rehearsal
+psql -q -d postgres -c "drop database if exists $DB" -c "create database $DB" 2>/dev/null
+psql -q -v ON_ERROR_STOP=1 -d $DB -f scripts/db/supabase-auth-stub.sql >/dev/null
+for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "MIGRATION FAILED $f"; exit 1; }; done
+for r in 20261219160000_nrr_sms_controls_and_integrations 20261219150000_nrr_atlas 20261219140000_nrr_unified_inbox 20261219130000_nrr_sms_foundations 20261219120000_nrr_multichannel_contacts; do
+  out=$(psql -q -v ON_ERROR_STOP=1 -d $DB -f supabase/rollbacks/$r.rollback.sql 2>&1) && echo "OK   $r" || { echo "FAIL $r"; echo "$out" | grep -i error | head -3; }
+done
+for t in scripts/db/nrr-rls-test.sql scripts/db/nrr-contacts-rls-test.sql scripts/db/nrr-workflow-rls-test.sql scripts/db/nrr-owner-access-test.sql scripts/db/nrr-push-rls-test.sql scripts/db/nrr-phase2-test.sql scripts/db/nrr-phase3-test.sql scripts/db/nrr-phase4-test.sql scripts/db/nrr-phase5-test.sql scripts/db/nrr-phase6-test.sql scripts/db/nrr-client-deletion-test.sql scripts/db/nrr-simple-eligibility-test.sql scripts/db/nrr-reply-routing-test.sql scripts/db/nrr-campaign-delivery-test.sql scripts/db/nrr-reply-push-test.sql; do
+  echo "after rollback: $t: $(psql -q -d $DB -f $t 2>&1 | grep -oE 'NRR_RLS_REPORT.*|ERROR.*' | head -1)"
+done
+psql -q -d postgres -c "drop database if exists $DB"
