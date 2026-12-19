@@ -47,7 +47,7 @@ export function SmsSchedulePanel({ c }: { c: SmsCampaignDetail }) {
                 {active.status === "scheduled" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(setSmsScheduleStatusAction(active.id, "pause", c.id), "Schedule paused")}>Pause</Button>}
                 {active.status === "paused" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(setSmsScheduleStatusAction(active.id, "resume", c.id), "Schedule resumed")}>Resume</Button>}
                 {active.status !== "running" && <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(setSmsScheduleStatusAction(active.id, "cancel", c.id), "Schedule cancelled")}>Cancel</Button>}
-                {c.isAdmin && active.status === "scheduled" && Date.parse(active.runAt) <= Date.now() && (
+                {c.isAdmin && active.status === "scheduled" && active.due && (
                   <Button size="sm" disabled={busy} onClick={() => run(runDueScheduleAction(active.id, c.id), "Scheduled job run")}>Run due job now</Button>
                 )}
               </span>

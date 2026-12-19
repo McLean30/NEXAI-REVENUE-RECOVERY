@@ -26,7 +26,7 @@ const base = {
   pausedReason: null, linkedCampaignId: null, audience: { total: 5, eligible: 2, excluded: { no_mobile: 2, sms_opt_out: 1 } }, segments: [], batches: [],
   delivery: { total: 0, delivered: 0, failed: 0, pending: 0, uncertain: 0, deliveryRate: null }, canManage: true, isAdmin: true,
   sampleRecipient: { first_name: "Jamie", previous_service: null, next_service_due: null },
-  schedules: [] as { id: string; runAt: string; status: string; lastResult: Record<string, unknown> | null }[],
+  schedules: [] as { id: string; runAt: string; status: string; lastResult: Record<string, unknown> | null; due: boolean }[],
   uncertain: [] as { batchId: string; messageId: string; firstName: string | null; phoneMasked: string }[],
 };
 const wrap = (ui: React.ReactNode) => render(<ToastProvider>{ui}</ToastProvider>);

@@ -103,7 +103,7 @@ export interface SmsCampaignDetail {
   canManage: boolean;
   isAdmin: boolean;
   sampleRecipient: { first_name: string | null; previous_service: string | null; next_service_due: string | null } | null;
-  schedules: { id: string; runAt: string; status: string; lastResult: Record<string, unknown> | null }[];
+  schedules: { id: string; runAt: string; status: string; lastResult: Record<string, unknown> | null; due: boolean }[];
   /** Recipients of uncertain batches (masked numbers), for owner/admin reconciliation. */
   uncertain: { batchId: string; messageId: string; firstName: string | null; phoneMasked: string }[];
 }
@@ -147,7 +147,7 @@ export async function getSmsCampaign(id: string): Promise<SmsCampaignDetail | nu
     isAdmin,
     sampleRecipient: sample.data?.[0] ? { first_name: sample.data[0].first_name, previous_service: sample.data[0].previous_service, next_service_due: sample.data[0].next_service_due } : null,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    schedules: (schedules.data ?? []).map((x: any) => ({ id: x.id, runAt: x.run_at, status: x.status, lastResult: x.last_result })),
+    schedules: (schedules.data ?? []).map((x: any) => ({ id: x.id, runAt: x.run_at, status: x.status, lastResult: x.last_result, due: Date.parse(x.run_at) <= Date.now() })),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     uncertain: (uncertain.data ?? []).map((m: any) => ({ batchId: m.batch_id, messageId: m.id, firstName: m.nrr_contacts?.first_name ?? null, phoneMasked: maskPhone(m.phone_e164) })),
   };

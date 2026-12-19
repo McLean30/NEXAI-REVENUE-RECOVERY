@@ -100,7 +100,7 @@ const campaign = {
   testNumbers: [], segmentId: null, scheduledFor: null, batchSize: 20, approvedAt: null, approvedCount: 2, approved: true, pausedReason: null,
   linkedCampaignId: null, audience: { total: 2, eligible: 2, excluded: {} }, segments: [], batches: [],
   delivery: { total: 0, delivered: 0, failed: 0, pending: 0, uncertain: 0, deliveryRate: null }, canManage: true, isAdmin: true, sampleRecipient: null,
-  schedules: [] as { id: string; runAt: string; status: string; lastResult: Record<string, unknown> | null }[],
+  schedules: [] as { id: string; runAt: string; status: string; lastResult: Record<string, unknown> | null; due: boolean }[],
   uncertain: [] as { batchId: string; messageId: string; firstName: string | null; phoneMasked: string }[],
 };
 
@@ -109,7 +109,7 @@ describe("schedule and reconciliation panels", () => {
     const { unmount } = wrap(<SmsSchedulePanel c={campaign} />);
     expect(screen.getByRole("button", { name: "Schedule" })).toBeDisabled();
     unmount();
-    wrap(<SmsSchedulePanel c={{ ...campaign, schedules: [{ id: "s1", runAt: "2099-01-01T10:00:00Z", status: "scheduled", lastResult: null }] }} />);
+    wrap(<SmsSchedulePanel c={{ ...campaign, schedules: [{ id: "s1", runAt: "2099-01-01T10:00:00Z", status: "scheduled", lastResult: null, due: false }] }} />);
     expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Run due job now" })).toBeNull(); // not due yet
