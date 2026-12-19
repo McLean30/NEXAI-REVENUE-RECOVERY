@@ -17,7 +17,7 @@ export function SmsPlayground({ clientName }: { clientName: string }) {
       <Card className="min-w-0">
         <CardHeader title="Try the SMS composer" description="Demo mode: nothing is saved and nothing can be sent." />
         <CardBody className="space-y-3">
-          <Field id={`${id}-b`} label="SMS text">
+          <Field id={`${id}-b`} label="SMS text" required>
             <Textarea id={`${id}-b`} value={body} onChange={(e) => setBody(e.target.value)} rows={5} maxLength={1000} />
           </Field>
           <p className="text-xs text-muted">Longest likely message: {check.estimate.units} units · {check.estimate.segments} part(s) · {check.estimate.encoding}</p>

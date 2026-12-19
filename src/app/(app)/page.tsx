@@ -7,8 +7,10 @@ import { LiveAllClients, LiveLoading } from "@/components/data/live-client-data"
 import { IS_LIVE_MODE } from "@/lib/config";
 import { listLiveCampaigns, listRepliesForReport, listRevenueEntries } from "@/lib/data/workflow";
 import { computeLiveOverview } from "@/lib/data/live-overview";
+import { AttentionQueue } from "@/components/dashboard/attention-queue";
+import { getAttentionQueue } from "@/lib/data/attention";
 
-export default function OverviewPage() {
+export default function OverviewPage({ searchParams }: PageProps<"/">) {
   return (
     <>
       <PageHeader
@@ -23,6 +25,7 @@ export default function OverviewPage() {
       {IS_LIVE_MODE ? (
         <Suspense fallback={<LiveLoading><OverviewDashboard /></LiveLoading>}>
           <LiveAllClients>
+            <LiveAttention searchParams={searchParams} />
             <LiveOverviewDashboard />
           </LiveAllClients>
         </Suspense>
@@ -36,4 +39,11 @@ export default function OverviewPage() {
 async function LiveOverviewDashboard() {
   const [campaigns, { replies }, revenue] = await Promise.all([listLiveCampaigns(), listRepliesForReport(), listRevenueEntries()]);
   return <OverviewDashboard live={computeLiveOverview(campaigns, replies, revenue)} />;
+}
+
+async function LiveAttention({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
+  const params = await searchParams;
+  // The queue is additive: if any of it can't be read, the rest of the dashboard still shows.
+  const q = await getAttentionQueue(params.client).catch(() => null);
+  return q ? <AttentionQueue q={q} /> : null;
 }
