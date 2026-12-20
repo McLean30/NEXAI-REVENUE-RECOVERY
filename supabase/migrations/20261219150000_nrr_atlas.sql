@@ -113,7 +113,8 @@ do $$
 declare src text;
 begin
   select pg_get_functiondef('public.nrr_delete_client(uuid, text)'::regprocedure) into src;
-  if position('delete from public.nrr_revenue_entries where client_id = p_client_id;' in src) = 0 then
+  if position('delete from public.nrr_revenue_entries where client_id = p_client_id;' in src) = 0
+     or position('delete from public.nrr_replies where client_id = p_client_id;' in src) = 0 then
     raise exception 'nrr_delete_client has changed; update this migration';
   end if;
   src := replace(src, 'delete from public.nrr_revenue_entries where client_id = p_client_id;',

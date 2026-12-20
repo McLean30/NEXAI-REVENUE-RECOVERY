@@ -66,6 +66,27 @@ begin
   perform pg_temp.ck('opt-out reply suppresses the quotation', (select recovery_stage from public.nrr_quotations where id = q2) = 'suppressed');
   perform pg_temp.ck('opt-out reply still adds the email suppression', exists (select 1 from public.nrr_contact_suppressions where client_id = c1 and email = 'k2@rv.test' and lifted_at is null));
 
+  -- 2b. SMS: a SIMULATED batch never marks quotations contacted; a real accepted text does.
+  declare sc uuid; b_sim uuid; b_live uuid; q3 uuid; q4 uuid;
+  begin
+    insert into public.nrr_sms_campaigns (client_id, name, body) values (c1, 'RV text follow-up', 'Hi, about your quote. Reply STOP to opt out.') returning id into sc;
+    insert into public.nrr_quotations (client_id, contact_id, reference, amount_pence) values (c1, k4, 'RV-Q3', 50000) returning id into q3;
+    perform set_config('nrr.quotation_move', 'on', true);
+    update public.nrr_quotations set recovery_stage = 'campaign_prepared' where id = q3;
+    perform set_config('nrr.quotation_move', 'off', true);
+    insert into public.nrr_quotation_links (quotation_id, client_id, kind, target_id) values (q3, c1, 'sms_campaign', sc);
+    insert into public.nrr_sms_batches (client_id, sms_campaign_id, request_id, batch_no, simulation, recipient_count) values (c1, sc, gen_random_uuid(), 1, true, 1) returning id into b_sim;
+    update public.nrr_contacts set mobile_e164 = '+447700900204' where id = k4;
+    insert into public.nrr_sms_messages (client_id, sms_campaign_id, batch_id, contact_id, phone_e164, body) values (c1, sc, b_sim, k4, '+447700900204', 'Hi STOP');
+    update public.nrr_sms_messages set status = 'accepted' where batch_id = b_sim;
+    perform pg_temp.ck('simulated SMS batch leaves quotation unchanged', (select recovery_stage from public.nrr_quotations where id = q3) = 'campaign_prepared');
+    delete from public.nrr_sms_messages where batch_id = b_sim;
+    insert into public.nrr_sms_batches (client_id, sms_campaign_id, request_id, batch_no, simulation, recipient_count) values (c1, sc, gen_random_uuid(), 2, false, 1) returning id into b_live;
+    insert into public.nrr_sms_messages (client_id, sms_campaign_id, batch_id, contact_id, phone_e164, body) values (c1, sc, b_live, k4, '+447700900204', 'Hi STOP');
+    update public.nrr_sms_messages set status = 'accepted' where batch_id = b_live;
+    perform pg_temp.ck('real accepted SMS marks quotation contacted', (select recovery_stage from public.nrr_quotations where id = q3) = 'contacted');
+  end;
+
   -- 3. Handover creates the client-outcome record.
   update public.nrr_replies set handover_status = 'handed_over' where id = rep;
   perform pg_temp.ck('handover creates an outcome to follow up', exists (select 1 from public.nrr_lead_outcomes where reply_id = rep and status = 'awaiting_client_update'));
@@ -76,7 +97,7 @@ begin
     perform set_config('request.jwt.claim.sub', msg, true);
     execute 'set local role authenticated';
     select count(*) into n from public.nrr_quotations where client_id = c1;
-    ok := n = 2;
+    ok := n = 3;
     begin perform public.nrr_capacity_create(c1, jsonb_build_object('service_category', 'X', 'slot_date', ((now() at time zone 'Europe/London')::date + 3)::text, 'start_time', '09:00', 'end_time', '10:00'), 'none', 1); ok := false; exception when insufficient_privilege then null; end;
     begin insert into public.nrr_jobs (client_id, description) values (c1, 'x'); ok := false; exception when insufficient_privilege then null; end;
     begin perform public.nrr_quotation_move(array[q1], 'interested', null); exception when others then null; end;
@@ -137,7 +158,7 @@ begin
     select c1, k4, 'RV', 'again ' || g, 'interested', 's', 'a', '2026-12-10 12:00+00' from generate_series(1, 4) g;
   j := public.nrr_build_report_snapshot(c1, '2026-12-01', '2026-12-31', false);
   perform pg_temp.ck('interest rate within 100%', (j #>> '{rates,interest_rate,value}')::numeric <= 1, j #>> '{rates,interest_rate}');
-  perform pg_temp.ck('text reply rate unavailable with no texts', j #> '{rates,sms_reply_rate,value}' = 'null'::jsonb);
+  perform pg_temp.ck('text reply rate within 100% (customers texted as denominator)', (j #>> '{rates,sms_reply_rate,denominator}')::int = 1 and coalesce((j #>> '{rates,sms_reply_rate,value}')::numeric, 0) <= 1, j #>> '{rates,sms_reply_rate}');
   perform pg_temp.ck('handover rate within 100%', coalesce((j #>> '{rates,handover_to_paying,value}')::numeric, 0) <= 1);
 
   -- 10. Archived clients: kept readable, skipped by monthly preparation.

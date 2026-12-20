@@ -34,7 +34,7 @@
 | Two financial systems | Legacy `nrr_revenue_entries` and the new ledger could both carry the same sale and commission. | See [revenue-consolidation.md](revenue-consolidation.md). A job on a lead with an active legacy sale is flagged (`recorded_on_legacy_page`) and earns no new commission. The legacy ledger becomes read-only history (migration 11). |
 | Indexes | 24 foreign keys had no supporting index. Report queries filtered replies by `coalesce(received_at, created_at)` without an index. | Migration 11 adds 19 indexes for the ones on query or delete paths. Owner/creator columns are left unindexed (low value). |
 | Review notifications | `report_review` notification rows are written but nothing in the app reads them. | Pending reviews are shown on Client Reports. The rows stay as an audit record; nothing is pushed. |
-| Deletion robustness | Migration 4's second text replacement (the replies anchor) has no existence check. | Verified the anchor exists in Production; left unchanged so the earlier migration isn't rewritten. |
+| Deletion robustness | Migration 4's second text replacement (the replies anchor) had no existence check. | Verified the anchor exists in Production, and migration 4 now refuses to run if either anchor is missing. |
 
 ## Checked and found sound
 
@@ -56,7 +56,7 @@
   - Linked recovery campaigns move their quotations to *contacted*.
   - Replies still stop follow-ups and suppress on opt-out.
   - A genuine reply links to its quotation; a handover creates the client-outcome record.
-  - Simulated SMS batches never mark anything contacted (the trigger skips simulation batches; by code review, not a dedicated test).
+  - Simulated SMS batches never mark anything contacted, while a real accepted text does (tested).
 - **Existing customer import:** unchanged functions. The multichannel and phase suites pass, including import with mobiles and suppressions.
 - **Archiving and deletion:**
   - Archived clients stay readable and are skipped by monthly report preparation.
@@ -73,6 +73,12 @@
 | Concurrency rehearsal | Last place, duplicate payment, simultaneous commission: pass |
 | Populated browser test | 19 views × desktop and mobile, no errors, no horizontal overflow |
 | Reporting | Deterministic PDF, no private data in client PDF/CSV, formula-safe CSV, drafts marked, totals unchanged across pages |
+
+## Gaps closed after Build 1
+
+- **SMS simulation:** a dedicated test in `nrr-migration-review-test.sql`.
+- **Deletion rewrite:** both anchors are now checked before rewriting `nrr_delete_client`.
+- **Date fields:** date pickers follow the viewer's browser and operating-system locale; the app declares `lang="en-GB"`, so UK browsers show day/month/year. The US format seen in testing came from the headless test browser, not the app.
 
 ## Remaining recommendations before applying
 
