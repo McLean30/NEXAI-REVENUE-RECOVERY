@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# LOCAL ONLY. Applies every migration to a scratch database, runs the multichannel
+# LOCAL ONLY. Applies every migration to a scratch database, runs the Revenue Intelligence and multichannel
 # rollbacks in reverse order, then re-runs the pre-branch SQL suites. Never point this
 # at a shared database. Run as postgres:  su postgres -c "cd $(pwd) && bash scripts/db/rehearse-rollbacks.sh"
 DB=nrr_rollback_rehearsal
 psql -q -d postgres -c "drop database if exists $DB" -c "create database $DB" 2>/dev/null
 psql -q -v ON_ERROR_STOP=1 -d $DB -f scripts/db/supabase-auth-stub.sql >/dev/null
 for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "MIGRATION FAILED $f"; exit 1; }; done
+for r in 20261220160000_nrr_reports_overview 20261220150000_nrr_commission 20261220140000_nrr_jobs_payments 20261220130000_nrr_fill_my_diary 20261220120000_nrr_quotation_recovery; do
+  out=$(psql -q -v ON_ERROR_STOP=1 -d $DB -f supabase/rollbacks/$r.rollback.sql 2>&1) && echo "OK   $r" || { echo "FAIL $r"; echo "$out" | grep -i error | head -3; }
+done
+# Mid-point: with Revenue Intelligence rolled back, the multichannel suites still pass.
+for t in scripts/db/nrr-client-deletion-test.sql scripts/db/nrr-multichannel-contacts-test.sql scripts/db/nrr-sms-foundations-test.sql scripts/db/nrr-unified-inbox-test.sql scripts/db/nrr-atlas-test.sql scripts/db/nrr-sms-controls-test.sql; do
+  echo "after Revenue Intelligence rollback: $t: $(psql -q -d $DB -f $t 2>&1 | grep -oE 'NRR_RLS_REPORT.*|ERROR.*' | head -1)"
+done
 for r in 20261219160000_nrr_sms_controls_and_integrations 20261219150000_nrr_atlas 20261219140000_nrr_unified_inbox 20261219130000_nrr_sms_foundations 20261219120000_nrr_multichannel_contacts; do
   out=$(psql -q -v ON_ERROR_STOP=1 -d $DB -f supabase/rollbacks/$r.rollback.sql 2>&1) && echo "OK   $r" || { echo "FAIL $r"; echo "$out" | grep -i error | head -3; }
 done
