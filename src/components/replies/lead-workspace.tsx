@@ -45,6 +45,8 @@ export interface LeadWorkspaceConfig {
   campaigns: { id: string; clientId: string; name: string }[];
   /** Live: the client's recorded sales. null in demo mode (sales are recorded in live mode only). */
   sales: RevenueEntry[] | null;
+  /** Revenue Intelligence ledger exists: "Record a job" goes to Jobs & Payments; sales listed here are history. */
+  ledgerActive?: boolean;
   attribution: AttributionContext | null;
 }
 
@@ -486,8 +488,14 @@ export function RelatedSalesPanel({ record: r, config }: { record: DemoReplyReco
   const sales = config.sales ? salesForLead(config.sales.filter((s) => s.clientId === r.clientId), { id: r.id, contactId: r.contactId ?? null }) : null;
   return (
     <Card data-testid="lead-sales">
-      <CardHeader title="Related sales" description="Sales linked to this reply or to the same customer." icon={<PoundSterling className="size-[18px]" />}
-        action={config.sales && config.canEdit ? <ButtonLink href={`/revenue-commissions?reply=${encodeURIComponent(r.id)}`} size="sm" variant="secondary">Record a sale</ButtonLink> : undefined} />
+      <CardHeader title={config.ledgerActive ? "Related sales (history)" : "Related sales"}
+        description={config.ledgerActive ? "Older sales linked to this reply or customer. New work is recorded as a job in Jobs & Payments." : "Sales linked to this reply or to the same customer."}
+        icon={<PoundSterling className="size-[18px]" />}
+        action={config.sales && config.canEdit
+          ? config.ledgerActive
+            ? <ButtonLink href={`/revenue-intelligence/jobs?reply=${encodeURIComponent(r.id)}#new-job`} size="sm" variant="secondary">Record a job</ButtonLink>
+            : <ButtonLink href={`/revenue-commissions?reply=${encodeURIComponent(r.id)}`} size="sm" variant="secondary">Record a sale</ButtonLink>
+          : undefined} />
       <CardBody>
         {!sales ? (
           <p className="text-sm text-muted">Sales are recorded in live mode only.</p>

@@ -93,15 +93,15 @@ export function OverviewDashboard({ live }: { live?: LiveOverview }) {
             icon={TrendingUp}
             accent="teal"
             loading={!ready || (!demo && !live)}
-            footnote={demo || live ? "Verified client sales" : undefined}
+            footnote={live?.ledger === "revenue_intelligence" ? "Verified, attributed payments" : demo || live ? "Verified client sales" : undefined}
           />
           <StatCard
             label="Outstanding commission"
-            value={formatPence(stats.outstandingCommissionPence, { alwaysShowPence: true })}
+            value={live?.commissionHidden ? "Owners and admins" : formatPence(stats.outstandingCommissionPence, { alwaysShowPence: true })}
             icon={PoundSterling}
             accent="amber"
             loading={!ready || (!demo && !live)}
-            footnote={demo || live ? "Earned, not yet paid" : undefined}
+            footnote={live?.commissionHidden ? "Commission is visible to owners and admins" : demo || live ? "Earned, not yet paid" : undefined}
             className="col-span-2 lg:col-span-3 2xl:col-span-1"
           />
         </div>

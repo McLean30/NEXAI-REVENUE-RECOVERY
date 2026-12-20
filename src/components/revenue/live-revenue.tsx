@@ -57,8 +57,14 @@ export function revenueTotals(entries: RevenueEntry[]) {
  * the database with fixed arithmetic, never by AI; the preview here uses the
  * same rule. Recording a sale contacts nobody and sends nothing.
  */
-export function LiveRevenue({ initial, clients, replies, canEdit, campaigns = [], customers = [], phase4 = false, initialReplyId }: {
+export function LiveRevenue({ initial, clients, replies, canEdit: canEditProp, campaigns = [], customers = [], phase4 = false, initialReplyId, historical }: {
   initial: RevenueEntry[]; clients: RevenueClient[]; replies: RevenueReplyChoice[]; canEdit: boolean;
+  /**
+   * Read-only history mode, used once the Revenue Intelligence ledger exists:
+   * no new sales, no edits to links; owners/admins may still move a sale's
+   * payment status on (to close out commission already owed) or archive it.
+   */
+  historical?: { canSettle: boolean };
   campaigns?: RevenueCampaign[]; customers?: RevenueCustomer[];
   /** The database has the Phase 4 update (customer and campaign links on sales). */
   phase4?: boolean;
@@ -66,9 +72,11 @@ export function LiveRevenue({ initial, clients, replies, canEdit, campaigns = []
   initialReplyId?: string;
 }) {
   const { toast } = useToast();
+  const canCreate = canEditProp && !historical;
+  const canEdit = historical ? historical.canSettle : canEditProp;
   const [entries, setEntries] = useState(initial);
   const startReply = initialReplyId ? replies.find((r) => r.id === initialReplyId) : undefined;
-  const [formOpen, setFormOpen] = useState(!!startReply && canEdit);
+  const [formOpen, setFormOpen] = useState(!!startReply && canCreate);
   const [known, setKnown] = useState<RevenueCustomer[]>(customers);
   const [editing, setEditing] = useState<string | null>(null);
   const [clientFilter, setClientFilter] = useState("");
@@ -147,7 +155,7 @@ export function LiveRevenue({ initial, clients, replies, canEdit, campaigns = []
               {clients.map((c) => <option key={c.id} value={c.id}>{c.businessName}</option>)}
             </Select>
           </div>
-          {canEdit && clients.length > 0 && (
+          {canCreate && clients.length > 0 && (
             <Button onClick={() => setFormOpen(true)} disabled={formOpen} icon={<Plus className="size-4" aria-hidden />}>Record a sale</Button>
           )}
         </div>
@@ -155,7 +163,7 @@ export function LiveRevenue({ initial, clients, replies, canEdit, campaigns = []
 
       <RecoveryReportCard report={report} scope={clientFilter ? (clients.find((c) => c.id === clientFilter)?.businessName ?? "This client") : "All clients"} />
 
-      {formOpen && (
+      {formOpen && canCreate && (
         <RecordSaleForm
           clients={clients}
           replies={replies}
@@ -208,7 +216,7 @@ export function LiveRevenue({ initial, clients, replies, canEdit, campaigns = []
                         onChange={(ev) => changeStatus(e, ev.target.value as PaymentStatus)}>
                         {PAYMENT_STATUSES.map((s) => <option key={s} value={s}>{PAYMENT_STATUS_LABELS[s]}</option>)}
                       </Select>
-                      {phase4 && editing !== e.id && (
+                      {phase4 && !historical && editing !== e.id && (
                         <Button variant="secondary" size="sm" disabled={busyId === e.id} onClick={() => setEditing(e.id)} icon={<Link2 className="size-4" aria-hidden />}>Attribution</Button>
                       )}
                       <Button variant="secondary" size="sm" disabled={busyId === e.id} onClick={() => setArchiving(e)} icon={<Archive className="size-4" aria-hidden />}>Archive</Button>
@@ -221,7 +229,9 @@ export function LiveRevenue({ initial, clients, replies, canEdit, campaigns = []
         )}
         <p className="flex gap-2 border-t border-line px-5 py-3 text-xs text-muted sm:px-6">
           <Database className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          Saved in the database. Archiving hides a record; nothing is deleted. Recording a sale never contacts anyone.
+          {historical
+            ? "Read-only history. These figures are never added to Revenue Intelligence. Archiving hides a record; nothing is deleted."
+            : "Saved in the database. Archiving hides a record; nothing is deleted. Recording a sale never contacts anyone."}
         </p>
       </Card>
 

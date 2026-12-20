@@ -5,14 +5,15 @@ import { LiveClientDataProvider } from "@/lib/data/client-data";
 import { getClient, listClientActivity, listClients } from "@/lib/data/supabase-clients";
 import { listLiveCampaigns, listLiveReplies, listRevenueEntries } from "@/lib/data/workflow";
 import { campaignsForClientPages, liveClientSummaries } from "@/lib/data/live-overview";
+import { getLedgerTotals } from "@/lib/data/revenue-source";
 
 /** Saved campaigns, replies and sales, summarised for the client pages. RLS limits them to clients the user may see. */
 async function workflowFigures(clientId?: string) {
-  const [campaigns, replies, revenue] = await Promise.all([listLiveCampaigns(), listLiveReplies(), listRevenueEntries()]);
+  const [campaigns, replies, revenue, ledger] = await Promise.all([listLiveCampaigns(), listLiveReplies(), listRevenueEntries(), getLedgerTotals().catch(() => "not_ready" as const)]);
   const only = <T extends { clientId: string }>(l: T[]) => (clientId ? l.filter((x) => x.clientId === clientId) : l);
   return {
     campaigns: campaignsForClientPages(only(campaigns), only(replies)),
-    summaries: liveClientSummaries(only(campaigns), only(replies), only(revenue)),
+    summaries: liveClientSummaries(only(campaigns), only(replies), only(revenue), ledger === "not_ready" ? null : only(ledger)),
   };
 }
 

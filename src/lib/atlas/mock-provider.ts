@@ -21,10 +21,24 @@ const plural = (x: number | null, one: string, many = `${one}s`) => `${n(x)} ${x
 
 function financials(f: AtlasFacts): MoneyFigure[] {
   const r = f.revenue;
-  return [
+  const ri = f.intelligence;
+  const common = [
     moneyFigure("historical_revenue", r?.historicalMinor ?? null, r ? `Known for ${plural(r.historicalKnownCustomers, "customer")}` : undefined),
     moneyFigure("outstanding_quotation_value", f.quotations?.valueMinor ?? null, f.quotations ? `${plural(f.quotations.withValue, "quotation")} with a value of ${plural(f.quotations.outstanding, "outstanding quotation")}` : undefined),
     moneyFigure("estimated_opportunity_value", null, "Not estimated: no reliable basis yet"),
+  ];
+  if (ri) {
+    // One financial system: the Revenue Intelligence ledger. Legacy entries are history and never added.
+    return [
+      ...common,
+      moneyFigure("confirmed_recovered_revenue", ri.revenueThisMonthMinor, "Verified, attributed payments this month (Jobs & Payments)"),
+      moneyFigure("commission_earned", ri.commissionThisMonthMinor, ri.commissionThisMonthMinor === null ? "Owners and admins only" : "Commission ledger, this month"),
+      moneyFigure("commission_received", null, "See the commission statement"),
+      moneyFigure("commission_outstanding", ri.commissionOutstandingMinor, ri.commissionOutstandingMinor === null ? "Owners and admins only" : "Commission ledger balance"),
+    ];
+  }
+  return [
+    ...common,
     moneyFigure("confirmed_recovered_revenue", r?.confirmedMinor ?? null, r ? `Verified, invoiced or paid sales (${plural(r.entries, "entry", "entries")} recorded)` : undefined),
     moneyFigure("commission_earned", r?.commissionEarnedMinor ?? null),
     moneyFigure("commission_received", r?.commissionReceivedMinor ?? null),
@@ -39,7 +53,9 @@ function missing(f: AtlasFacts): string[] {
   if (f.customers && (f.customers.unknownLastPurchase ?? 0) > 0) m.push(`${plural(f.customers.unknownLastPurchase, "customer")} without a last purchase date.`);
   if (!f.quotations) m.push("Quotations aren't recorded in this database yet.");
   if (!f.replies) m.push("Reply triage (unified inbox) isn't available in this database yet.");
-  if (!f.revenue) m.push("Revenue entries couldn't be read.");
+  if (f.intelligence) {
+    if (f.revenue && f.revenue.entries > 0) m.push(`${plural(f.revenue.entries, "older sale")} on the Revenue history page are kept as history and not included in these figures.`);
+  } else if (!f.revenue) m.push("Revenue entries couldn't be read.");
   else if (f.revenue.entries === 0) m.push("No recovered sales have been recorded yet.");
   if (f.revenue && f.revenue.historicalMinor === null) m.push("Historical customer value hasn't been provided.");
   return m;
@@ -144,6 +160,12 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     case "recovered_revenue":
     case "outstanding_commission": {
       const r = f.revenue;
+      if (f.intelligence) {
+        const ri = f.intelligence;
+        summary = `Confirmed recovered revenue for ${who} this month: ${gbp(ri.revenueThisMonthMinor)} (last month ${gbp(ri.revenueLastMonthMinor)}).${ri.commissionOutstandingMinor === null ? "" : ` Commission outstanding: ${gbp(ri.commissionOutstandingMinor)}.`}`;
+        actions.push({ label: "Review revenue and commission", kind: "review_revenue", requires_human_review: true });
+        break;
+      }
       summary = r ? (r.entries ? `${plural(r.entries, "sale")} recorded for ${who}. Figures below separate confirmed revenue from commission earned, received and outstanding.` : `No recovered sales recorded for ${who} yet.`) : "Revenue data isn't available.";
       if (r && r.commissionOutstandingMinor && r.commissionOutstandingMinor > 0) actions.push({ label: "Review revenue and commissions", kind: "review_revenue", requires_human_review: true });
       break;

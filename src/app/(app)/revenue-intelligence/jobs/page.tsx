@@ -8,7 +8,7 @@ import { NewJobForm, OutcomeEditor, StageBadge } from "@/components/revenue-inte
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
 import { isUuid, listClients } from "@/lib/data/supabase-clients";
-import { JOB_STAGES, jobStageCounts, listAttributionIssues, listJobs, listOutcomes, type JobStage } from "@/lib/data/revenue-intelligence";
+import { JOB_STAGES, getReplyForJob, jobStageCounts, listAttributionIssues, listJobs, listOutcomes, type JobStage } from "@/lib/data/revenue-intelligence";
 import { formatMoney } from "@/lib/revenue/money";
 import { formatBusinessDate, londonToday } from "@/lib/revenue/dates";
 import { ATTRIBUTION_LABELS, ISSUE_LABELS, JOB_STAGE_LABELS, OUTCOME_LABELS } from "@/lib/revenue/labels";
@@ -45,6 +45,8 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
   const page = Math.max(0, Number.parseInt(one(p.page) ?? "0", 10) || 0);
   const view = one(p.view) === "pipeline" ? "pipeline" : "table";
   const today = londonToday();
+  const replyParam = one(p.reply);
+  const prefill = replyParam ? await getReplyForJob(replyParam) : null;
   const [clients, counts, jobs, outcomes, issues] = await Promise.all([
     listClients(),
     jobStageCounts(clientId),
@@ -147,7 +149,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
               <p className="mt-2 text-xs text-muted">Cancelled, lost, refunded and disputed jobs: {(counts.cancelled ?? 0) + (counts.lost ?? 0) + (counts.refunded ?? 0) + (counts.disputed ?? 0)}. Counts include every job, not only the cards shown.</p>
             </div>
           )}
-          {canEdit && active.length > 0 && <Section title="Add a job"><NewJobForm clients={active} today={today} /></Section>}
+          {canEdit && active.length > 0 && <Section title="Add a job" description="Link it to the lead or quotation it came from so it can be attributed." className="scroll-mt-24"><div id="new-job"><NewJobForm clients={active} today={today} prefill={prefill} /></div></Section>}
         </>
       )}
 

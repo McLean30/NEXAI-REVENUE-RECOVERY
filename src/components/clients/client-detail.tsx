@@ -182,7 +182,7 @@ export function ClientDetail({ clientId }: { clientId: string }) {
         <MiniStat label="Revenue recovered" value={formatPence(summary.revenueRecoveredPence)} detail="Verified sales" />
         <MiniStat
           label="Commission owed"
-          value={formatPence(summary.commissionOutstandingPence, { alwaysShowPence: true })}
+          value={summary.commissionHidden ? "Owners and admins" : formatPence(summary.commissionOutstandingPence, { alwaysShowPence: true })}
           detail={`at ${formatPercent(client.commissionRate)}`}
         />
       </section>
@@ -351,16 +351,18 @@ export function ClientDetail({ clientId }: { clientId: string }) {
               <dl className="space-y-3 text-sm">
                 <Row label="Agreed commission" value={formatPercent(client.commissionRate)} />
                 <Row label="Revenue recovered" value={formatPence(summary.revenueRecoveredPence, { alwaysShowPence: true })} />
-                <Row label="Commission earned" value={formatPence(summary.commissionEarnedPence, { alwaysShowPence: true })} />
-                <Row label="Commission paid" value={formatPence(summary.commissionPaidPence, { alwaysShowPence: true })} />
+                <Row label="Commission earned" value={summary.commissionHidden ? "Owners and admins" : formatPence(summary.commissionEarnedPence, { alwaysShowPence: true })} />
+                <Row label={summary.ledger === "revenue_intelligence" ? "Commission received" : "Commission paid"} value={summary.commissionHidden ? "Owners and admins" : formatPence(summary.commissionPaidPence, { alwaysShowPence: true })} />
                 <div className="border-t border-line pt-3">
-                  <Row label="Outstanding" value={formatPence(summary.commissionOutstandingPence, { alwaysShowPence: true })} strong />
+                  <Row label="Outstanding" value={summary.commissionHidden ? "Owners and admins" : formatPence(summary.commissionOutstandingPence, { alwaysShowPence: true })} strong />
                 </div>
               </dl>
               <p className="mt-4 text-xs leading-relaxed text-muted">
                 {demo
                   ? "Calculated with fixed arithmetic (revenue × rate, rounded to the penny) — never by AI. Manual sales entry arrives in Milestone 6."
-                  : "Verified, invoiced and paid sales recorded on Revenue & Commissions. Calculated with fixed arithmetic, rounded to the penny — never by AI."}
+                  : summary.ledger === "revenue_intelligence"
+                    ? "Verified, attributed payments and the commission ledger in Revenue Intelligence, calculated by the database in whole pence. Older sales on the Revenue history page aren't included."
+                    : "Verified, invoiced and paid sales recorded on Revenue & Commissions. Calculated with fixed arithmetic, rounded to the penny — never by AI."}
               </p>
             </CardBody>
           </Card>

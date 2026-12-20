@@ -6,6 +6,7 @@ import { OverviewDashboard } from "@/components/dashboard/overview-dashboard";
 import { LiveAllClients, LiveLoading } from "@/components/data/live-client-data";
 import { IS_LIVE_MODE } from "@/lib/config";
 import { listLiveCampaigns, listRepliesForReport, listRevenueEntries } from "@/lib/data/workflow";
+import { getLedgerTotals } from "@/lib/data/revenue-source";
 import { computeLiveOverview } from "@/lib/data/live-overview";
 import { AttentionQueue } from "@/components/dashboard/attention-queue";
 import { getAttentionQueue } from "@/lib/data/attention";
@@ -37,8 +38,8 @@ export default function OverviewPage({ searchParams }: PageProps<"/">) {
 }
 
 async function LiveOverviewDashboard() {
-  const [campaigns, { replies }, revenue] = await Promise.all([listLiveCampaigns(), listRepliesForReport(), listRevenueEntries()]);
-  return <OverviewDashboard live={computeLiveOverview(campaigns, replies, revenue)} />;
+  const [campaigns, { replies }, revenue, ledger] = await Promise.all([listLiveCampaigns(), listRepliesForReport(), listRevenueEntries(), getLedgerTotals().catch(() => "not_ready" as const)]);
+  return <OverviewDashboard live={computeLiveOverview(campaigns, replies, revenue, ledger === "not_ready" ? null : ledger)} />;
 }
 
 async function LiveAttention({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {

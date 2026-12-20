@@ -13,6 +13,8 @@ import { LiveRevenue } from "@/components/revenue/live-revenue";
 import { IS_LIVE_MODE } from "@/lib/config";
 import { contactName } from "@/lib/replies/lead-types";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
+import { revenueLedgerActive } from "@/lib/data/revenue-source";
+import Link from "next/link";
 import { listClients } from "@/lib/data/supabase-clients";
 import { customerNames, listCampaignChoices, listRepliesForReport, listRevenueEntries } from "@/lib/data/workflow";
 
@@ -28,10 +30,6 @@ export default function RevenueCommissionsPage({ searchParams }: PageProps<"/rev
   if (IS_LIVE_MODE) {
     return (
       <>
-        <PageHeader
-          title="Revenue & Commissions"
-          description="Record sales your clients confirm, verify them, and track the commission due. Commission is calculated with fixed arithmetic, never by AI."
-        />
         <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
           <LiveRevenuePage searchParams={searchParams} />
         </Suspense>
@@ -44,12 +42,37 @@ export default function RevenueCommissionsPage({ searchParams }: PageProps<"/rev
 async function LiveRevenuePage({ searchParams }: { searchParams: PageProps<"/revenue-commissions">["searchParams"] }) {
   const staff = await requireStaff();
   const requested = (await searchParams).reply;
+  const historical = await revenueLedgerActive();
+  const isAdmin = staff.role === "owner" || staff.role === "admin";
   const [clients, entries, { replies, phase4 }, campaigns] = await Promise.all([listClients(), listRevenueEntries(), listRepliesForReport(), listCampaignChoices()]);
   // Names of linked customers only, for attribution labels. Unlinked sales show "Not linked".
   const contactIds = [...new Set([...entries.map((e) => e.contactId), ...replies.map((r) => r.contactId)].filter((v): v is string => !!v))];
   const customers = contactIds.length ? await customerNames(contactIds).catch(() => []) : [];
   return (
+    <>
+      {historical ? (
+        <>
+          <PageHeader
+            title="Revenue history"
+            description="Sales recorded before Revenue Intelligence, kept unchanged as read-only history. They are never added to current revenue or commission figures."
+          />
+          <div role="note" className="mb-6 rounded-2xl border border-brand/30 bg-brand-50 p-4 text-sm text-navy">
+            <p className="font-semibold">New sales are recorded in Jobs &amp; Payments.</p>
+            <p className="mt-1 text-ink">
+              Record new work and payments in <Link className="font-semibold text-brand underline" href="/revenue-intelligence/jobs">Jobs &amp; Payments</Link>, and see commission in{" "}
+              <Link className="font-semibold text-brand underline" href="/revenue-intelligence/commission">Revenue &amp; Commission</Link>. Don&apos;t re-enter a sale that is already here:
+              a job linked to the same lead is flagged and earns no second commission. {isAdmin ? "Owners and admins can still move an older sale's payment status on to close out commission already owed." : ""}
+            </p>
+          </div>
+        </>
+      ) : (
+        <PageHeader
+          title="Revenue & Commissions"
+          description="Record sales your clients confirm, verify them, and track the commission due. Commission is calculated with fixed arithmetic, never by AI."
+        />
+      )}
     <LiveRevenue
+      historical={historical ? { canSettle: isAdmin } : undefined}
       initial={entries}
       clients={clients.filter((c) => c.status !== "archived").map((c) => ({ id: c.id, businessName: c.businessName, commissionRate: c.commissionRate }))}
       replies={replies.map((r) => ({
@@ -64,6 +87,7 @@ async function LiveRevenuePage({ searchParams }: { searchParams: PageProps<"/rev
       initialReplyId={typeof requested === "string" ? requested.slice(0, 64) : undefined}
       canEdit={canEditClients(staff.role)}
     />
+    </>
   );
 }
 

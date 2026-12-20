@@ -639,3 +639,13 @@ export async function searchCustomers(clientId: string, term: string): Promise<{
   const { data } = await q;
   return (data ?? []).map((k: any) => ({ id: k.id, name: [k.first_name, k.last_name].filter(Boolean).join(" ") || "Unnamed customer", email: k.email, postcode: k.postcode }));
 }
+
+/** A lead, to pre-fill a new job from Replies & Leads (RLS decides visibility). */
+export async function getReplyForJob(id: string): Promise<{ replyId: string; clientId: string; contactId: string | null; contactName: string | null; campaignId: string | null; channel: "email" | "sms"; summary: string } | null> {
+  if (!isUuid(id)) return null;
+  const supabase = await db();
+  const { data } = await supabase.from("nrr_replies").select("id, client_id, contact_id, campaign_id, channel, summary, campaign_name, nrr_contacts(first_name, last_name)").eq("id", id).maybeSingle();
+  if (!data) return null;
+  const name = [data.nrr_contacts?.first_name, data.nrr_contacts?.last_name].filter(Boolean).join(" ") || null;
+  return { replyId: data.id, clientId: data.client_id, contactId: data.contact_id, contactName: name, campaignId: data.campaign_id, channel: data.channel === "sms" ? "sms" : "email", summary: `${data.campaign_name ?? "Reply"}: ${data.summary ?? ""}`.slice(0, 200) };
+}

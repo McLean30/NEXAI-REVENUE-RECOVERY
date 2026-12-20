@@ -8,6 +8,7 @@ import type { ClientSummary } from "@/lib/clients/metrics";
 import type { DemoCampaignDraft } from "./demo-campaign-store";
 import type { DemoReplyRecord } from "./demo-reply-store";
 import type { RevenueEntry } from "./workflow-mappers";
+import type { LedgerTotals } from "./revenue-source";
 import { attributionContext, recoveryReport, type RecoveryReport } from "@/lib/attribution/attribution";
 
 export interface LiveOverview {
@@ -17,6 +18,10 @@ export interface LiveOverview {
   repliesAwaitingReview: number;
   revenueRecoveredPence: number;
   outstandingCommissionPence: number;
+  /** "revenue_intelligence" once the payment ledger exists; legacy figures are then history only. */
+  ledger: "revenue_intelligence" | "legacy";
+  /** Commission exists but this user may not see it (owners/admins only). */
+  commissionHidden: boolean;
   recentCampaigns: Campaign[];
   priorities: Priority[];
   /** Real counts and sums only; "Not available" items are listed, never estimated. */
@@ -31,7 +36,7 @@ function byClient<T extends { clientId: string }>(items: T[]): Map<string, T[]> 
   return m;
 }
 
-export function computeLiveOverview(campaigns: DemoCampaignDraft[], replies: DemoReplyRecord[], revenue: RevenueEntry[]): LiveOverview {
+export function computeLiveOverview(campaigns: DemoCampaignDraft[], replies: DemoReplyRecord[], revenue: RevenueEntry[], ledger: LedgerTotals[] | null = null): LiveOverview {
   const counted = revenue.filter((r) => r.paymentStatus !== "cancelled");
   const verified = counted.filter((r) => r.paymentStatus !== "pending_verification");
   const interestedByCampaign = new Map<string, number>();
@@ -73,12 +78,12 @@ export function computeLiveOverview(campaigns: DemoCampaignDraft[], replies: Dem
     const pending = list.filter((r) => r.paymentStatus === "pending_verification").length;
     const unpaid = list.filter((r) => r.paymentStatus === "verified" || r.paymentStatus === "invoiced").length;
     if (pending) priorities.push({
-      id: `verify-${clientId}`, kind: "review", clientId, level: "medium", statusLabel: "Revenue & Commissions",
+      id: `verify-${clientId}`, kind: "review", clientId, level: "medium", statusLabel: ledger ? "Revenue history" : "Revenue & Commissions",
       title: `${plural(pending, "sale")} to verify`, detail: "Confirm with the client before commission is due.",
     });
     if (unpaid) priorities.push({
-      id: `payment-${clientId}`, kind: "payment", clientId, level: "low", statusLabel: "Revenue & Commissions",
-      title: `${plural(unpaid, "commission")} not yet paid`, detail: "Verified or invoiced, awaiting payment.",
+      id: `payment-${clientId}`, kind: "payment", clientId, level: "low", statusLabel: ledger ? "Revenue history" : "Revenue & Commissions",
+      title: `${plural(unpaid, "commission")} not yet paid`, detail: ledger ? "Older sales on the history page, verified or invoiced and awaiting payment." : "Verified or invoiced, awaiting payment.",
     });
   }
   const rank = { high: 0, medium: 1, low: 2 } as const;
@@ -89,8 +94,13 @@ export function computeLiveOverview(campaigns: DemoCampaignDraft[], replies: Dem
     brevoDrafts: campaigns.filter((c) => c.brevoDraft).length,
     interestedEnquiries: replies.filter((r) => r.analysis.category === "interested").length,
     repliesAwaitingReview: replies.filter((r) => r.status === "awaiting_review").length,
-    revenueRecoveredPence: verified.reduce((s, r) => s + r.saleAmountPence, 0),
-    outstandingCommissionPence: verified.filter((r) => r.paymentStatus !== "paid").reduce((s, r) => s + r.commissionPence, 0),
+    // One financial system: with the ledger, legacy entries never add to these totals.
+    revenueRecoveredPence: ledger ? ledger.reduce((s, r) => s + r.recoveredPence, 0) : verified.reduce((s, r) => s + r.saleAmountPence, 0),
+    outstandingCommissionPence: ledger
+      ? ledger.reduce((s, r) => s + (r.commissionOutstandingPence ?? 0), 0)
+      : verified.filter((r) => r.paymentStatus !== "paid").reduce((s, r) => s + r.commissionPence, 0),
+    ledger: ledger ? "revenue_intelligence" : "legacy",
+    commissionHidden: !!ledger && ledger.some((r) => r.commissionOutstandingPence === null),
     recentCampaigns,
     priorities: priorities.slice(0, 8),
     report: recoveryReport(replies, revenue, attributionContext(replies, campaigns.map((c) => ({ id: c.id, name: c.campaignName })), [])),
@@ -108,7 +118,7 @@ export function campaignsForClientPages(campaigns: DemoCampaignDraft[], replies:
 }
 
 /** Per-client figures from saved records. Each sale keeps the commission the database calculated at its own rate. */
-export function liveClientSummaries(campaigns: DemoCampaignDraft[], replies: DemoReplyRecord[], revenue: RevenueEntry[]): Record<string, ClientSummary> {
+export function liveClientSummaries(campaigns: DemoCampaignDraft[], replies: DemoReplyRecord[], revenue: RevenueEntry[], ledger: LedgerTotals[] | null = null): Record<string, ClientSummary> {
   const out: Record<string, ClientSummary> = {};
   const get = (id: string) => (out[id] ??= {
     campaignCount: 0, activeCampaignCount: 0, interestedEnquiries: 0, bookingsMade: 0,
@@ -118,6 +128,19 @@ export function liveClientSummaries(campaigns: DemoCampaignDraft[], replies: Dem
   for (const r of replies) {
     if (r.analysis.category === "interested") get(r.clientId).interestedEnquiries++;
     if (r.status === "appointment_booked") get(r.clientId).bookingsMade++;
+  }
+  if (ledger) {
+    // Revenue Intelligence ledger: verified, attributed payments and the commission ledger. Legacy entries are history only.
+    for (const t of ledger) {
+      const s = get(t.clientId);
+      s.ledger = "revenue_intelligence";
+      s.revenueRecoveredPence = t.recoveredPence;
+      s.commissionHidden = t.commissionEarnedPence === null;
+      s.commissionEarnedPence = t.commissionEarnedPence ?? 0;
+      s.commissionPaidPence = t.commissionReceivedPence ?? 0;
+      s.commissionOutstandingPence = t.commissionOutstandingPence ?? 0;
+    }
+    return out;
   }
   for (const e of revenue) {
     if (e.paymentStatus === "cancelled" || e.paymentStatus === "pending_verification") continue;

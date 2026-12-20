@@ -71,6 +71,8 @@ export interface LiveRepliesConfig {
   inbound?: InboundItem[] | null;
   /** Recorded sales, for "Related sales". */
   sales?: RevenueEntry[] | null;
+  /** The Revenue Intelligence ledger exists: new work is recorded as a job, older sales are history. */
+  ledgerActive?: boolean;
   /** When the server read this data (ISO). */
   loadedAt?: string;
   /** Opened from a phone alert for a reply not yet classified: show its client and highlight it. */
@@ -132,7 +134,7 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
     const sales = live ? live.sales ?? null : null;
     const contacts = replies.flatMap((r) => (r.contact ? [{ id: r.contact.id, name: contactName(r.contact) }] : []));
     return {
-      backend, canEdit, phase4: live ? !!live.phase4 : true, campaigns, sales,
+      backend, canEdit, phase4: live ? !!live.phase4 : true, campaigns, sales, ledgerActive: !!live?.ledgerActive,
       attribution: sales ? attributionContext(replies, campaigns, contacts) : null,
     };
   }, [live, demoDrafts, replies, backend, canEdit]);

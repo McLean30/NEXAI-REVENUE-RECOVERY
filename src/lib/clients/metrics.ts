@@ -10,6 +10,10 @@ export interface ClientSummary {
   commissionEarnedPence: number;
   commissionPaidPence: number;
   commissionOutstandingPence: number;
+  /** Where the revenue figures come from. Absent = demo/legacy figures. */
+  ledger?: "revenue_intelligence" | "legacy";
+  /** Commission figures exist but this user may not see them (owners/admins only). */
+  commissionHidden?: boolean;
 }
 
 export function summariseClient(

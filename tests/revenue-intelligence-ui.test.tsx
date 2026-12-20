@@ -9,7 +9,8 @@ const { isActivePath, NAV_GROUPS } = await import("@/components/layout/nav-items
 describe("Revenue Intelligence UI", () => {
   it("adds the navigation section with all six workspaces", () => {
     const group = NAV_GROUPS.find((g) => g.label === "Revenue intelligence");
-    expect(group?.items.map((i) => i.label)).toEqual(["Revenue Overview", "Lost Quotations", "Fill My Diary", "Jobs & Payments", "Revenue & Commission", "Client Reports"]);
+    expect(group?.items.map((i) => i.label)).toEqual(["Revenue Overview", "Lost Quotations", "Fill My Diary", "Jobs & Payments", "Revenue & Commission", "Client Reports", "Revenue history"]);
+    expect(NAV_GROUPS.flatMap((g) => g.items).filter((i) => i.href === "/revenue-commissions")).toHaveLength(1);
     expect(isActivePath("/revenue-intelligence/jobs", "/revenue-intelligence")).toBe(false);
     expect(isActivePath("/revenue-intelligence", "/revenue-intelligence")).toBe(true);
     expect(isActivePath("/revenue-intelligence/jobs/abc", "/revenue-intelligence/jobs")).toBe(true);

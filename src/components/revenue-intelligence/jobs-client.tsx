@@ -18,13 +18,16 @@ function newKey(): string {
   return `pay-${crypto.randomUUID()}`;
 }
 
-export function NewJobForm({ clients, today }: { clients: { id: string; name: string }[]; today: string }) {
-  const [clientId, setClientId] = useState(clients[0]?.id ?? "");
-  const [customer, setCustomer] = useState<{ id: string; name: string } | null>(null);
+export interface JobPrefill { replyId: string; clientId: string; contactId: string | null; contactName: string | null; campaignId: string | null; channel: "email" | "sms"; summary: string }
+
+export function NewJobForm({ clients, today, prefill = null }: { clients: { id: string; name: string }[]; today: string; prefill?: JobPrefill | null }) {
+  const [clientId, setClientId] = useState(prefill?.clientId ?? clients[0]?.id ?? "");
+  const [customer, setCustomer] = useState<{ id: string; name: string } | null>(prefill?.contactId ? { id: prefill.contactId, name: prefill.contactName ?? "Linked customer" } : null);
+  const [lead, setLead] = useState<JobPrefill | null>(prefill);
   const [description, setDescription] = useState("");
   const [service, setService] = useState("");
-  const [source, setSource] = useState<"quotation_recovery" | "fill_my_diary" | "reply" | "reactivation" | "manual">("manual");
-  const [channel, setChannel] = useState<"email" | "sms" | "both" | "phone" | "other" | "unknown">("unknown");
+  const [source, setSource] = useState<"quotation_recovery" | "fill_my_diary" | "reply" | "reactivation" | "manual">(prefill ? "reply" : "manual");
+  const [channel, setChannel] = useState<"email" | "sms" | "both" | "phone" | "other" | "unknown">(prefill?.channel ?? "unknown");
   const [leadOn, setLeadOn] = useState(today);
   const [estimate, setEstimate] = useState("");
   const [externalRef, setExternalRef] = useState("");
@@ -36,9 +39,15 @@ export function NewJobForm({ clients, today }: { clients: { id: string; name: st
       if (!est.ok) { setError("Enter the estimate in pounds, or leave it blank."); return; }
       run(() => createJobAction({
         clientId, contactId: customer?.id ?? null, description, serviceCategory: service || null, attributionSource: source, channel, leadReceivedOn: leadOn,
-        estimatedValuePence: est.pence, externalRef: externalRef || null, quotationId: null, replyId: null, campaignId: null, capacityClaimId: null,
-      }), { success: "Job added", onDone: () => { setDescription(""); setEstimate(""); setExternalRef(""); setCustomer(null); } });
+        estimatedValuePence: est.pence, externalRef: externalRef || null, quotationId: null,
+        replyId: lead && lead.clientId === clientId ? lead.replyId : null, campaignId: lead && lead.clientId === clientId ? lead.campaignId : null, capacityClaimId: null,
+      }), { success: "Job added", onDone: () => { setDescription(""); setEstimate(""); setExternalRef(""); setCustomer(null); setLead(null); } });
     }}>
+      {lead && (
+        <p className="rounded-xl bg-brand-50 p-3 text-sm text-navy sm:col-span-2 lg:col-span-3">
+          Linked to the lead <strong>{lead.summary}</strong>. <button type="button" className="font-semibold text-brand underline" onClick={() => setLead(null)}>Don&apos;t link</button>
+        </p>
+      )}
       <Field id="nj-client" label="Client" required><Select id="nj-client" value={clientId} onChange={(e) => { setClientId(e.target.value); setCustomer(null); }}>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
       <CustomerPicker clientId={clientId} value={customer} onChange={setCustomer} id="nj-customer" />
       <Field id="nj-desc" label="Description" required><Input id="nj-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} required /></Field>

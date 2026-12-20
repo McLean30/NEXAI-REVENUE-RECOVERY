@@ -46,7 +46,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/customer-databases", label: "Customer Databases", shortLabel: "Databases", icon: Database },
       { href: "/campaign-studio", label: "Campaign Studio", shortLabel: "Studio", icon: Sparkles, milestone: 3 },
       { href: "/replies-leads", label: "Replies & Leads", shortLabel: "Leads", icon: MessageSquareReply, milestone: 5 },
-      { href: "/revenue-commissions", label: "Revenue & Commissions", shortLabel: "Revenue", icon: PoundSterling, milestone: 6 },
     ],
   },
   {
@@ -58,6 +57,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/revenue-intelligence/jobs", label: "Jobs & Payments", shortLabel: "Jobs", icon: Briefcase },
       { href: "/revenue-intelligence/commission", label: "Revenue & Commission", shortLabel: "Commission", icon: Wallet },
       { href: "/revenue-intelligence/reports", label: "Client Reports", shortLabel: "Reports", icon: FileChartColumn },
+      // The earlier Revenue & Commissions ledger, kept as read-only history once Revenue Intelligence is live.
+      { href: "/revenue-commissions", label: "Revenue history", shortLabel: "History", icon: PoundSterling },
     ],
   },
   {

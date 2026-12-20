@@ -9,6 +9,7 @@ import { DEMO_SEGMENTS, DEMO_SEGMENT_KEYS } from "@/lib/demo/customer-database";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { listClientOptions } from "@/lib/data/contacts";
 import { listCampaignChoices, listLeadWorkspace, listRevenueEntries } from "@/lib/data/workflow";
+import { revenueLedgerActive } from "@/lib/data/revenue-source";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/data/supabase-clients";
 
@@ -48,10 +49,11 @@ async function LiveReplies({ searchParams }: { searchParams: PageProps<"/replies
   // classified it, otherwise its client with the captured reply highlighted (RLS decides what's visible).
   const inbound = await resolveInbound(params.inbound);
   if (inbound?.replyId) initialReplyId = inbound.replyId;
-  const [clients, campaigns, workspace, sales] = await Promise.all([
+  const [clients, campaigns, workspace, sales, ledgerActive] = await Promise.all([
     listClientOptions(), listCampaignChoices(), listLeadWorkspace(),
     // Related sales are a convenience on the lead: the page still works if they can't be loaded.
     listRevenueEntries().catch(() => null),
+    revenueLedgerActive(),
   ]);
   // When this data was read: shown next to Refresh, and the reference for "classification didn't complete".
   const loadedAt = new Date().toISOString();
@@ -71,6 +73,7 @@ async function LiveReplies({ searchParams }: { searchParams: PageProps<"/replies
         phase4: workspace.phase4,
         inbound: workspace.inbound,
         sales,
+        ledgerActive,
         loadedAt,
         currentUserId: staff.userId,
         ...(inbound && !inbound.replyId ? { initialClientId: inbound.clientId, highlightInboundId: inbound.id } : {}),
