@@ -117,6 +117,8 @@ export const REPORT_STATUS_LABELS: Record<string, string> = {
   draft: "Draft", awaiting_review: "Awaiting review", approved: "Approved", distributed: "Distributed", superseded: "Superseded", failed: "Failed",
 };
 
+const num = (v: number) => v.toLocaleString("en-GB");
+
 /** Plain-English executive summary built only from snapshot figures. */
 export function executiveSummary(s: ReportSnapshot): string[] {
   const c = s.current;
@@ -129,12 +131,12 @@ export function executiveSummary(s: ReportSnapshot): string[] {
   }
   if (c.customers_contacted > 0 || (c.emails_submitted ?? 0) > 0) {
     const parts = [];
-    if (c.customers_contacted > 0) parts.push(`${c.customers_contacted} customers were contacted by text`);
-    if ((c.emails_submitted ?? 0) > 0) parts.push(`${c.emails_submitted} emails were submitted for sending`);
+    if (c.customers_contacted > 0) parts.push(`${num(c.customers_contacted)} customers were contacted by text`);
+    if ((c.emails_submitted ?? 0) > 0) parts.push(`${num(c.emails_submitted ?? 0)} emails were submitted for sending`);
     lines.push(`${parts.join(" and ")}.`);
   }
-  if (c.unique_replies > 0) lines.push(`${c.unique_replies} customers replied, ${c.interested} showed interest and ${c.handovers} leads were passed to the team.`);
-  if (c.appointments_arranged > 0) lines.push(`${c.appointments_arranged} appointments were confirmed.`);
+  if (c.unique_replies > 0) lines.push(`${num(c.unique_replies)} customer${c.unique_replies === 1 ? "" : "s"} replied, ${num(c.interested)} showed interest and ${num(c.handovers)} lead${c.handovers === 1 ? " was" : "s were"} passed to the team.`);
+  if (c.appointments_arranged > 0) lines.push(`${num(c.appointments_arranged)} appointment${c.appointments_arranged === 1 ? " was" : "s were"} confirmed.`);
   if (s.commercial.revenue_to_fee_multiple !== null) {
     lines.push(`Every £1 of fees was matched by ${formatMoney(Math.round(s.commercial.revenue_to_fee_multiple * 100))} of confirmed revenue (${formatMultiple(s.commercial.revenue_to_fee_multiple)}).`);
   }

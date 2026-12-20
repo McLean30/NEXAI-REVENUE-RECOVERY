@@ -108,7 +108,7 @@ function tiles(ctx: Ctx, items: { label: string; value: string; note?: string }[
   ctx.y -= 4;
 }
 
-function table(ctx: Ctx, headers: string[], rows: string[][], widths: number[]) {
+function table(ctx: Ctx, headers: string[], rows: string[][], widths: number[], rightAligned: number[] = widths.map((_, i) => i).filter((i) => i > 0)) {
   const total = A4[0] - 2 * M;
   const ws = widths.map((w) => w * total);
   const rowH = 18;
@@ -120,7 +120,7 @@ function table(ctx: Ctx, headers: string[], rows: string[][], widths: number[]) 
       const font = isHeader ? ctx.bold : ctx.font;
       let t = pdfSafe(c);
       while (t.length > 1 && font.widthOfTextAtSize(t, 9) > ws[i] - 10) t = `${t.slice(0, -2)}…`;
-      const right = i > 0 && !isHeader;
+      const right = rightAligned.includes(i) && !isHeader;
       const tx = right ? x + ws[i] - 6 - font.widthOfTextAtSize(t, 9) : x + 6;
       ctx.page.drawText(t, { x: tx, y: ctx.y - 8, size: 9, font, color: isHeader ? rgb(1, 1, 1) : INK });
       x += ws[i];
@@ -220,7 +220,7 @@ export async function renderReportPdf(s: ReportSnapshot, opts: RenderOptions): P
     ["Interest rate", formatRate(s.rates.interest_rate), rateExplanation(s.rates.interest_rate, "interested", "customers who replied")],
     ["Text delivery rate", formatRate(s.rates.sms_delivery_rate), rateExplanation(s.rates.sms_delivery_rate, "delivered", "texts with a final status")],
     ["Leads that became paying jobs", formatRate(s.rates.handover_to_paying), rateExplanation(s.rates.handover_to_paying, "paying jobs", "leads passed over")],
-  ], [0.28, 0.14, 0.58]);
+  ], [0.28, 0.14, 0.58], [1]);
   para(ctx, "Email delivery is not shown: delivery confirmations aren't recorded, so it would be an estimate.", { size: 8, color: SLATE });
 
   const sources = Object.entries(c.revenue_by_source ?? {}).filter(([, v]) => v !== 0).sort((a, b) => b[1] - a[1]);
@@ -243,9 +243,10 @@ export async function renderReportPdf(s: ReportSnapshot, opts: RenderOptions): P
   const a = s.outstanding_actions;
   heading(ctx, "Actions for the next period");
   const actions: string[] = [];
-  if (a.awaiting_client_update > 0) actions.push(`${a.awaiting_client_update} leads passed to your team are waiting for an update on how they went.`);
-  if (a.completed_unpaid > 0) actions.push(`${a.completed_unpaid} completed jobs don't have full payment confirmed yet.`);
-  if (a.quotations_price_review > 0) actions.push(`${a.quotations_price_review} quotations need a price check before customers are contacted.`);
+  const many = (k: number, one: string, other: string) => `${k} ${k === 1 ? one : other}`;
+  if (a.awaiting_client_update > 0) actions.push(`${many(a.awaiting_client_update, "lead passed to your team is", "leads passed to your team are")} waiting for an update on how ${a.awaiting_client_update === 1 ? "it" : "they"} went.`);
+  if (a.completed_unpaid > 0) actions.push(`${many(a.completed_unpaid, "completed job doesn't", "completed jobs don't")} have full payment confirmed yet.`);
+  if (a.quotations_price_review > 0) actions.push(`${many(a.quotations_price_review, "quotation needs", "quotations need")} a price check before customers are contacted.`);
   for (const r of s.recommendations) actions.push(`${r.title}: ${r.evidence}.`);
   if (actions.length === 0) actions.push("Nothing outstanding.");
   for (const line of actions) para(ctx, `•  ${line}`, { indent: 4 });

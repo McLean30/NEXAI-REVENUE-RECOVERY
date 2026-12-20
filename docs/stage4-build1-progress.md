@@ -14,10 +14,10 @@ Nothing here is applied to the shared Supabase project.
 | E | Migration 20261220160000 reports, snapshots, approval, Revenue Overview, deletion retention | written, applies locally |
 | F | Rollbacks for A–E + rehearsal | done (rehearsed locally, all suites pass after rollback) |
 | G | SQL suite `scripts/db/nrr-revenue-intelligence-test.sql` | done (79 checks; 21 suites pass) |
-| H | TS libraries (CSV import/export, money, report metrics, PDF) + unit tests | pending |
-| I | UI: Revenue Intelligence workspaces | pending |
-| J | Atlas quick actions/facts | pending |
-| K | Docs, verification, commit, push, completion report | pending |
+| H | TS libraries (CSV import/export, money, report metrics, PDF) + unit tests | done |
+| I | UI: Revenue Intelligence workspaces | done |
+| J | Atlas quick actions/facts | done |
+| K | Docs, verification, commit, push, completion report | done — see docs/revenue-intelligence.md |
 
 ## Design decisions
 - Legacy `nrr_revenue_entries` (old Revenue & Commissions page) stays; the new payment + commission ledgers are authoritative for Revenue Intelligence. The two are never summed together.
@@ -25,3 +25,7 @@ Nothing here is applied to the shared Supabase project.
 - Report PDFs are rendered on demand from immutable snapshots; pdf sha256 recorded on first approved render.
 - Monthly preparation is a SQL function; pg_cron scheduling is documented but not enabled.
 - Client deletion refuses when payments, commission entries/agreements or approved reports exist (archive instead).
+
+## Verification
+- Unit tests, typecheck, lint, build: passing.
+- 21 SQL suites passing locally; rollback rehearsal clean; two-session concurrency rehearsal passing.
