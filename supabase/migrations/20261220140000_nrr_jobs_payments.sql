@@ -321,6 +321,10 @@ create view public.nrr_attribution_issues with (security_invoker = true) as
   select a.job_id, a.client_id, 'possible_duplicate', format('Two payments of £%s on %s', to_char(a.amount_pence / 100.0, 'FM999G999G990D00'), a.received_on)
   from public.nrr_payments a join public.nrr_payments b on b.job_id = a.job_id and b.id > a.id and b.amount_pence = a.amount_pence and b.received_on = a.received_on and a.amount_pence > 0
   union all
+  select j.id, j.client_id, 'recorded_on_legacy_page', 'This lead already has a sale on the old Revenue & Commissions page: don''t count it twice'
+  from public.nrr_jobs j where j.reply_id is not null and exists (
+    select 1 from public.nrr_revenue_entries e where e.reply_id = j.reply_id and e.archived_at is null and e.payment_status <> 'cancelled')
+  union all
   select j.id, j.client_id, 'customer_has_other_job', 'The same customer has another attributed job for the same service'
   from public.nrr_jobs j where j.attribution_status = 'attributed' and j.contact_id is not null and exists (
     select 1 from public.nrr_jobs o where o.contact_id = j.contact_id and o.id <> j.id and o.attribution_status = 'attributed'

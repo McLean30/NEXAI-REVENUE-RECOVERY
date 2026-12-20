@@ -12,7 +12,7 @@ import { IS_DEMO_MODE } from "@/lib/config";
 import { getReport } from "@/lib/data/revenue-intelligence";
 import { formatMoney } from "@/lib/revenue/money";
 import { formatPeriod } from "@/lib/revenue/dates";
-import { REPORT_KIND_LABELS, REPORT_STATUS_LABELS, SOURCE_LABELS, compare, executiveSummary, formatMultiple, formatRate, rateExplanation } from "@/lib/revenue/report-metrics";
+import { RATE_ROWS, REPORT_KIND_LABELS, REPORT_STATUS_LABELS, SOURCE_LABELS, rateOf, compare, executiveSummary, formatMultiple, formatRate, rateExplanation } from "@/lib/revenue/report-metrics";
 import { formatDateTime } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Report" };
@@ -61,9 +61,9 @@ async function Live({ params }: { params: PageProps<"/revenue-intelligence/repor
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Section title="Rates" description="Each rate shows what it's out of. With nothing to measure against it is “Unavailable”, not 0%.">
               <ul className="divide-y divide-line text-sm">
-                {([["Reply rate", s.rates.reply_rate, "replied", "customers contacted"], ["Interest rate", s.rates.interest_rate, "interested", "customers who replied"], ["Text delivery rate", s.rates.sms_delivery_rate, "delivered", "texts with a final status"], ["Leads that became paying jobs", s.rates.handover_to_paying, "paying jobs", "leads passed over"]] as const).map(([label, rate, n, d]) => (
-                  <li key={label} className="flex items-baseline justify-between gap-3 py-2"><span><span className="font-semibold text-navy">{label}</span><span className="block text-xs text-muted">{rateExplanation(rate, n, d)}</span></span><span className="tabular-nums font-semibold">{formatRate(rate)}</span></li>
-                ))}
+                {RATE_ROWS.map((row) => { const rate = rateOf(s, row.key); return (
+                  <li key={row.key} className="flex items-baseline justify-between gap-3 py-2"><span><span className="font-semibold text-navy">{row.label}</span><span className="block text-xs text-muted">{rateExplanation(rate, row.numerator, row.denominator)}</span></span><span className="tabular-nums font-semibold">{formatRate(rate)}</span></li>
+                ); })}
               </ul>
             </Section>
             <Section title="Commercial return" description="Revenue remaining after fees isn't profit: it doesn't include the client's own costs.">

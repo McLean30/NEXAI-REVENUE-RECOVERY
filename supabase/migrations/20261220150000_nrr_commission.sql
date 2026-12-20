@@ -158,6 +158,9 @@ begin
 
   if a.id is null then v_reason := 'no_agreement';
   elsif not nrr_private.payment_recognised(p.id) then v_reason := 'not_recognised';
+  -- A sale already recorded on the legacy Revenue & Commissions page carries its commission there.
+  elsif j.reply_id is not null and exists (select 1 from public.nrr_revenue_entries e where e.reply_id = j.reply_id and e.archived_at is null and e.payment_status <> 'cancelled')
+    then v_reason := 'commission_on_legacy_page';
   elsif j.service_category is not null and exists (select 1 from unnest(a.excluded_services) x where lower(x) = lower(j.service_category)) then v_reason := 'excluded_service';
   elsif p.amount_pence < a.min_qualifying_payment_pence then v_reason := 'below_minimum';
   elsif p.received_on > j.lead_received_on + a.attribution_window_days then v_reason := 'outside_attribution_window';

@@ -22,6 +22,9 @@ export interface PeriodFigures {
   sms_failed: number;
   email_delivered: number | null;
   unique_replies: number;
+  sms_reply_customers?: number;
+  email_reply_customers?: number;
+  handovers_paid?: number;
   interested: number;
   qualified: number;
   handovers: number;
@@ -44,7 +47,7 @@ export interface ReportSnapshot {
   period: { from: string; to: string; previous_from: string; previous_to: string; timezone: string };
   current: PeriodFigures;
   previous: PeriodFigures;
-  rates: { reply_rate: RateFigure; interest_rate: RateFigure; sms_delivery_rate: RateFigure; handover_to_paying: RateFigure };
+  rates: { sms_reply_rate: RateFigure; email_reply_rate: RateFigure; interest_rate: RateFigure; sms_delivery_rate: RateFigure; handover_to_paying: RateFigure };
   commercial: {
     recovered_revenue_pence: number;
     commission_pence: number;
@@ -80,6 +83,20 @@ export function commercialReturn(revenuePence: number, commissionPence: number, 
     revenueAfterFeesPence: revenuePence - fees,
     multiple: fees === 0 ? null : Math.round((revenuePence / fees) * 100) / 100,
   };
+}
+
+/** The rates shown on reports, each with what it is out of. Every numerator is a subset of its denominator. */
+export const RATE_ROWS: { key: keyof ReportSnapshot["rates"]; label: string; numerator: string; denominator: string }[] = [
+  { key: "sms_reply_rate", label: "Text reply rate", numerator: "customers replied", denominator: "customers texted" },
+  { key: "email_reply_rate", label: "Email reply rate", numerator: "customers replied", denominator: "emails submitted" },
+  { key: "interest_rate", label: "Interest rate", numerator: "interested", denominator: "customers who replied" },
+  { key: "sms_delivery_rate", label: "Text delivery rate", numerator: "delivered", denominator: "texts with a final status" },
+  { key: "handover_to_paying", label: "Leads that became paid work", numerator: "paid", denominator: "leads passed over in the period" },
+];
+
+/** Older snapshots (before the rate correction) used a single reply_rate; read it as unavailable rather than guessing. */
+export function rateOf(s: ReportSnapshot, key: keyof ReportSnapshot["rates"]): RateFigure {
+  return s.rates[key] ?? { numerator: null, denominator: null, value: null };
 }
 
 export function formatMultiple(multiple: number | null): string {

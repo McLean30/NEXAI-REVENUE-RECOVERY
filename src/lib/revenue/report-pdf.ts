@@ -3,7 +3,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB }
 import { formatMoney } from "./money";
 import { formatBusinessDate, formatPeriod } from "./dates";
 import {
-  REPORT_KIND_LABELS, SOURCE_LABELS, compare, executiveSummary, formatMultiple, formatRate, rateExplanation, type ReportSnapshot,
+  RATE_ROWS, REPORT_KIND_LABELS, SOURCE_LABELS, compare, rateOf, executiveSummary, formatMultiple, formatRate, rateExplanation, type ReportSnapshot,
 } from "./report-metrics";
 
 /*
@@ -215,12 +215,7 @@ export async function renderReportPdf(s: ReportSnapshot, opts: RenderOptions): P
   ], [0.5, 0.25, 0.25]);
 
   heading(ctx, "Rates");
-  table(ctx, ["Measure", "Rate", "How it's worked out"], [
-    ["Reply rate", formatRate(s.rates.reply_rate), rateExplanation(s.rates.reply_rate, "replied", "customers contacted")],
-    ["Interest rate", formatRate(s.rates.interest_rate), rateExplanation(s.rates.interest_rate, "interested", "customers who replied")],
-    ["Text delivery rate", formatRate(s.rates.sms_delivery_rate), rateExplanation(s.rates.sms_delivery_rate, "delivered", "texts with a final status")],
-    ["Leads that became paying jobs", formatRate(s.rates.handover_to_paying), rateExplanation(s.rates.handover_to_paying, "paying jobs", "leads passed over")],
-  ], [0.28, 0.14, 0.58], [1]);
+  table(ctx, ["Measure", "Rate", "How it's worked out"], RATE_ROWS.map((r) => [r.label, formatRate(rateOf(s, r.key)), rateExplanation(rateOf(s, r.key), r.numerator, r.denominator)]), [0.28, 0.14, 0.58], [1]);
   para(ctx, "Email delivery is not shown: delivery confirmations aren't recorded, so it would be an estimate.", { size: 8, color: SLATE });
 
   const sources = Object.entries(c.revenue_by_source ?? {}).filter(([, v]) => v !== 0).sort((a, b) => b[1] - a[1]);

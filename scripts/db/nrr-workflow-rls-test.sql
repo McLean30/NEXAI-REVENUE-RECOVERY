@@ -13,6 +13,11 @@ declare
   n int; t text; ok boolean; v_text text; v_big bigint;
   passed int := 0; failed int := 0; report text := '';
 begin
+  -- This suite tests the legacy ledger's own rules. Its history-only mode (20261220170000)
+  -- is tested in nrr-migration-review-test.sql; switch it off here (rolled back at the end).
+  if exists (select 1 from pg_trigger where tgname = 'nrr_revenue_entries_history_only') then
+    execute 'alter table public.nrr_revenue_entries disable trigger nrr_revenue_entries_history_only';
+  end if;
   insert into auth.users (id, email, email_confirmed_at) values
     (u_owner, 'nrr-wf-owner@nexai.test', now()), (u_op_a, 'nrr-wf-op-a@nexai.test', now()),
     (u_op_b, 'nrr-wf-op-b@nexai.test', now()), (u_viewer, 'nrr-wf-viewer@nexai.test', now()),

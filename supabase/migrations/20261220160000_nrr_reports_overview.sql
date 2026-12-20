@@ -60,10 +60,17 @@ begin
     'sms_delivered', (select count(*) from sms where status = 'delivered'),
     'sms_failed', (select count(*) from sms where status in ('failed', 'expired', 'rejected')),
     'email_delivered', null,
+    -- Customer counts are distinct customers (a reply without a matched customer counts once on its own).
     'unique_replies', (select count(distinct coalesce(contact_id::text, id::text)) from replies),
-    'interested', (select count(*) from replies where category = 'interested'),
-    'qualified', (select count(*) from replies where qualification_status = 'qualified'),
+    'sms_reply_customers', (select count(distinct coalesce(contact_id::text, id::text)) from replies where channel = 'sms'),
+    'email_reply_customers', (select count(distinct coalesce(contact_id::text, id::text)) from replies where channel = 'email'),
+    'interested', (select count(distinct coalesce(contact_id::text, id::text)) from replies where category = 'interested'),
+    'qualified', (select count(distinct coalesce(contact_id::text, id::text)) from replies where qualification_status = 'qualified'),
     'handovers', (select count(*) from public.nrr_lead_outcomes o where (p_client is null or o.client_id = p_client) and o.handed_over_at >= t_from and o.handed_over_at < t_to),
+    -- Of the leads handed over in the period, how many have produced confirmed revenue (by the end of the period).
+    'handovers_paid', (select count(*) from public.nrr_lead_outcomes o where (p_client is null or o.client_id = p_client) and o.handed_over_at >= t_from and o.handed_over_at < t_to
+        and exists (select 1 from public.nrr_jobs j join public.nrr_payments p on p.job_id = j.id
+                    where (j.id = o.job_id or j.reply_id = o.reply_id) and p.amount_pence > 0 and p.received_on <= p_to and nrr_private.payment_recognised(p.id))),
     'appointments_arranged', (select count(*) from public.nrr_capacity_claims k where (p_client is null or k.client_id = p_client) and k.status in ('confirmed', 'completed', 'no_show')
                               and k.confirmed_at >= t_from and k.confirmed_at < t_to),
     'quotations_recovered', (select count(distinct e.quotation_id) from public.nrr_quotation_events e where (p_client is null or e.client_id = p_client)
@@ -111,7 +118,7 @@ begin
 
   -- Evidence-based recommendations (deterministic rules over the figures above).
   if (cur ->> 'interested')::int > 0 and (cur ->> 'handovers')::int < (cur ->> 'interested')::int then
-    recs := recs || jsonb_build_object('title', 'Follow up interested customers', 'evidence', format('%s interested replies, %s handed over', cur ->> 'interested', cur ->> 'handovers'));
+    recs := recs || jsonb_build_object('title', 'Follow up interested customers', 'evidence', format('%s interested customers, %s leads handed over', cur ->> 'interested', cur ->> 'handovers'));
   end if;
   if (cur ->> 'sms_failed')::int > 0 and (cur ->> 'sms_submitted')::int > 0 and (cur ->> 'sms_failed')::numeric / (cur ->> 'sms_submitted')::numeric > 0.1 then
     recs := recs || jsonb_build_object('title', 'Clean up mobile numbers', 'evidence', format('%s of %s texts failed', cur ->> 'sms_failed', cur ->> 'sms_submitted'));
@@ -143,10 +150,12 @@ begin
     'period', jsonb_build_object('from', p_from, 'to', p_to, 'previous_from', prev_from, 'previous_to', prev_to, 'timezone', 'Europe/London'),
     'current', cur, 'previous', prev,
     'rates', jsonb_build_object(
-      'reply_rate', nrr_private.rate((cur ->> 'unique_replies')::numeric, (cur ->> 'customers_contacted')::numeric),
+      -- Each rate's numerator is a subset of its denominator, so it can never exceed 100%.
+      'sms_reply_rate', nrr_private.rate((cur ->> 'sms_reply_customers')::numeric, (cur ->> 'customers_contacted')::numeric),
+      'email_reply_rate', nrr_private.rate((cur ->> 'email_reply_customers')::numeric, (cur ->> 'emails_submitted')::numeric),
       'interest_rate', nrr_private.rate((cur ->> 'interested')::numeric, (cur ->> 'unique_replies')::numeric),
       'sms_delivery_rate', nrr_private.rate((cur ->> 'sms_delivered')::numeric, ((cur ->> 'sms_delivered')::int + (cur ->> 'sms_failed')::int)::numeric),
-      'handover_to_paying', nrr_private.rate((cur ->> 'paying_jobs')::numeric, (cur ->> 'handovers')::numeric)),
+      'handover_to_paying', nrr_private.rate((cur ->> 'handovers_paid')::numeric, (cur ->> 'handovers')::numeric)),
     'commercial', jsonb_build_object(
       'recovered_revenue_pence', rev,
       'commission_pence', (cur ->> 'commission_pence')::bigint,

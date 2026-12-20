@@ -1,5 +1,5 @@
 import { penceForCsv, toCsv } from "./csv";
-import { SOURCE_LABELS, type RateFigure, type ReportSnapshot } from "./report-metrics";
+import { RATE_ROWS, SOURCE_LABELS, rateOf, type RateFigure, type ReportSnapshot } from "./report-metrics";
 
 const rate = (r: RateFigure) => (r.value === null || !r.denominator ? "Unavailable" : (r.value * 100).toFixed(1));
 
@@ -29,10 +29,7 @@ export function reportCsv(s: ReportSnapshot, meta: { kind: string; version: numb
     ["Running charges (GBP)", penceForCsv(c.running_charges_pence), penceForCsv(p.running_charges_pence)],
     ["", "", ""],
     ["Rate (%)", "Value", "Numerator / denominator"],
-    ["Reply rate", rate(s.rates.reply_rate), `${s.rates.reply_rate.numerator ?? 0} / ${s.rates.reply_rate.denominator ?? 0}`],
-    ["Interest rate", rate(s.rates.interest_rate), `${s.rates.interest_rate.numerator ?? 0} / ${s.rates.interest_rate.denominator ?? 0}`],
-    ["Text delivery rate", rate(s.rates.sms_delivery_rate), `${s.rates.sms_delivery_rate.numerator ?? 0} / ${s.rates.sms_delivery_rate.denominator ?? 0}`],
-    ["Leads that became paying jobs", rate(s.rates.handover_to_paying), `${s.rates.handover_to_paying.numerator ?? 0} / ${s.rates.handover_to_paying.denominator ?? 0}`],
+    ...RATE_ROWS.map((r) => { const v = rateOf(s, r.key); return [r.label, rate(v), `${v.numerator ?? 0} / ${v.denominator ?? 0}`]; }),
     ["", "", ""],
     ["Commercial return", "GBP", ""],
     ["Total fees", penceForCsv(s.commercial.total_fees_pence), ""],

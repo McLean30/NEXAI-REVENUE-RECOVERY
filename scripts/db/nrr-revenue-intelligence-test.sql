@@ -254,7 +254,7 @@ begin
   perform pg_temp.ck('commercial remaining £8,900', (j #>> '{commercial,revenue_after_fees_pence}')::bigint = 890000);
   perform pg_temp.ck('commercial multiple 9.09x', (j #>> '{commercial,revenue_to_fee_multiple}')::numeric = 9.09);
   perform pg_temp.ck('no ROI without client costs', j #> '{commercial,roi}' = 'null'::jsonb);
-  perform pg_temp.ck('zero denominator unavailable', j #> '{rates,reply_rate,value}' = 'null'::jsonb and (j #>> '{rates,reply_rate,denominator}')::int = 0);
+  perform pg_temp.ck('zero denominator unavailable', j #> '{rates,sms_reply_rate,value}' = 'null'::jsonb and (j #>> '{rates,sms_reply_rate,denominator}')::int = 0);
   perform pg_temp.ck('DST boundary: reply counted in October', (j #>> '{current,unique_replies}')::int = 1 and (j #>> '{previous,unique_replies}')::int = 0, j #>> '{current,unique_replies}');
   perform pg_temp.ck('previous period is September', j #>> '{period,previous_from}' = '2026-09-01' and j #>> '{period,previous_to}' = '2026-09-30');
   perform pg_temp.ck('client report has no internal costs', j -> 'internal' = 'null'::jsonb);

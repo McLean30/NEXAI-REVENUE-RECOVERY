@@ -6,7 +6,7 @@ DB=nrr_rollback_rehearsal
 psql -q -d postgres -c "drop database if exists $DB" -c "create database $DB" 2>/dev/null
 psql -q -v ON_ERROR_STOP=1 -d $DB -f scripts/db/supabase-auth-stub.sql >/dev/null
 for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "MIGRATION FAILED $f"; exit 1; }; done
-for r in 20261220160000_nrr_reports_overview 20261220150000_nrr_commission 20261220140000_nrr_jobs_payments 20261220130000_nrr_fill_my_diary 20261220120000_nrr_quotation_recovery; do
+for r in 20261220170000_nrr_review_fixes 20261220160000_nrr_reports_overview 20261220150000_nrr_commission 20261220140000_nrr_jobs_payments 20261220130000_nrr_fill_my_diary 20261220120000_nrr_quotation_recovery; do
   out=$(psql -q -v ON_ERROR_STOP=1 -d $DB -f supabase/rollbacks/$r.rollback.sql 2>&1) && echo "OK   $r" || { echo "FAIL $r"; echo "$out" | grep -i error | head -3; }
 done
 # Mid-point: with Revenue Intelligence rolled back, the multichannel suites still pass.

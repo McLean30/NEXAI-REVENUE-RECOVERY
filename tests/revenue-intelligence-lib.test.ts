@@ -140,7 +140,7 @@ const snapshot = (over: Partial<ReportSnapshot["current"]> = {}): ReportSnapshot
     period: { from: "2026-10-01", to: "2026-10-31", previous_from: "2026-09-01", previous_to: "2026-09-30", timezone: "Europe/London" },
     current: figures, previous: { ...figures, recovered_revenue_pence: 0, revenue_by_source: {}, unique_replies: 0 },
     rates: {
-      reply_rate: { numerator: 1, denominator: 0, value: null }, interest_rate: { numerator: 1, denominator: 1, value: 1 },
+      sms_reply_rate: { numerator: 1, denominator: 0, value: null }, email_reply_rate: { numerator: 0, denominator: 0, value: null }, interest_rate: { numerator: 1, denominator: 1, value: 1 },
       sms_delivery_rate: { numerator: 0, denominator: 0, value: null }, handover_to_paying: { numerator: 1, denominator: 0, value: null },
     },
     commercial: { recovered_revenue_pence: 1000000, commission_pence: 100000, running_charges_pence: 10000, total_fees_pence: 110000, revenue_after_fees_pence: 890000, revenue_to_fee_multiple: 9.09, roi: null, roi_note: "ROI is not shown." },
