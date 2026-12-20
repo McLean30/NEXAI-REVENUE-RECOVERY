@@ -307,6 +307,18 @@ begin
   execute 'reset role'; perform set_config('request.jwt.claim.sub', '', true);
   perform pg_temp.ck('no contribution without costs', j -> 'contribution_pence' = 'null'::jsonb, j::text);
 
+  -- Revenue by campaign (owner) and refusal for an operator without access.
+  perform set_config('request.jwt.claim.sub', u_owner::text, true);
+  execute 'set local role authenticated';
+  select revenue_pence into v from public.nrr_revenue_by_campaign(c5, '2026-10-01', '2026-10-31') where campaign_id = camp5;
+  execute 'reset role'; perform set_config('request.jwt.claim.sub', '', true);
+  perform pg_temp.ck('revenue by campaign', v = 1000000, v::text);
+  perform set_config('request.jwt.claim.sub', u_op::text, true);
+  execute 'set local role authenticated';
+  begin perform * from public.nrr_revenue_by_campaign(c5, '2026-10-01', '2026-10-31'); ok := false; exception when insufficient_privilege then ok := true; end;
+  execute 'reset role'; perform set_config('request.jwt.claim.sub', '', true);
+  perform pg_temp.ck('revenue by campaign isolated', ok);
+
   -- Client deletion keeps financial records.
   perform set_config('request.jwt.claim.sub', u_owner::text, true);
   execute 'set local role authenticated';

@@ -1,3 +1,4 @@
+import { QUICK_ACTIONS } from "@/lib/atlas/contract";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Bot } from "lucide-react";
@@ -41,6 +42,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/atlas">["searc
       activeId={activeId}
       messages={messages}
       isAdmin={staff.role === "owner" || staff.role === "admin"}
+      suggested={typeof params.ask === "string" && QUICK_ACTIONS.some((q) => q.type === params.ask) ? params.ask : null}
       providerLabel={atlasMakeEnabled() ? "Connected to the Atlas AI scenario." : "Using built-in rules (the Atlas AI scenario isn't connected)."}
     />
   );

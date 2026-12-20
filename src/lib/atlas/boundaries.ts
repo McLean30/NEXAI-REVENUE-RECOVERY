@@ -4,8 +4,8 @@ import "server-only";
  *
  *   POST /api/atlas/customer-intelligence     customers, eligibility, dormancy, service due, top services
  *   POST /api/atlas/campaign-intelligence     campaign counts, reply triage counts
- *   POST /api/atlas/revenue-performance       quotations, recovered revenue, commission (integer pence)
- *   POST /api/atlas/operational-intelligence  SMS phone health, inbox workload
+ *   POST /api/atlas/revenue-performance       quotations, recovered revenue, commission, Revenue Intelligence (integer pence)
+ *   POST /api/atlas/operational-intelligence  SMS phone health, inbox workload, capacity and follow-up queues
  *
  * DISABLED unless NRR_ATLAS_ENDPOINTS_ENABLED=true (returns 404).
  *
@@ -41,8 +41,15 @@ export function pickBoundary(b: Boundary, f: Partial<AtlasFacts>): Record<string
   switch (b) {
     case "customer": return { ...base, customers: f.customers ?? null, top_services: (f.topServices ?? []).slice(0, 8) };
     case "campaign": return { ...base, campaigns: f.campaigns ?? null, replies: f.replies ?? null };
-    case "revenue": return { ...base, quotations: f.quotations ?? null, revenue: f.revenue ?? null };
-    case "operational": return { ...base, sms: f.sms ?? null, replies: f.replies ?? null };
+    case "revenue": return { ...base, quotations: f.quotations ?? null, revenue: f.revenue ?? null, revenue_intelligence: f.intelligence ?? null };
+    case "operational": {
+      const ri = f.intelligence;
+      return {
+        ...base, sms: f.sms ?? null, replies: f.replies ?? null,
+        capacity: ri ? { tomorrow: ri.tomorrow, free_places_next_7_days: ri.freePlacesNext7 } : null,
+        follow_up: ri ? { awaiting_client_updates: ri.awaitingClientUpdates, completed_unpaid: ri.completedUnpaid, attribution_issues: ri.attributionIssues, price_review: ri.priceReview } : null,
+      };
+    }
   }
 }
 

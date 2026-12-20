@@ -16,6 +16,8 @@ import { z } from "zod";
 export const ATLAS_REQUEST_TYPES = [
   "chat", "morning_briefing", "losing_revenue", "dormant_customers", "outstanding_quotations", "fill_diary", "priority_leads",
   "next_campaign", "campaign_performance", "recovered_revenue", "outstanding_commission", "system_health", "cross_selling",
+  "highest_value_quotes", "price_review", "fill_tomorrow", "awaiting_client_updates", "unpaid_completed_jobs", "commission_this_month",
+  "overdue_settlements", "campaigns_by_revenue", "attribution_discrepancies", "explain_month", "top_actions",
 ] as const;
 export type AtlasRequestType = (typeof ATLAS_REQUEST_TYPES)[number];
 
@@ -32,6 +34,17 @@ export const QUICK_ACTIONS: { type: Exclude<AtlasRequestType, "chat">; label: st
   { type: "outstanding_commission", label: "Outstanding commission", prompt: "What commission is outstanding?" },
   { type: "system_health", label: "System health", prompt: "Is everything working?" },
   { type: "cross_selling", label: "Cross-selling", prompt: "What cross-selling opportunities are there?" },
+  { type: "top_actions", label: "Top 5 actions", prompt: "What are the five most important things to do now?" },
+  { type: "explain_month", label: "Explain this month", prompt: "Explain this month's performance." },
+  { type: "highest_value_quotes", label: "Highest-value quotations", prompt: "Which outstanding quotations are worth the most?" },
+  { type: "price_review", label: "Quotations needing a price check", prompt: "Which quotations need a price review?" },
+  { type: "fill_tomorrow", label: "Fill tomorrow", prompt: "How can we fill tomorrow's free appointments?" },
+  { type: "awaiting_client_updates", label: "Awaiting client updates", prompt: "Which handed-over leads are waiting for a client update?" },
+  { type: "unpaid_completed_jobs", label: "Completed but unpaid", prompt: "Which completed jobs haven't been paid?" },
+  { type: "commission_this_month", label: "Commission this month", prompt: "How much commission has been earned this month?" },
+  { type: "overdue_settlements", label: "Overdue settlements", prompt: "Which clients are overdue on settlements?" },
+  { type: "campaigns_by_revenue", label: "Campaigns by confirmed revenue", prompt: "Which campaigns produced the most confirmed revenue?" },
+  { type: "attribution_discrepancies", label: "Attribution discrepancies", prompt: "What attribution discrepancies need resolving?" },
 ];
 
 /** Input contract. IDs are set by the server from the session and the conversation, never by the browser. */
@@ -150,7 +163,7 @@ export type AtlasResponse = z.infer<typeof atlasResponseSchema>;
 /** Action kinds Atlas may only ever suggest for a person to consider. */
 export const ADVISORY_ACTION_KINDS = new Set([
   "review_leads", "review_segment", "draft_campaign", "draft_message", "call_customer", "check_device", "review_quotations",
-  "record_information", "review_revenue", "contact_client", "open_page",
+  "record_information", "review_revenue", "contact_client", "open_page", "review_diary", "review_jobs", "review_reports",
 ]);
 /** Anything that would act on the world — always refused. */
 const FORBIDDEN_PATTERNS = [

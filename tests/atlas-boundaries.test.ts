@@ -39,7 +39,8 @@ describe("Atlas specialist endpoints", () => {
   it("return only the tool's slice, with nulls for unavailable values and pence for money", async () => {
     const res = await handleAtlasBoundary("revenue", post({ client_id: C }), { env: ON, session: op(), facts: async () => facts() });
     const b = await res.json();
-    expect(Object.keys(b).sort()).toEqual(["generated_at", "ok", "quotations", "revenue", "scope", "units"]);
+    expect(Object.keys(b).sort()).toEqual(["generated_at", "ok", "quotations", "revenue", "revenue_intelligence", "scope", "units"]);
+    expect(b.revenue_intelligence).toBeNull();
     expect(b.units).toEqual({ money: "GBP_minor" });
     expect(b.quotations.valueMinor).toBe(330000);
     expect(b.revenue.confirmedMinor).toBeNull();

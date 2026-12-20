@@ -7,6 +7,9 @@
 
 import { moneyFigure, type AtlasRequest, type AtlasResponse, type MoneyFigure } from "./contract";
 import { DORMANT_MONTHS, type AtlasFacts } from "./facts";
+import { formatMoney } from "@/lib/revenue/money";
+
+const gbp = (pence: number | null) => (pence === null ? "an unknown amount" : formatMoney(pence, { whole: true }));
 
 type FullRec = AtlasResponse["recommendations"][number];
 type Rec = Omit<FullRec, "value"> & { value?: FullRec["value"] };
@@ -156,6 +159,77 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     case "cross_selling": {
       summary = f.topServices.length ? `Most common previous services for ${who}.` : "No service history to base cross-selling on.";
       for (const s of f.topServices.slice(0, 3)) opps.push({ title: `Customers who had ${s.label}`, description: "Consider a related service for this group.", priority: "medium", confidence: "low", customer_count: s.count, value: null, evidence: [`${plural(s.count, "customer")} with this previous service`] });
+      break;
+    }
+    case "highest_value_quotes":
+    case "price_review":
+    case "fill_tomorrow":
+    case "awaiting_client_updates":
+    case "unpaid_completed_jobs":
+    case "commission_this_month":
+    case "overdue_settlements":
+    case "campaigns_by_revenue":
+    case "attribution_discrepancies":
+    case "explain_month":
+    case "top_actions": {
+      const ri = f.intelligence;
+      if (!ri) {
+        summary = "Revenue Intelligence isn't set up in this database yet, so I can't answer that from records.";
+        warnings.push("Revenue Intelligence figures are unavailable.");
+        break;
+      }
+      evidence.push(`Confirmed revenue this month: ${gbp(ri.revenueThisMonthMinor)} (last month ${gbp(ri.revenueLastMonthMinor)}). Outstanding quotations are not revenue.`);
+      const t = req.request_type;
+      if (t === "highest_value_quotes") {
+        summary = ri.topQuotations.length ? `The highest-value outstanding quotations for ${who}.` : `No outstanding quotations for ${who}.`;
+        for (const q of ri.topQuotations) opps.push({ title: `Quotation ${q.reference}`, description: `${q.valueMinor === null ? "Value unknown" : gbp(q.valueMinor)}${q.score !== null ? `, score ${q.score}/100 (priority, not probability)` : ""}${q.expired ? " — the price has expired and must be reviewed before it's mentioned" : ""}.`, priority: q.expired ? "medium" : "high", confidence: "high", customer_count: null, value: moneyFigure("outstanding_quotation_value", q.valueMinor), evidence: [`Stage: ${q.stage.replace(/_/g, " ")}`] });
+        if (ri.topQuotations.length) actions.push({ label: "Review outstanding quotations", kind: "review_quotations", requires_human_review: true });
+      } else if (t === "price_review") {
+        summary = `${plural(ri.priceReview, "quotation")} need a price review before anyone mentions the price.`;
+        if (ri.priceReview > 0) { recs.push({ title: "Review expired or changed prices", detail: "Check each price with the client and record the decision. An expired price is never presented as still valid.", priority: "high", confidence: "high", evidence: [], requires_human_review: true }); actions.push({ label: "Open quotations needing a price check", kind: "review_quotations", requires_human_review: true }); }
+      } else if (t === "fill_tomorrow") {
+        summary = ri.tomorrow.freePlaces > 0 ? `${plural(ri.tomorrow.freePlaces, "free place")} tomorrow across ${plural(ri.tomorrow.slots, "slot")}${ri.tomorrow.services.length ? ` (${ri.tomorrow.services.join(", ")})` : ""}.` : "No free places recorded for tomorrow.";
+        if (ri.tomorrow.freePlaces > 0) {
+          recs.push({ title: "Use the matching shortlist", detail: "Open each slot, review the suggested customers and queue a small group. Groups are capped at the free places, and a person confirms every booking.", priority: "high", confidence: "high", evidence: [`${n(ri.freePlacesNext7)} free places in the next 7 days`], requires_human_review: true });
+          actions.push({ label: "Open Fill My Diary", kind: "review_diary", requires_human_review: true });
+        }
+      } else if (t === "awaiting_client_updates") {
+        summary = `${plural(ri.awaitingClientUpdates, "handed-over lead")} are waiting for, or overdue, a client update.`;
+        if (ri.awaitingClientUpdates > 0) { recs.push({ title: "Ask the client how each lead went", detail: "Record the outcome so revenue can be confirmed and follow-ups stop where they should.", priority: "medium", confidence: "high", evidence: [], requires_human_review: true }); actions.push({ label: "Contact the client about outcomes", kind: "contact_client", requires_human_review: true }); }
+      } else if (t === "unpaid_completed_jobs") {
+        summary = `${plural(ri.completedUnpaid, "completed job")} don't have full payment confirmed.`;
+        if (ri.completedUnpaid > 0) { recs.push({ title: "Confirm payment with the client", detail: "Ask for payment evidence; an owner or admin verifies it before it counts as revenue.", priority: "medium", confidence: "high", evidence: [], requires_human_review: true }); actions.push({ label: "Review jobs awaiting payment", kind: "review_jobs", requires_human_review: true }); }
+      } else if (t === "commission_this_month") {
+        summary = ri.commissionThisMonthMinor === null ? "Commission figures are visible to owners and admins only." : `Commission earned this month: ${gbp(ri.commissionThisMonthMinor)}, plus running charges of ${gbp(ri.runningChargesThisMonthMinor)}. Total outstanding: ${gbp(ri.commissionOutstandingMinor)}.`;
+        if (ri.commissionThisMonthMinor !== null) actions.push({ label: "Review the commission statement", kind: "review_revenue", requires_human_review: true });
+      } else if (t === "overdue_settlements") {
+        summary = ri.overdueSettlements === null ? "Settlements are visible to owners and admins only." : ri.overdueSettlements.clients ? `${plural(ri.overdueSettlements.clients, "client")} overdue, ${gbp(ri.overdueSettlements.overdueMinor)} in total.` : "No settlements are overdue.";
+        if (ri.overdueSettlements?.clients) { recs.push({ title: "Chase overdue settlements", detail: "Contact each client about the overdue balance. Atlas doesn't create invoices or record receipts.", priority: "high", confidence: "high", evidence: [], requires_human_review: true }); actions.push({ label: "Open the settlement queue", kind: "review_revenue", requires_human_review: true }); }
+      } else if (t === "campaigns_by_revenue") {
+        summary = ri.campaignsByRevenue.length ? `Campaigns ranked by confirmed revenue this month for ${who}.` : "No confirmed revenue is linked to a campaign this month.";
+        for (const c of ri.campaignsByRevenue) evidence.push(`${c.name} (${c.channel}): ${gbp(c.revenueMinor)} from ${plural(c.payingJobs, "paying job")}.`);
+      } else if (t === "attribution_discrepancies") {
+        summary = `${plural(ri.attributionIssues, "attribution or payment discrepancy", "attribution or payment discrepancies")} to resolve.`;
+        if (ri.attributionIssues > 0) { recs.push({ title: "Resolve discrepancies before approving reports", detail: "Review each job's link to NRR activity and any possible duplicate payments.", priority: "high", confidence: "high", evidence: [], requires_human_review: true }); actions.push({ label: "Open the attribution review", kind: "review_jobs", requires_human_review: true }); }
+      } else if (t === "explain_month") {
+        const diff = ri.revenueThisMonthMinor - ri.revenueLastMonthMinor;
+        summary = `So far this month ${who} has ${gbp(ri.revenueThisMonthMinor)} of confirmed recovered revenue, ${diff === 0 ? "the same as" : diff > 0 ? `${gbp(diff)} more than` : `${gbp(-diff)} less than`} last month in total.`;
+        analysis = `Jobs completed: ${n(ri.jobsCompletedThisMonth)} this month (${n(ri.jobsCompletedLastMonth)} last month). Revenue counts only verified, attributed payments, so it can lag behind completed work while payment is confirmed (${plural(ri.completedUnpaid, "job")} awaiting payment).`;
+        if (ri.campaignsByRevenue[0]) evidence.push(`Top campaign: ${ri.campaignsByRevenue[0].name} with ${gbp(ri.campaignsByRevenue[0].revenueMinor)}.`);
+      } else {
+        summary = `The most important things to do now for ${who}, from the records.`;
+        urgentFirst();
+        const cands: Rec[] = [];
+        if (ri.attributionIssues > 0) cands.push({ title: "Resolve attribution discrepancies", detail: `${plural(ri.attributionIssues, "item")} could cause revenue to be missed or counted twice.`, priority: "high", confidence: "high", evidence: [], requires_human_review: true });
+        if (ri.overdueSettlements?.clients) cands.push({ title: "Chase overdue settlements", detail: `${gbp(ri.overdueSettlements.overdueMinor)} overdue.`, priority: "high", confidence: "high", evidence: [], requires_human_review: true });
+        if (ri.tomorrow.freePlaces > 0) cands.push({ title: "Fill tomorrow's free places", detail: `${plural(ri.tomorrow.freePlaces, "place")} free tomorrow.`, priority: "high", confidence: "high", evidence: [], requires_human_review: true });
+        if (ri.priceReview > 0) cands.push({ title: "Review quotation prices", detail: `${plural(ri.priceReview, "quotation")} need a price check.`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true });
+        if (ri.completedUnpaid > 0) cands.push({ title: "Confirm payment for completed jobs", detail: `${plural(ri.completedUnpaid, "job")} awaiting payment.`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true });
+        if (ri.awaitingClientUpdates > 0) cands.push({ title: "Get client updates on handed-over leads", detail: `${plural(ri.awaitingClientUpdates, "lead")} waiting.`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true });
+        if (ri.eligibleQuotations > 0) cands.push({ title: "Prepare a quotation recovery campaign", detail: `${plural(ri.eligibleQuotations, "eligible quotation")}. Drafts need approval before anything is sent.`, priority: "medium", confidence: "medium", evidence: [], requires_human_review: true });
+        recs.push(...cands.slice(0, Math.max(0, 5 - recs.length)));
+        if (recs.length === 0) analysis = "Nothing needs attention in the records available.";
+      }
       break;
     }
     default: {

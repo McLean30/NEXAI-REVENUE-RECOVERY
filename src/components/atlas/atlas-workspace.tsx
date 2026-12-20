@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { AtlasAnswer } from "./atlas-answer";
 
 export function AtlasWorkspace({
-  clients, conversations, activeId, messages, isAdmin, providerLabel,
+  clients, conversations, activeId, messages, isAdmin, providerLabel, suggested = null,
 }: {
   clients: { id: string; businessName: string }[];
   conversations: AtlasConversationSummary[];
@@ -25,6 +25,8 @@ export function AtlasWorkspace({
   messages: AtlasMessageView[];
   isAdmin: boolean;
   providerLabel: string;
+  /** A quick action suggested by the page that linked here; shown first and highlighted (never run automatically). */
+  suggested?: string | null;
 }) {
   const id = useId();
   const router = useRouter();
@@ -116,10 +118,12 @@ export function AtlasWorkspace({
           <CardBody className="space-y-3">
             <p className="text-xs font-semibold tracking-wide text-muted uppercase">Quick actions</p>
             <div className="flex flex-wrap gap-2">
-              {QUICK_ACTIONS.map((q) => (
+              {[...QUICK_ACTIONS].sort((a, b) => Number(b.type === suggested) - Number(a.type === suggested)).map((q) => (
                 <button key={q.type} type="button" disabled={pending !== null || !scope}
                   onClick={() => ask(q.prompt, q.type)}
-                  className="rounded-full border border-line bg-white px-3 py-1.5 text-sm font-medium text-navy transition-colors hover:border-brand/50 hover:bg-brand-50 disabled:opacity-50">
+                  className={q.type === suggested
+                    ? "rounded-full border border-brand bg-brand px-3 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-brand-600 disabled:opacity-50"
+                    : "rounded-full border border-line bg-white px-3 py-1.5 text-sm font-medium text-navy transition-colors hover:border-brand/50 hover:bg-brand-50 disabled:opacity-50"}>
                   {q.label}
                 </button>
               ))}

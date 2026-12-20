@@ -397,6 +397,26 @@ begin
 end;
 $$;
 
+
+/** Confirmed revenue by campaign (email or SMS) for a period; used by Atlas and reports. */
+create function public.nrr_revenue_by_campaign(p_client_id uuid, p_from date, p_to date)
+returns table (campaign_id uuid, campaign_name text, channel text, revenue_pence bigint, paying_jobs bigint)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if p_client_id is not null and not nrr_private.can_view_client(p_client_id) then raise exception 'Not permitted for this client' using errcode = '42501'; end if;
+  return query
+  select coalesce(j.campaign_id, j.sms_campaign_id), coalesce(c.name, sc.name, 'No campaign'), case when j.campaign_id is not null then 'email' when j.sms_campaign_id is not null then 'sms' else 'none' end,
+    sum(p.amount_pence)::bigint, count(distinct j.id) filter (where p.amount_pence > 0)
+  from public.nrr_payments p join public.nrr_jobs j on j.id = p.job_id
+  left join public.nrr_campaigns c on c.id = j.campaign_id left join public.nrr_sms_campaigns sc on sc.id = j.sms_campaign_id
+  where nrr_private.can_view_client(p.client_id) and (p_client_id is null or p.client_id = p_client_id)
+    and p.received_on between p_from and p_to and nrr_private.payment_recognised(p.id)
+  group by 1, 2, 3
+  order by 4 desc
+  limit 50;
+end;
+$$;
+
 -- -----------------------------------------------------------------------------
 -- Client deletion keeps financial history
 -- -----------------------------------------------------------------------------
@@ -460,7 +480,7 @@ revoke all on function nrr_private.can_report_on(uuid), nrr_private.period_metri
   nrr_private.guard_report() from public, anon, authenticated;
 revoke all on function public.nrr_build_report_snapshot(uuid, date, date, boolean), public.nrr_generate_report(uuid, text, date, date),
   public.nrr_report_approve(uuid, text), public.nrr_report_record_distribution(uuid, text), public.nrr_report_set_pdf_hash(uuid, text),
-  public.nrr_prepare_monthly_reports(date), public.nrr_revenue_overview(uuid, date, date, text, text, uuid) from public, anon;
+  public.nrr_prepare_monthly_reports(date), public.nrr_revenue_overview(uuid, date, date, text, text, uuid), public.nrr_revenue_by_campaign(uuid, date, date) from public, anon;
 grant execute on function public.nrr_build_report_snapshot(uuid, date, date, boolean), public.nrr_generate_report(uuid, text, date, date),
   public.nrr_report_approve(uuid, text), public.nrr_report_record_distribution(uuid, text), public.nrr_report_set_pdf_hash(uuid, text),
-  public.nrr_prepare_monthly_reports(date), public.nrr_revenue_overview(uuid, date, date, text, text, uuid) to authenticated;
+  public.nrr_prepare_monthly_reports(date), public.nrr_revenue_overview(uuid, date, date, text, text, uuid), public.nrr_revenue_by_campaign(uuid, date, date) to authenticated;

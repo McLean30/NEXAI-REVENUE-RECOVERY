@@ -157,9 +157,9 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
               <h2 className="text-[15px] font-semibold text-navy">Ask Atlas</h2>
               <p className="mt-0.5 text-sm text-muted">Atlas reads these same figures and suggests what to do next. It is advisory: it can&apos;t send messages, approve anything, confirm bookings or change financial records.</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <Link className="rounded-full border border-line px-3 py-1.5 text-sm font-semibold text-navy hover:bg-ice" href="/atlas">Top 5 actions</Link>
-                <Link className="rounded-full border border-line px-3 py-1.5 text-sm font-semibold text-navy hover:bg-ice" href="/atlas">Explain this month</Link>
-                <Link className="rounded-full border border-line px-3 py-1.5 text-sm font-semibold text-navy hover:bg-ice" href="/atlas">Highest-value quotations</Link>
+                <Link className="rounded-full border border-line px-3 py-1.5 text-sm font-semibold text-navy hover:bg-ice" href="/atlas?ask=top_actions">Top 5 actions</Link>
+                <Link className="rounded-full border border-line px-3 py-1.5 text-sm font-semibold text-navy hover:bg-ice" href="/atlas?ask=explain_month">Explain this month</Link>
+                <Link className="rounded-full border border-line px-3 py-1.5 text-sm font-semibold text-navy hover:bg-ice" href="/atlas?ask=highest_value_quotes">Highest-value quotations</Link>
               </div>
             </div>
           </CardBody>

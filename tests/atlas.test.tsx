@@ -34,6 +34,8 @@ describe("Atlas contract", () => {
     expect(QUICK_ACTIONS.map((q) => q.type)).toEqual([
       "morning_briefing", "losing_revenue", "dormant_customers", "outstanding_quotations", "fill_diary", "priority_leads",
       "next_campaign", "campaign_performance", "recovered_revenue", "outstanding_commission", "system_health", "cross_selling",
+      "top_actions", "explain_month", "highest_value_quotes", "price_review", "fill_tomorrow", "awaiting_client_updates",
+      "unpaid_completed_jobs", "commission_this_month", "overdue_settlements", "campaigns_by_revenue", "attribution_discrepancies",
     ]);
   });
 

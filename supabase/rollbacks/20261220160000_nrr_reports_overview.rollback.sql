@@ -32,4 +32,5 @@ drop function if exists public.nrr_report_approve(uuid,text) cascade;
 drop function if exists public.nrr_report_record_distribution(uuid,text) cascade;
 drop function if exists public.nrr_report_set_pdf_hash(uuid,text) cascade;
 drop function if exists public.nrr_revenue_overview(uuid,date,date,text,text,uuid) cascade;
+drop function if exists public.nrr_revenue_by_campaign(uuid,date,date) cascade;
 commit;

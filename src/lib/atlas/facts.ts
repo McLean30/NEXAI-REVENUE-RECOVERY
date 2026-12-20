@@ -4,6 +4,8 @@
  * Security limits them to clients that user can see. Unknown = null.
  */
 
+import { addDays, londonIsoDate, monthBounds } from "@/lib/revenue/dates";
+
 export interface AtlasFacts {
   scope: { clientId: string | null; clientName: string | null; clientCount: number };
   generatedAt: string;
@@ -33,6 +35,33 @@ export interface AtlasFacts {
   } | null;
   sms: { devices: number; criticalOrOffline: boolean | null; lastHeartbeatAt: string | null } | null;
   topServices: { label: string; count: number }[];
+  /** Revenue Intelligence (Stage 4). Absent/null when those tables aren't in this database. Aggregates only. */
+  intelligence?: IntelligenceFacts | null;
+}
+
+export interface IntelligenceFacts {
+  month: { from: string; to: string; previousFrom: string; previousTo: string };
+  /** Confirmed (verified, attributed) revenue — never includes outstanding quotations. */
+  revenueThisMonthMinor: number;
+  revenueLastMonthMinor: number;
+  /** Owner/admin only; null for other roles. */
+  commissionThisMonthMinor: number | null;
+  commissionOutstandingMinor: number | null;
+  runningChargesThisMonthMinor: number | null;
+  /** Quotation references only (no customer details), highest value first. */
+  topQuotations: { reference: string; valueMinor: number | null; score: number | null; stage: string; expired: boolean }[];
+  priceReview: number;
+  eligibleQuotations: number;
+  tomorrow: { date: string; slots: number; freePlaces: number; services: string[] };
+  freePlacesNext7: number;
+  awaitingClientUpdates: number;
+  completedUnpaid: number;
+  attributionIssues: number;
+  /** Owner/admin only; null otherwise. */
+  overdueSettlements: { clients: number; overdueMinor: number } | null;
+  campaignsByRevenue: { name: string; channel: string; revenueMinor: number; payingJobs: number }[];
+  jobsCompletedThisMonth: number;
+  jobsCompletedLastMonth: number;
 }
 
 export const DORMANT_MONTHS = 18;
@@ -149,11 +178,64 @@ export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, no
     topServices.push(...[...m.entries()].map(([label, n]) => ({ label, count: n })).sort((a, b) => b.count - a.count).slice(0, 8));
   }
 
+  const intelligence = await gatherIntelligence(supabase, clientId, now).catch(() => null);
+
   return {
     scope: { clientId, clientName: clientId ? (clients?.[0]?.business_name ?? null) : null, clientCount: clients?.length ?? 0 },
     generatedAt: now.toISOString(),
     customers, quotations, replies,
     campaigns: { emailDrafts, smsCampaigns },
     revenue, sms, topServices,
+    intelligence,
+  };
+}
+
+/** Revenue Intelligence facts, all calculated by database functions (London business dates). */
+export async function gatherIntelligence(supabase: Sb, clientId: string | null, now = new Date()): Promise<IntelligenceFacts | null> {
+  const today = londonIsoDate(now);
+  const month = monthBounds(today);
+  const prev = monthBounds(addDays(month.from, -1));
+  const tomorrow = addDays(today, 1);
+  const ov = (from: string, to: string) => supabase.rpc("nrr_revenue_overview", { p_client_id: clientId, p_from: from, p_to: to, p_channel: null, p_service: null, p_campaign: null });
+  const [cur, last] = await Promise.all([ov(month.from, month.to), ov(prev.from, prev.to)]);
+  if (cur.error || !cur.data) return null;
+  const o = cur.data as Record<string, number | null>;
+  const l = (last.data ?? {}) as Record<string, number | null>;
+  const scoped = (q: Sb) => (clientId ? q.eq("client_id", clientId) : q);
+
+  const [top, slotsTomorrow, slots7, byCampaign, settlements] = await Promise.all([
+    scoped(supabase.from("nrr_quotations").select("reference, amount_pence, revised_amount_pence, score, recovery_stage, expires_on").eq("status", "outstanding")
+      .not("recovery_stage", "in", "(accepted,job_booked,completed,paid,lost,declined,suppressed)").order("amount_pence", { ascending: false, nullsFirst: false }).limit(5)),
+    scoped(supabase.from("nrr_capacity_slots").select("service_category, slots_total, nrr_capacity_claims(status)").eq("slot_date", tomorrow).eq("status", "open")),
+    scoped(supabase.from("nrr_capacity_slots").select("slots_total, nrr_capacity_claims(status)").gte("slot_date", today).lte("slot_date", addDays(today, 7)).eq("status", "open")),
+    supabase.rpc("nrr_revenue_by_campaign", { p_client_id: clientId, p_from: month.from, p_to: month.to }),
+    supabase.rpc("nrr_settlement_queue"),
+  ]);
+  const free = (rows: { slots_total: number; nrr_capacity_claims: { status: string }[] | null }[]) =>
+    rows.reduce((n, r) => n + Math.max(0, r.slots_total - (r.nrr_capacity_claims ?? []).filter((c) => c.status === "held" || c.status === "confirmed").length), 0);
+  const tRows = (slotsTomorrow.data ?? []) as { service_category: string; slots_total: number; nrr_capacity_claims: { status: string }[] | null }[];
+  const settle = settlements.error ? null : ((settlements.data ?? []) as { client_id: string; overdue: boolean; overdue_pence: number }[]).filter((r) => !clientId || r.client_id === clientId);
+  const num = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
+  return {
+    month: { from: month.from, to: month.to, previousFrom: prev.from, previousTo: prev.to },
+    revenueThisMonthMinor: num(o.recovered_revenue_pence),
+    revenueLastMonthMinor: num(l.recovered_revenue_pence),
+    commissionThisMonthMinor: o.commission_earned_pence === null || o.commission_earned_pence === undefined ? null : Number(o.commission_earned_pence),
+    commissionOutstandingMinor: o.commission_outstanding_pence === null || o.commission_outstanding_pence === undefined ? null : Number(o.commission_outstanding_pence),
+    runningChargesThisMonthMinor: o.running_charges_pence === null || o.running_charges_pence === undefined ? null : Number(o.running_charges_pence),
+    topQuotations: ((top.data ?? []) as { reference: string; amount_pence: number | null; revised_amount_pence: number | null; score: number | null; recovery_stage: string; expires_on: string | null }[]).map((q) => ({
+      reference: q.reference, valueMinor: q.revised_amount_pence ?? q.amount_pence ?? null, score: q.score, stage: q.recovery_stage, expired: !!q.expires_on && q.expires_on < today,
+    })),
+    priceReview: num(o.awaiting_price_review),
+    eligibleQuotations: num(o.eligible_opportunities),
+    tomorrow: { date: tomorrow, slots: tRows.length, freePlaces: free(tRows), services: [...new Set(tRows.map((r) => r.service_category))].slice(0, 5) },
+    freePlacesNext7: free((slots7.data ?? []) as { slots_total: number; nrr_capacity_claims: { status: string }[] | null }[]),
+    awaitingClientUpdates: num(o.outcomes_overdue),
+    completedUnpaid: num(o.jobs_awaiting_payment),
+    attributionIssues: num(o.discrepancies),
+    overdueSettlements: settle === null ? null : { clients: settle.filter((r) => r.overdue).length, overdueMinor: settle.reduce((n, r) => n + Number(r.overdue_pence), 0) },
+    campaignsByRevenue: byCampaign.error ? [] : ((byCampaign.data ?? []) as { campaign_name: string; channel: string; revenue_pence: number; paying_jobs: number }[]).slice(0, 5).map((c) => ({ name: c.campaign_name, channel: c.channel, revenueMinor: Number(c.revenue_pence), payingJobs: Number(c.paying_jobs) })),
+    jobsCompletedThisMonth: num(o.jobs_completed),
+    jobsCompletedLastMonth: num(l.jobs_completed),
   };
 }
