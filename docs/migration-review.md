@@ -56,7 +56,7 @@
   - Linked recovery campaigns move their quotations to *contacted*.
   - Replies still stop follow-ups and suppress on opt-out.
   - A genuine reply links to its quotation; a handover creates the client-outcome record.
-  - Simulated SMS batches never mark anything contacted.
+  - Simulated SMS batches never mark anything contacted (the trigger skips simulation batches; by code review, not a dedicated test).
 - **Existing customer import:** unchanged functions. The multichannel and phase suites pass, including import with mobiles and suppressions.
 - **Archiving and deletion:**
   - Archived clients stay readable and are skipped by monthly report preparation.
