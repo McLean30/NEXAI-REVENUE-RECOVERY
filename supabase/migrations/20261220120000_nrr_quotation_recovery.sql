@@ -598,7 +598,7 @@ begin
   perform nrr_private.audit(p_client_id, 'quotation_import', imp::text, 'quotations_imported',
     format('Quotations imported: %s new, %s updated, %s skipped, %s invalid.', n_created, n_updated, n_skipped, n_invalid), '{}');
   return jsonb_build_object('import_id', imp, 'created', n_created, 'updated', n_updated, 'skipped', n_skipped, 'invalid', n_invalid,
-    'unmatched', n_unmatched, 'ambiguous', n_ambiguous, 'v_results', v_results);
+    'unmatched', n_unmatched, 'ambiguous', n_ambiguous, 'results', v_results);
 end;
 $$;
 
