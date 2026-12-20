@@ -72,8 +72,8 @@ export interface KpiProps {
 export function Kpi({ label, value, note, href, tone = "default", trend }: KpiProps) {
   const body = (
     <div className="flex h-full flex-col gap-1">
-      <span className="text-xs font-semibold uppercase tracking-wide text-muted">{label}</span>
-      <span className={cn("text-2xl font-semibold tabular-nums", tone === "warn" ? "text-[#b45309]" : tone === "good" ? "text-teal-700" : tone === "muted" ? "text-muted" : "text-navy")}>
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted sm:text-xs">{label}</span>
+      <span className={cn("text-xl font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-2xl", tone === "warn" ? "text-[#b45309]" : tone === "good" ? "text-teal-700" : tone === "muted" ? "text-muted" : "text-navy")}>
         {value}
       </span>
       {trend && trend.direction !== "none" && (
@@ -85,7 +85,7 @@ export function Kpi({ label, value, note, href, tone = "default", trend }: KpiPr
       {note && <span className="text-xs text-muted">{note}</span>}
     </div>
   );
-  const cls = "rounded-2xl border border-line bg-surface p-4 shadow-card";
+  const cls = "min-w-0 rounded-2xl border border-line bg-surface p-3 shadow-card sm:p-4";
   return href ? (
     <Link href={href} className={cn(cls, "transition-colors hover:border-brand/40 hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand")}>{body}</Link>
   ) : (
@@ -94,7 +94,7 @@ export function Kpi({ label, value, note, href, tone = "default", trend }: KpiPr
 }
 
 export function KpiGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">{children}</div>;
+  return <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{children}</div>;
 }
 
 /** Horizontal bars (accessible: each bar is a labelled row with its value). */
@@ -129,9 +129,14 @@ export function ColumnChart({ series, format, label }: { series: { label: string
   const gap = 6;
   const bw = series.length ? (w - gap * (series.length - 1)) / series.length : 0;
   const allZero = series.every((s) => s.value === 0);
+  const shown = series.filter((s) => s.value !== 0);
   return (
     <figure>
-      <svg viewBox={`0 0 ${w} ${h + 24}`} role="img" aria-label={label} className="h-auto w-full">
+      {/* Phones: a readable list instead of a chart whose labels would be too small. */}
+      <div className="sm:hidden">
+        <BarList items={shown.map((s) => ({ label: s.label, value: s.value }))} format={format} empty="No confirmed revenue in these months." />
+      </div>
+      <svg className="hidden h-auto w-full sm:block" viewBox={`0 0 ${w} ${h + 24}`} role="img" aria-label={label}>
         <line x1={0} x2={w} y1={h} y2={h} stroke="currentColor" className="text-line" />
         {series.map((s, i) => {
           const bh = allZero ? 0 : Math.max(s.value > 0 ? 2 : 0, (s.value / max) * (h - 16));

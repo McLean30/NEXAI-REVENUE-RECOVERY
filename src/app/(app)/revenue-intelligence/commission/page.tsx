@@ -93,7 +93,16 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
               <Kpi label="Closing balance (total due)" value={formatMoney(st.closing_balance_pence)} tone={st.closing_balance_pence > 0 ? "warn" : "good"} />
               <Kpi label="Invoiced (memo)" value={formatMoney(st.invoiced_memo_pence)} note="Recorded for reference; doesn't change the balance" />
             </KpiGrid>
-            <div className="mt-5 overflow-x-auto rounded-2xl border border-line">
+            <ul className="mt-5 divide-y divide-line rounded-2xl border border-line md:hidden">
+              {st.entries.length === 0 ? <li className="px-3 py-4 text-center text-sm text-muted">No ledger entries in this period.</li> : st.entries.map((e) => (
+                <li key={e.id} className="px-3 py-2.5 text-sm">
+                  <div className="flex items-baseline justify-between gap-2"><span className="font-semibold text-navy">{COMMISSION_KIND_LABELS[e.kind] ?? e.kind}</span><span className="tabular-nums font-semibold">{formatMoney(e.amount_pence)}</span></div>
+                  <div className="text-xs text-muted">{formatBusinessDate(e.effective_on)}{e.bps !== null ? ` · ${formatBps(e.bps)} of ${formatMoney(e.base_pence)}` : ""}{e.due_on ? ` · due ${formatBusinessDate(e.due_on)}` : ""}</div>
+                  {(e.reference || e.note) && <div className="text-xs text-muted">{[e.reference, e.note].filter(Boolean).join(" — ")}</div>}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-5 hidden overflow-x-auto rounded-2xl border border-line md:block">
               <table className="w-full min-w-[44rem] text-sm">
                 <thead className="bg-canvas text-left text-xs uppercase tracking-wide text-muted"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Entry</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2">Rate</th><th className="px-3 py-2 text-right">On revenue</th><th className="px-3 py-2">Due</th><th className="px-3 py-2">Reference / note</th></tr></thead>
                 <tbody className="divide-y divide-line">
@@ -114,7 +123,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
             <p className="mt-2 text-xs text-muted">Commission is worked out per payment: verified amount, less verified refunds and corrections, × the agreed rate, rounded to the nearest penny. Changes add new entries; earlier periods are never rewritten.</p>
           </Section>
 
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2 print:hidden">
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2 print:hidden">
             <Section title="Record a receipt, credit or correction"><SettlementForm clientId={clientId} today={today} /></Section>
             <Section title="Agreement versions" description={current ? `In force today: version ${current.version}, ${formatBps(current.commissionBps)}.` : "No agreement in force today: commission can't be calculated."}>
               {agreements.length === 0 ? <p className="text-sm text-muted">No agreements yet.</p> : (

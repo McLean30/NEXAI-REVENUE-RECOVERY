@@ -111,7 +111,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
         </KpiGrid>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-3">
         <Section title="Confirmed revenue by month" description="The 12 months to the end of the selected period." className="xl:col-span-2">
           <ColumnChart
             label="Confirmed recovered revenue by month"
@@ -137,7 +137,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
         </Section>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <Section title="Revenue by source">
           <BarList items={Object.entries(o.by_source).map(([k, v]) => ({ label: SOURCE_LABELS[k] ?? k, value: v }))} format={(v) => formatMoney(v, { whole: true })} />
         </Section>

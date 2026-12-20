@@ -54,7 +54,7 @@ begin
   comm as (select e.* from public.nrr_commission_entries e where (p_client is null or e.client_id = p_client) and e.effective_on between p_from and p_to)
   select jsonb_build_object(
     'customers_contacted', (select count(distinct contact_id) from sms),
-    'emails_submitted', (select sum(recipient_count) from emails),
+    'emails_submitted', (select case when bool_or(recipient_count is null) then null else coalesce(sum(recipient_count), 0) end from emails),
     'email_campaigns_sent', (select count(*) from emails),
     'sms_submitted', (select count(*) from sms where status not in ('rejected', 'failed', 'queued')),
     'sms_delivered', (select count(*) from sms where status = 'delivered'),

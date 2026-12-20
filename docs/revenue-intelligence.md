@@ -67,6 +67,7 @@ The migrations run in this order, after the five earlier unapplied multichannel 
 | `20261220140000_nrr_jobs_payments.sql` | `…140000_nrr_jobs_payments.rollback.sql` |
 | `20261220150000_nrr_commission.sql` | `…150000_nrr_commission.rollback.sql` |
 | `20261220160000_nrr_reports_overview.sql` | `…160000_nrr_reports_overview.rollback.sql` |
+| `20261220170000_nrr_review_fixes.sql` | `…170000_nrr_review_fixes.rollback.sql` |
 
 Roll back in reverse order. The rollbacks drop the new tables, so **export payments and commission entries first** if any real data exists. The quotation rollback maps `declined` back to `lost` and `unknown` back to `outstanding`. Rollback E restores `nrr_delete_client` and the notification type check.
 
@@ -140,7 +141,7 @@ The new suite is `scripts/db/nrr-revenue-intelligence-test.sql`.
 
 ### Reports
 - `nrr_build_report_snapshot` computes every metric for whole London days. The previous period is the previous whole months, or the same number of days before.
-- Rates carry their numerator and denominator, and are `null` ("Unavailable") when the denominator is 0.
+- Rates (text reply, email reply, interest, text delivery, leads that became paid work) carry their numerator and denominator; each numerator is a subset of its denominator, and are `null` ("Unavailable") when the denominator is 0.
 - Replies: automatic replies, bounces and out-of-office messages are never captured (`isAutomatedMessage` in `src/lib/inbound/minimise.ts`), and archived replies are excluded. Opens are never counted as interest.
 - Client snapshots contain no operating costs, margins, discrepancies or other clients' data.
 - **Workflow:**
@@ -181,8 +182,8 @@ select cron.schedule('nrr-monthly-reports', '15 6 3 * *', $$select public.nrr_pr
 - **Personalisation:** recovery campaign drafts use the existing personalisation (first name). A per-recipient quotation reference in SMS isn't supported yet.
 - **Email delivery** isn't measured: delivery confirmations aren't recorded, so it is not shown rather than estimated.
 - **Client update links:** only the database side exists. A public page and the sending of links are not built.
-- **Legacy revenue:** the existing Revenue & Commissions page (`nrr_revenue_entries`) is unchanged and separate. Revenue Intelligence uses the new payment and commission ledgers. Don't add the two together.
-- **Browser checks** ran in demo mode, which shows the "not available in demo mode" state, because a local Supabase API isn't available here. The workspaces with data were verified through typecheck, unit tests and the SQL suites.
+- **Legacy revenue:** the old Revenue & Commissions page becomes read-only "Revenue history" once these migrations are applied. See [revenue-consolidation.md](revenue-consolidation.md).
+- **Browser checks** run against the populated local demo (`scripts/local-demo`), with fictional Glasgow data.
 
 ## Steps before Production
 

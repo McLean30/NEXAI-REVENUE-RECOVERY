@@ -69,7 +69,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
     <div className="space-y-6">
       <KpiGrid>
         <Kpi label="Outstanding value" value={formatMoney(report.outstanding_value_pence ?? null, { whole: true, unknown: "No values recorded" })} note={`${report.outstanding_count ?? 0} outstanding — not revenue`} />
-        <Kpi label="Eligible for recovery" value={String(report.eligible_count ?? 0)} note={formatMoney(report.eligible_value_pence ?? null, { whole: true, unknown: "Value unknown" })} href={href({ stage: "eligible", page: null })} />
+        <Kpi label="Eligible for recovery" value={String(report.eligible_count ?? 0)} note={(report.eligible_count ?? 0) === 0 ? "None at the moment" : formatMoney(report.eligible_value_pence ?? null, { whole: true, unknown: "Value not recorded" })} href={href({ stage: "eligible", page: null })} />
         <Kpi label="Need a price check" value={String(report.price_review_count ?? 0)} tone={(report.price_review_count ?? 0) > 0 ? "warn" : "default"} href={href({ stage: "price_review_required", page: null })} />
         <Kpi label="Recovered (accepted)" value={String(report.accepted_count ?? 0)} note="Accepted after follow-up" href={href({ stage: "accepted", page: null })} tone="good" />
       </KpiGrid>

@@ -91,10 +91,10 @@ export function JobActions({ job, canEdit, isAdmin }: { job: { id: string; stage
         <section className="space-y-2">
           <h3 className="text-sm font-semibold text-navy">Attribution review</h3>
           <p className="text-xs text-muted">Currently: {ATTRIBUTION_LABELS[job.attributionStatus]}. Only attributed jobs count towards recovered revenue and commission.{!job.hasLink && " Link the job to an NRR lead, campaign, quotation or appointment before attributing it."}</p>
-          <div className="grid gap-2 sm:grid-cols-[12rem_1fr_auto]">
+          <div className="grid gap-2">
             <Select aria-label="Decision" value={attr} onChange={(e) => setAttr(e.target.value as typeof attr)}><option value="attributed">Attributed to NRR</option><option value="not_attributed">Not from NRR</option><option value="disputed">Disputed</option><option value="unreviewed">Back to unreviewed</option></Select>
             <Input aria-label="Evidence" placeholder="Evidence for the decision" value={evidence} onChange={(e) => setEvidence(e.target.value)} />
-            <Button size="sm" variant="secondary" disabled={!evidence} loading={pending} onClick={() => run(() => attributionAction({ jobId: job.id, status: attr, note: evidence }), { success: "Attribution recorded", onDone: () => setEvidence("") })}>Save</Button>
+            <Button size="sm" variant="secondary" className="justify-self-start" disabled={!evidence} loading={pending} onClick={() => run(() => attributionAction({ jobId: job.id, status: attr, note: evidence }), { success: "Attribution recorded", onDone: () => setEvidence("") })}>Save</Button>
           </div>
         </section>
       )}

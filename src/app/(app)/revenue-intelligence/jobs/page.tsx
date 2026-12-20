@@ -103,7 +103,22 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
             <Section title="Jobs" description={`${jobs.total} matching. Values shown are estimates or accepted quotes — revenue is in the payment ledger.`}>
               {jobs.rows.length === 0 ? <p className="text-sm text-muted">No jobs yet.</p> : (
                 <div className="space-y-4">
-                  <div className="overflow-x-auto rounded-2xl border border-line">
+                  <ul className="space-y-2 md:hidden">
+                    {jobs.rows.map((j) => (
+                      <li key={j.id}>
+                        <Link href={`/revenue-intelligence/jobs/${j.id}`} className="block rounded-2xl border border-line bg-surface p-3 hover:border-brand/40">
+                          <span className="block font-semibold text-brand">{j.description}</span>
+                          <span className="block text-xs text-muted">{j.customerName ?? "No customer linked"} · {j.clientName}</span>
+                          <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <StageBadge stage={j.stage} />
+                            <Badge tone={j.attributionStatus === "attributed" ? "teal" : j.attributionStatus === "disputed" ? "rose" : "slate"}>{ATTRIBUTION_LABELS[j.attributionStatus]}</Badge>
+                            <span className="text-xs tabular-nums text-muted">{j.acceptedValuePence !== null ? formatMoney(j.acceptedValuePence, { whole: true }) : j.estimatedValuePence !== null ? `est. ${formatMoney(j.estimatedValuePence, { whole: true })}` : ""}</span>
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="hidden overflow-x-auto rounded-2xl border border-line md:block">
                     <table className="w-full min-w-[52rem] text-sm">
                       <thead className="bg-canvas text-left text-xs uppercase tracking-wide text-muted"><tr><th className="px-3 py-2">Job</th><th className="px-3 py-2">Customer</th><th className="px-3 py-2">Stage</th><th className="px-3 py-2">Source</th><th className="px-3 py-2">Attribution</th><th className="px-3 py-2 text-right">Accepted / estimate</th><th className="px-3 py-2">Lead</th></tr></thead>
                       <tbody className="divide-y divide-line">

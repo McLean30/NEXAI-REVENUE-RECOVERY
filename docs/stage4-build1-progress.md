@@ -14,6 +14,7 @@ Nothing here is applied to the shared Supabase project.
 | E | Migration 20261220160000 reports, snapshots, approval, Revenue Overview, deletion retention | written, applies locally |
 | F | Rollbacks for A–E + rehearsal | done (rehearsed locally, all suites pass after rollback) |
 | G | SQL suite `scripts/db/nrr-revenue-intelligence-test.sql` | done (79 checks; 21 suites pass) |
+| R | Migration review, consolidation, populated demo | done — see docs/migration-review.md, docs/revenue-consolidation.md, scripts/local-demo |
 | H | TS libraries (CSV import/export, money, report metrics, PDF) + unit tests | done |
 | I | UI: Revenue Intelligence workspaces | done |
 | J | Atlas quick actions/facts | done |

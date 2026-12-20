@@ -44,7 +44,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/revenue-intell
   const staff = await requireStaff();
   const p = await searchParams;
   const today = londonToday();
-  const view: View = (VIEWS as readonly string[]).includes(one(p.view) ?? "") ? (one(p.view) as View) : "week";
+  const view: View = (VIEWS as readonly string[]).includes(one(p.view) ?? "") ? (one(p.view) as View) : "list";
   const dateParam = one(p.date);
   const date = isIsoDate(dateParam) ? dateParam : today;
   const clientParam = one(p.client);
