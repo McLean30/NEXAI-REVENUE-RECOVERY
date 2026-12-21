@@ -132,10 +132,10 @@ function AssistPanel({ thread, canEdit, onUse }: { thread: Thread; canEdit: bool
               {canEdit && <Button className="mt-2" size="sm" variant="secondary" onClick={() => onUse(out.suggested_reply!)}>Use in reply (you still edit and approve)</Button>}
             </div>
           ) : <p className="text-muted">No reply suggested.</p>}
-          {out.suggested_facts.length > 0 && canEdit && (
+          {out.suggested_facts.some((f) => !thread.facts.some((x) => x.key === f.key)) && canEdit && (
             <div>
               <p className="text-xs font-semibold text-navy">Details the customer gave (not verified)</p>
-              <ul className="mt-1 space-y-1">{out.suggested_facts.map((f) => (
+              <ul className="mt-1 space-y-1">{out.suggested_facts.filter((f) => !thread.facts.some((x) => x.key === f.key)).map((f) => (
                 <li key={f.key} className="flex flex-wrap items-center gap-2 text-xs"><span className="font-semibold">{f.key.replace(/_/g, " ")}:</span> {f.value}
                   <Button size="sm" variant="ghost" onClick={() => run(() => recordFactAction({ conversationId: thread.id, key: f.key, value: f.value, valueDate: f.valueDate ?? null, source: "customer_statement", messageId: isUuid(f.messageId) ? f.messageId : null }), { success: "Recorded as the customer's statement" })}>Record</Button></li>))}</ul>
             </div>
