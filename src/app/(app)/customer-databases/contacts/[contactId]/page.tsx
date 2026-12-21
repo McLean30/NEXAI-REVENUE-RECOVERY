@@ -9,6 +9,7 @@ import { DemoContactDetail } from "@/components/contacts/demo/demo-contact-detai
 import { IS_LIVE_MODE } from "@/lib/config";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { getContactDetail } from "@/lib/data/contacts";
+import { CustomerIntelligencePanel } from "@/components/customer-intelligence/profile-panel";
 
 export const metadata: Metadata = { title: "Customer record" };
 
@@ -63,6 +64,9 @@ async function Contact({ params }: { params: PageProps<"/customer-databases/cont
         canEdit={canEditClients(staff.role)}
         isAdmin={staff.role === "owner" || staff.role === "admin"}
       />
+      <Suspense fallback={<Skeleton className="mt-6 h-64 rounded-2xl" />}>
+        <CustomerIntelligencePanel contactId={contactId} />
+      </Suspense>
     </>
   );
 }

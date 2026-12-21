@@ -459,6 +459,18 @@ alter table public.nrr_reports drop constraint nrr_reports_kind_check;
 alter table public.nrr_reports add constraint nrr_reports_kind_check check (kind in ('monthly', 'weekly', 'quarterly', 'annual', 'custom', 'campaign', 'quotation', 'appointment',
   'revenue', 'commission_statement', 'reconciliation', 'internal', 'database_audit'));
 
+-- The generic generator builds performance snapshots; audit reports have their own.
+do $$
+declare src text;
+begin
+  select pg_get_functiondef('public.nrr_generate_report(uuid, text, date, date)'::regprocedure) into src;
+  if position('if not nrr_private.can_report_on(p_client_id) then' in src) = 0 then raise exception 'nrr_generate_report has changed; update this migration'; end if;
+  execute replace(src, 'if not nrr_private.can_report_on(p_client_id) then',
+    'if p_kind = ''database_audit'' then raise exception ''Generate audit reports from the Database Audit page'' using errcode = ''22023''; end if;
+  if not nrr_private.can_report_on(p_client_id) then');
+end;
+$$;
+
 /**
  * Snapshot for a client's Database Opportunity Audit report. Aggregates only:
  * no individual customers, other clients, internal notes or operating costs.

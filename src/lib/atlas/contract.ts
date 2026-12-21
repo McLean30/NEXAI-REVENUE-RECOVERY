@@ -18,6 +18,9 @@ export const ATLAS_REQUEST_TYPES = [
   "next_campaign", "campaign_performance", "recovered_revenue", "outstanding_commission", "system_health", "cross_selling",
   "highest_value_quotes", "price_review", "fill_tomorrow", "awaiting_client_updates", "unpaid_completed_jobs", "commission_this_month",
   "overdue_settlements", "campaigns_by_revenue", "attribution_discrepancies", "explain_month", "top_actions",
+  // Customer Intelligence (Stage 4 Build 2) — advisory only.
+  "database_audit", "top_opportunities", "service_reminders", "high_value_dormant", "overdue_quotes", "spare_appointments",
+  "explain_opportunity", "explain_customer", "weekly_priorities", "contact_conflicts", "database_health",
 ] as const;
 export type AtlasRequestType = (typeof ATLAS_REQUEST_TYPES)[number];
 
@@ -45,7 +48,19 @@ export const QUICK_ACTIONS: { type: Exclude<AtlasRequestType, "chat">; label: st
   { type: "overdue_settlements", label: "Overdue settlements", prompt: "Which clients are overdue on settlements?" },
   { type: "campaigns_by_revenue", label: "Campaigns by confirmed revenue", prompt: "Which campaigns produced the most confirmed revenue?" },
   { type: "attribution_discrepancies", label: "Attribution discrepancies", prompt: "What attribution discrepancies need resolving?" },
+  { type: "database_audit", label: "Audit the database", prompt: "Audit this customer database." },
+  { type: "top_opportunities", label: "Top opportunities", prompt: "What are the top opportunities right now?" },
+  { type: "service_reminders", label: "Service reminders", prompt: "Which customers are due or overdue a service?" },
+  { type: "high_value_dormant", label: "High-value dormant", prompt: "Which high-value customers have gone quiet?" },
+  { type: "overdue_quotes", label: "Overdue quotations", prompt: "Which quotations are overdue for follow-up or a price review?" },
+  { type: "spare_appointments", label: "Spare appointments", prompt: "Which spare appointments could be filled?" },
+  { type: "weekly_priorities", label: "This week's priorities", prompt: "What should we focus on this week?" },
+  { type: "contact_conflicts", label: "Contact conflicts", prompt: "Which customers can't be contacted, and why?" },
+  { type: "database_health", label: "Database health", prompt: "How healthy is the customer database?" },
 ];
+
+/** Request types that need a record id in the message (asked from that record's page, not the quick action list). */
+export const FOCUS_REQUEST_TYPES = ["explain_opportunity", "explain_customer"] as const;
 
 /** Input contract. IDs are set by the server from the session and the conversation, never by the browser. */
 export interface AtlasRequest {

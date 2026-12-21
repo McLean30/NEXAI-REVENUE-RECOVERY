@@ -43,7 +43,16 @@ async function Live({ searchParams }: { searchParams: PageProps<"/atlas">["searc
       messages={messages}
       isAdmin={staff.role === "owner" || staff.role === "admin"}
       suggested={typeof params.ask === "string" && QUICK_ACTIONS.some((q) => q.type === params.ask) ? params.ask : null}
+      focus={focusFor(params)}
       providerLabel={atlasMakeEnabled() ? "Connected to the Atlas AI scenario." : "Using built-in rules (the Atlas AI scenario isn't connected)."}
     />
   );
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function focusFor(params: Record<string, string | string[] | undefined>): { type: "explain_opportunity" | "explain_customer"; label: string; prompt: string } | null {
+  const id = (k: string) => (typeof params[k] === "string" && UUID_RE.test(params[k] as string) ? (params[k] as string) : null);
+  if (params.ask === "explain_opportunity" && id("opportunity")) return { type: "explain_opportunity", label: "Explain this opportunity", prompt: `Explain opportunity ${id("opportunity")}.` };
+  if (params.ask === "explain_customer" && id("contact")) return { type: "explain_customer", label: "Explain this customer", prompt: `Explain customer ${id("contact")}.` };
+  return null;
 }

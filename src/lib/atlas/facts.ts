@@ -37,6 +37,56 @@ export interface AtlasFacts {
   topServices: { label: string; count: number }[];
   /** Revenue Intelligence (Stage 4). Absent/null when those tables aren't in this database. Aggregates only. */
   intelligence?: IntelligenceFacts | null;
+  /** Customer Intelligence (Stage 4 Build 2). Null when not in this database. No names or contact details. */
+  customerIntelligence?: CustomerIntelligenceFacts | null;
+}
+
+export interface CiOpportunityFact {
+  id: string;
+  type: string;
+  stage: string;
+  priority: number;
+  rationale: string;
+  estimatedMinor: number | null;
+  valueBasis?: string | null;
+  blocked: boolean;
+  isPrimary?: boolean;
+  reasons?: { factor: string; points: number; max: number }[];
+  protections?: string[];
+  evidence?: string;
+  confidence?: string;
+  missing?: string[];
+}
+
+export interface CustomerIntelligenceFacts {
+  scope: "client" | "all";
+  open: number;
+  newToday: number;
+  pendingReview: number;
+  approved: number;
+  blocked: number;
+  serviceDue: number;
+  serviceOverdue: number;
+  crossSell: number;
+  highValueDormant: number;
+  repeat: number;
+  quotation: number;
+  capacity: number;
+  byType: Record<string, number>;
+  /** Client scope only (from the database overview); null for all clients. */
+  healthScore: number | null;
+  estimatedOpportunityMinor: number | null;
+  quotationValueMinor: number | null;
+  capacityValueMinor: number | null;
+  confirmedRecoveredMinor: number | null;
+  customers: { total: number; dormant: number; historyUnknown: number; anyEligible: number; needsReview: number } | null;
+  improvements: { key: string; count: number; action: string }[];
+  servicesApproved: number | null;
+  /** Counts of contact-protection reasons on open opportunities. */
+  conflicts: Record<string, number>;
+  top: CiOpportunityFact[];
+  lastScanAt: string | null;
+  focus?: { opportunity?: CiOpportunityFact | null; customer?: { openOpportunities: CiOpportunityFact[]; protections: string[]; services: { name: string; lastDate: string | null; nextDue: string | null }[]; completedJobs: number; dormancyMonths: number | null } | null };
 }
 
 export interface IntelligenceFacts {
@@ -66,7 +116,7 @@ export interface IntelligenceFacts {
 
 export const DORMANT_MONTHS = 18;
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+/* eslint-disable @typescript-eslint/no-explicit-any */
 type Sb = any;
 
 const missingTable = (e: { code?: string } | null) => e?.code === "42P01" || e?.code === "PGRST205" || e?.code === "42703" || e?.code === "PGRST204" || e?.code === "PGRST202";
@@ -78,7 +128,7 @@ async function count(q: Sb): Promise<number | null> {
 }
 
 /** Gather facts for one client (or every visible client when clientId is null). */
-export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, now = new Date()): Promise<AtlasFacts> {
+export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, now = new Date(), focus: { opportunityId?: string | null; contactId?: string | null } = {}): Promise<AtlasFacts> {
   const scoped = (q: Sb) => (clientId ? q.eq("client_id", clientId) : q);
   const head = (table: string) => scoped(supabase.from(table).select("id", { count: "exact", head: true }));
   const cutoff = new Date(now);
@@ -179,6 +229,7 @@ export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, no
   }
 
   const intelligence = await gatherIntelligence(supabase, clientId, now).catch(() => null);
+  const customerIntelligence = await gatherCustomerIntelligence(supabase, clientId, now, focus).catch(() => null);
 
   return {
     scope: { clientId, clientName: clientId ? (clients?.[0]?.business_name ?? null) : null, clientCount: clients?.length ?? 0 },
@@ -187,6 +238,7 @@ export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, no
     campaigns: { emailDrafts, smsCampaigns },
     revenue, sms, topServices,
     intelligence,
+    customerIntelligence,
   };
 }
 
@@ -238,4 +290,78 @@ export async function gatherIntelligence(supabase: Sb, clientId: string | null, 
     jobsCompletedThisMonth: num(o.jobs_completed),
     jobsCompletedLastMonth: num(l.jobs_completed),
   };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const OPEN = ["new", "under_review", "approved", "scheduled", "draft_created"];
+
+/** Customer Intelligence facts, read as the operator (RLS). Opportunities carry no customer names or contact details. */
+export async function gatherCustomerIntelligence(supabase: Sb, clientId: string | null, now = new Date(), focus: { opportunityId?: string | null; contactId?: string | null } = {}): Promise<CustomerIntelligenceFacts | null> {
+  const today = londonIsoDate(now);
+  const scoped = (q: Sb) => (clientId ? q.eq("client_id", clientId) : q);
+  const head = () => scoped(supabase.from("nrr_opportunities").select("id", { count: "exact", head: true }));
+  const probe = await head().limit(1);
+  if (probe.error) return null;
+  const mapOpp = (o: any, detail = false): CiOpportunityFact => ({
+    id: o.id, type: o.type, stage: o.stage, priority: o.priority, rationale: o.rationale, estimatedMinor: o.estimated_value_pence === null ? null : Number(o.estimated_value_pence),
+    blocked: o.contact_blocked, isPrimary: o.is_primary,
+    ...(detail ? { valueBasis: o.value_basis, reasons: o.priority_reasons ?? [], protections: (o.blocked_reasons ?? []).map((r: { code: string }) => r.code), evidence: o.evidence_quality, confidence: o.confidence, missing: o.missing_data ?? [] } : {}),
+  });
+  const cols = "id, type, stage, priority, rationale, estimated_value_pence, value_basis, contact_blocked, is_primary, priority_reasons, blocked_reasons, evidence_quality, confidence, missing_data, contact_id";
+  const [open, newToday, pending, approved, blocked, top, blockedRows, scans] = await Promise.all([
+    count(head().in("stage", OPEN)),
+    count(head().in("stage", OPEN).gte("first_detected_at", `${today}T00:00:00Z`)),
+    count(head().in("stage", ["new", "under_review"])),
+    count(head().eq("stage", "approved")),
+    count(head().in("stage", OPEN).eq("contact_blocked", true)),
+    scoped(supabase.from("nrr_opportunities").select(cols)).in("stage", OPEN).or("is_primary.eq.true,contact_id.is.null").order("priority", { ascending: false }).limit(8),
+    scoped(supabase.from("nrr_opportunities").select("blocked_reasons")).in("stage", OPEN).eq("contact_blocked", true).limit(2000),
+    scoped(supabase.from("nrr_opportunity_scans").select("finished_at")).in("status", ["succeeded", "partial"]).order("finished_at", { ascending: false }).limit(1),
+  ]);
+  const byTypeRows = await Promise.all(["service_due", "service_overdue", "cross_sell", "high_value_dormant", "repeat_business", "dormant_long", "dormant_emerging", "lost_quote", "expired_quote_review", "spare_capacity", "seasonal", "unconverted_interest", "stalled_lead", "missed_followup", "later_contact", "cancelled_appointment", "unconverted_enquiry"]
+    .map(async (t) => [t, await count(head().in("stage", OPEN).eq("type", t))] as const));
+  const byType = Object.fromEntries(byTypeRows.filter(([, v]) => (v ?? 0) > 0)) as Record<string, number>;
+  const conflicts: Record<string, number> = {};
+  for (const r of (blockedRows.data ?? []) as { blocked_reasons: { code: string }[] }[]) for (const x of r.blocked_reasons ?? []) conflicts[x.code] = (conflicts[x.code] ?? 0) + 1;
+  let ov: any = null;
+  if (clientId) {
+    const { data } = await supabase.rpc("nrr_customer_intel_overview", { p_client_id: clientId });
+    ov = data ?? null;
+  }
+  let audit: any = null;
+  if (clientId) {
+    const { data } = await supabase.rpc("nrr_database_audit", { p_client_id: clientId });
+    audit = data ?? null;
+  }
+  const facts: CustomerIntelligenceFacts = {
+    scope: clientId ? "client" : "all",
+    open: open ?? 0, newToday: newToday ?? 0, pendingReview: pending ?? 0, approved: approved ?? 0, blocked: blocked ?? 0,
+    serviceDue: byType.service_due ?? 0, serviceOverdue: byType.service_overdue ?? 0, crossSell: byType.cross_sell ?? 0, highValueDormant: byType.high_value_dormant ?? 0,
+    repeat: byType.repeat_business ?? 0, quotation: (byType.lost_quote ?? 0) + (byType.expired_quote_review ?? 0), capacity: byType.spare_capacity ?? 0, byType,
+    healthScore: ov?.health_score ?? null,
+    estimatedOpportunityMinor: ov ? Number(ov.values.estimated_opportunity_pence) : null,
+    quotationValueMinor: ov ? Number(ov.values.quotation_value_pence) : null,
+    capacityValueMinor: ov ? Number(ov.values.capacity_value_pence) : null,
+    confirmedRecoveredMinor: ov ? Number(ov.values.confirmed_recovered_pence) : null,
+    customers: ov ? { total: Number(ov.customers.total ?? 0), dormant: Number(ov.customers.dormant ?? 0), historyUnknown: Number(ov.customers.history_unknown ?? 0), anyEligible: Number(ov.customers.any_eligible ?? 0), needsReview: Number(ov.customers.needs_review ?? 0) } : null,
+    improvements: audit?.improvements ?? [],
+    servicesApproved: ov ? Number(ov.services_approved) : null,
+    conflicts,
+    top: ((top.data ?? []) as any[]).map((o) => mapOpp(o)),
+    lastScanAt: (scans.data ?? [])[0]?.finished_at ?? null,
+  };
+  if (focus.opportunityId && UUID.test(focus.opportunityId)) {
+    const { data } = await supabase.from("nrr_opportunities").select(cols).eq("id", focus.opportunityId).maybeSingle();
+    facts.focus = { ...(facts.focus ?? {}), opportunity: data ? mapOpp(data, true) : null };
+  }
+  if (focus.contactId && UUID.test(focus.contactId)) {
+    const { data } = await supabase.rpc("nrr_customer_profile", { p_contact_id: focus.contactId });
+    facts.focus = { ...(facts.focus ?? {}), customer: data ? {
+      openOpportunities: ((data.opportunities ?? []) as any[]).filter((o) => OPEN.includes(o.stage)).map((o) => mapOpp(o, true)),
+      protections: ((data.protections?.reasons ?? []) as { code: string }[]).map((r) => r.code),
+      services: ((data.services ?? []) as any[]).map((x) => ({ name: x.name, lastDate: x.last_date, nextDue: x.next_due })),
+      completedJobs: Number(data.facts?.completed_jobs ?? 0), dormancyMonths: data.facts?.dormancy_months ?? null,
+    } : null };
+  }
+  return facts;
 }

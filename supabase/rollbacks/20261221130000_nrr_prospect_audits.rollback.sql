@@ -9,6 +9,14 @@ delete from public.nrr_reports where kind = 'database_audit';
 alter table public.nrr_reports drop constraint nrr_reports_kind_check;
 alter table public.nrr_reports add constraint nrr_reports_kind_check check (kind in ('monthly', 'weekly', 'quarterly', 'annual', 'custom', 'campaign', 'quotation', 'appointment',
   'revenue', 'commission_statement', 'reconciliation', 'internal'));
+do $$
+declare src text;
+begin
+  select pg_get_functiondef('public.nrr_generate_report(uuid, text, date, date)'::regprocedure) into src;
+  execute replace(src, 'if p_kind = ''database_audit'' then raise exception ''Generate audit reports from the Database Audit page'' using errcode = ''22023''; end if;
+  ', '');
+end;
+$$;
 drop function if exists public.nrr_generate_audit_report(uuid, boolean) cascade;
 drop function if exists public.nrr_build_audit_report_snapshot(uuid, boolean) cascade;
 drop function if exists public.nrr_prospect_audit_convert(uuid, uuid, boolean) cascade;

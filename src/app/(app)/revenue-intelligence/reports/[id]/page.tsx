@@ -7,6 +7,7 @@ import { Card, CardBody } from "@/components/ui/card";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { BarList, Kpi, KpiGrid, RiNotReady, RiRestricted, Section, Timeline, humanise } from "@/components/revenue-intelligence/shared";
 import { ReportReviewActions } from "@/components/revenue-intelligence/reports-client";
+import { AuditReportDetail } from "@/components/customer-intelligence/audit-report-detail";
 import { requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
 import { getReport } from "@/lib/data/revenue-intelligence";
@@ -29,6 +30,7 @@ async function Live({ params }: { params: PageProps<"/revenue-intelligence/repor
   if (r === "not_ready") return <RiNotReady what="Client reports" />;
   if (!r) notFound();
   const isAdmin = staff.role === "owner" || staff.role === "admin";
+  if (r.kind === "database_audit") return <AuditReportDetail report={r} isAdmin={isAdmin} />;
   const s = r.snapshot;
   const title = REPORT_KIND_LABELS[r.kind] ?? humanise(r.kind);
   return (

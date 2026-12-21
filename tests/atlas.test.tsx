@@ -36,6 +36,8 @@ describe("Atlas contract", () => {
       "next_campaign", "campaign_performance", "recovered_revenue", "outstanding_commission", "system_health", "cross_selling",
       "top_actions", "explain_month", "highest_value_quotes", "price_review", "fill_tomorrow", "awaiting_client_updates",
       "unpaid_completed_jobs", "commission_this_month", "overdue_settlements", "campaigns_by_revenue", "attribution_discrepancies",
+      "database_audit", "top_opportunities", "service_reminders", "high_value_dormant", "overdue_quotes", "spare_appointments",
+      "weekly_priorities", "contact_conflicts", "database_health",
     ]);
   });
 

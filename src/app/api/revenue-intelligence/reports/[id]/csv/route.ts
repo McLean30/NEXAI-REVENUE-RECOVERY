@@ -8,6 +8,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/revenue-int
   const loaded = await loadReportForDownload(id);
   if (!loaded.ok) return new Response(loaded.message, { status: loaded.status });
   const r = loaded.report;
+  if (r.kind === "database_audit") return new Response("Database audit reports are available as PDF only.", { status: 409 });
   return new Response(reportCsv(r.snapshot, { kind: r.kind, version: r.version, status: r.status }), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

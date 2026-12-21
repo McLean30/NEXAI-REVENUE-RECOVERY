@@ -458,6 +458,11 @@ begin
   seg := public.nrr_generate_audit_report(c1, true);
   perform public.nrr_report_approve(seg, 'Checked');
   execute 'reset role'; perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claim.sub', u_owner::text, true);
+  execute 'set local role authenticated';
+  begin perform public.nrr_generate_report(c1, 'database_audit', current_date, current_date); ok := false; exception when invalid_parameter_value then ok := true; end;
+  execute 'reset role'; perform set_config('request.jwt.claim.sub', '', true);
+  perform pg_temp.ck('generic generator refuses audit reports', ok);
   perform pg_temp.ck('owner can include commission and approve', (select (snapshot ->> 'includes_commission')::boolean and status = 'approved' from public.nrr_reports where id = seg));
 
   -- ---------------------------------------------------------- prospect audits

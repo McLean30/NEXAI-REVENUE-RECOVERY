@@ -94,6 +94,12 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
       if (f.replies && f.replies.followUpDue > 0) recs.push({ title: "Follow-ups due", detail: `${plural(f.replies.followUpDue, "lead")} need a follow-up today or earlier.`, priority: "high", confidence: "high", evidence: [], requires_human_review: true });
       if (f.replies && f.replies.awaitingHandover > 0) recs.push({ title: "Hand over qualified leads", detail: `${plural(f.replies.awaitingHandover, "lead")} ready to pass to the client.`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true });
       if (f.sms?.criticalOrOffline) { warnings.push("The SMS phone needs attention (offline, paused or reporting a problem)."); actions.push({ label: "Check SMS Health", kind: "check_device", requires_human_review: true }); }
+      if (f.customerIntelligence) {
+        const ci = f.customerIntelligence;
+        if (ci.newToday > 0) recs.push({ title: "New opportunities today", detail: `${plural(ci.newToday, "opportunity", "opportunities")} found since midnight; ${n(ci.pendingReview)} await review in total.`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true });
+        if (ci.serviceOverdue > 0) recs.push({ title: "Overdue services", detail: `${plural(ci.serviceOverdue, "customer")} are past their usual service interval.`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true });
+        if (ci.approved > 0) recs.push({ title: "Approved opportunities without a draft", detail: `${plural(ci.approved, "opportunity", "opportunities")} approved; drafts still need Campaign Studio approval before anything is sent.`, priority: "low", confidence: "high", evidence: [], requires_human_review: true });
+      }
       if (f.quotations && f.quotations.expiringSoon > 0) recs.push({ title: "Quotations expiring soon", detail: `${plural(f.quotations.expiringSoon, "quotation")} expire in the next 30 days.`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true });
       if (recs.length === 0) analysis = "Nothing needs urgent attention in the data available.";
       break;
@@ -179,6 +185,10 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
       break;
     }
     case "cross_selling": {
+      if (f.customerIntelligence) {
+        ciAnswer("cross_selling", f, who, { recs, opps, evidence, warnings, actions }, (s2, a2) => { summary = s2; analysis = a2; });
+        break;
+      }
       summary = f.topServices.length ? `Most common previous services for ${who}.` : "No service history to base cross-selling on.";
       for (const s of f.topServices.slice(0, 3)) opps.push({ title: `Customers who had ${s.label}`, description: "Consider a related service for this group.", priority: "medium", confidence: "low", customer_count: s.count, value: null, evidence: [`${plural(s.count, "customer")} with this previous service`] });
       break;
@@ -254,6 +264,20 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
       }
       break;
     }
+    case "database_audit":
+    case "database_health":
+    case "top_opportunities":
+    case "service_reminders":
+    case "high_value_dormant":
+    case "overdue_quotes":
+    case "spare_appointments":
+    case "explain_opportunity":
+    case "explain_customer":
+    case "weekly_priorities":
+    case "contact_conflicts": {
+      ciAnswer(req.request_type, f, who, { recs, opps, evidence, warnings, actions }, (s2, a2, p2) => { summary = s2; analysis = a2; if (p2) priority = p2; });
+      break;
+    }
     default: {
       summary = `I can answer from ${who}'s data: customers, quotations, replies, campaigns, revenue and SMS health. Try one of the quick actions.`;
       analysis = "This is the built-in assistant. Free-text questions are answered fully once the Atlas AI scenario is connected.";
@@ -277,4 +301,119 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     warnings,
     financials: financials(f),
   };
+}
+
+// ------------------------------------------------------------ Customer Intelligence
+const TYPE_TEXT: Record<string, string> = {
+  service_due: "service due soon", service_overdue: "service overdue", dormant_emerging: "recently dormant", dormant_long: "long-term dormant",
+  high_value_dormant: "high-value dormant", repeat_business: "repeat business", unconverted_interest: "interest not followed up", seasonal: "seasonal",
+  cross_sell: "cross-selling", lost_quote: "lost quotation", expired_quote_review: "quotation needing a price review", spare_capacity: "spare appointments",
+  cancelled_appointment: "cancelled appointment", stalled_lead: "stalled lead", unconverted_enquiry: "enquiry not converted", later_contact: "asked to be contacted later",
+  missed_followup: "missed follow-up",
+};
+const PROTECTION_TEXT: Record<string, string> = {
+  not_eligible: "not eligible or suppressed", unresolved_complaint: "unresolved complaint", safety: "possible safety emergency", declined_recently: "declined recently",
+  asked_for_later: "asked to be contacted later", upcoming_appointment: "upcoming appointment", uncertain_send: "uncertain text outcome", frequency_limit: "contact limit reached",
+  campaign_conflict: "already in a prepared campaign", email_cooldown: "emailed recently", sms_cooldown: "texted recently", recent_contact: "contacted recently",
+  unanswered_question: "unanswered question", possible_duplicate: "possible duplicate", followups_stopped: "follow-ups stopped",
+};
+
+type Bag = { recs: Rec[]; opps: Opp[]; evidence: string[]; warnings: string[]; actions: AtlasResponse["suggested_actions"] };
+
+function ciAnswer(t: string, f: AtlasFacts, who: string, b: Bag, set: (summary: string, analysis: string, priority?: AtlasResponse["priority"]) => void) {
+  const ci = f.customerIntelligence;
+  if (!ci) { set("Customer Intelligence isn't set up in this database yet, so I can't answer that from records.", ""); b.warnings.push("Customer Intelligence figures are unavailable."); return; }
+  const est = (o: { estimatedMinor: number | null }) => (o.estimatedMinor === null ? null : moneyFigure("estimated_opportunity_value", o.estimatedMinor, "Estimate from recorded prices or history (not revenue)"));
+  const oppOf = (o: AtlasFacts["customerIntelligence"] extends infer C ? C extends { top: (infer X)[] } ? X : never : never) => ({
+    title: `${TYPE_TEXT[o.type] ?? o.type} (priority ${o.priority})`, description: o.rationale, priority: (o.priority >= 70 ? "high" : o.priority >= 40 ? "medium" : "low") as Opp["priority"],
+    confidence: "medium" as const, customer_count: null, value: est(o), evidence: [o.blocked ? "Contact is currently blocked by protections" : "Contact checks passed when last scanned"],
+  });
+  b.evidence.push(`${plural(ci.open, "open opportunity", "open opportunities")}; ${n(ci.pendingReview)} awaiting review; ${n(ci.blocked)} blocked by contact protections.`);
+  if (ci.lastScanAt) b.evidence.push(`Last successful scan: ${ci.lastScanAt.slice(0, 16).replace("T", " ")} (UTC).`); else b.warnings.push("No successful opportunity scan yet: run one from Customer Intelligence.");
+  const review = (label: string) => b.actions.push({ label, kind: "open_page", requires_human_review: true });
+  switch (t) {
+    case "top_opportunities": {
+      set(ci.top.length ? `The highest-priority opportunities for ${who}. Priority ranks work; it isn't a probability.` : `No open opportunities for ${who}.`, "");
+      for (const o of ci.top.slice(0, 5)) b.opps.push(oppOf(o));
+      if (ci.top.length) review("Open the Opportunity Centre");
+      break;
+    }
+    case "service_reminders": {
+      set(`${plural(ci.serviceOverdue, "customer")} overdue and ${plural(ci.serviceDue, "customer")} due soon for ${who}.`, "Worked out from approved catalogue intervals and each customer's own service history; customers with a matching booking are left out.");
+      if (ci.servicesApproved === 0) b.warnings.push("No services are approved in this client's catalogue, so no reminders can be worked out.");
+      if (ci.serviceOverdue + ci.serviceDue > 0) { b.recs.push({ title: "Prepare a service reminder campaign", detail: "Approve the reminders you agree with, then create a draft. Only customers who pass the contact checks are included, and the draft still needs approval.", priority: "high", confidence: "high", evidence: [], requires_human_review: true }); b.actions.push({ label: "Review service reminders", kind: "draft_campaign", requires_human_review: true }); }
+      break;
+    }
+    case "high_value_dormant": {
+      set(`${plural(ci.highValueDormant, "high-value customer")} of ${who} have gone quiet.`, "High value uses the client's own threshold. Customers without a recorded date are never counted as dormant.");
+      for (const o of ci.top.filter((x) => x.type === "high_value_dormant").slice(0, 5)) b.opps.push(oppOf(o));
+      if (ci.highValueDormant > 0) b.recs.push({ title: "Personal win-back approach", detail: "Consider a call or personal email from the client for these customers, after checking each one's contact protections.", priority: "high", confidence: "medium", evidence: [], requires_human_review: true });
+      break;
+    }
+    case "cross_selling": {
+      set(ci.crossSell ? `${plural(ci.crossSell, "cross-selling opportunity", "cross-selling opportunities")} for ${who}, from approved rules and recorded purchases only.` : `No cross-selling opportunities for ${who}.`, "Suggestions never assume faults, needs or equipment that aren't in the records.");
+      for (const o of ci.top.filter((x) => x.type === "cross_sell").slice(0, 5)) b.opps.push(oppOf(o));
+      review("Open Cross-Selling");
+      break;
+    }
+    case "overdue_quotes": {
+      set(`${plural(ci.quotation, "quotation opportunity", "quotation opportunities")} for ${who}${ci.byType.expired_quote_review ? `, ${n(ci.byType.expired_quote_review)} needing a price review first` : ""}.`, "An expired price is never presented as still valid.");
+      if (ci.quotationValueMinor !== null) b.evidence.push(`Quoted value of these opportunities: ${gbp(ci.quotationValueMinor)} (quoted, not revenue).`);
+      b.actions.push({ label: "Review quotations", kind: "review_quotations", requires_human_review: true });
+      break;
+    }
+    case "spare_appointments": {
+      set(ci.capacity ? `${plural(ci.capacity, "slot")} with free places in the next two weeks for ${who}.` : "No spare appointments in the next two weeks.", ci.capacityValueMinor !== null ? `Free places × estimated job value: ${gbp(ci.capacityValueMinor)} (capacity, not revenue).` : "");
+      if (ci.capacity) b.actions.push({ label: "Open Fill My Diary", kind: "review_diary", requires_human_review: true });
+      break;
+    }
+    case "explain_opportunity": {
+      const o = ci.focus?.opportunity;
+      if (!o) { set("I couldn't find that opportunity, or you can't see its client.", ""); break; }
+      set(`This is a ${TYPE_TEXT[o.type] ?? o.type} opportunity with priority ${o.priority} of 100 (a ranking, not a probability).`, o.rationale);
+      for (const r of [...(o.reasons ?? [])].sort((x, y) => y.points - x.points)) b.evidence.push(`${r.factor.replace(/_/g, " ")}: ${r.points} of ${r.max} points`);
+      b.evidence.push(`Evidence ${o.evidence ?? "unknown"}, confidence ${o.confidence ?? "unknown"}.`);
+      if (o.missing?.length) b.warnings.push(`Missing: ${o.missing.join(", ")}.`);
+      if (o.protections?.length) b.warnings.push(`Contact restrictions: ${o.protections.map((p) => PROTECTION_TEXT[p] ?? p).join(", ")}.`);
+      if (o.estimatedMinor !== null) b.evidence.push(`Estimated value ${gbp(o.estimatedMinor)}${o.valueBasis ? ` (${o.valueBasis})` : ""}: an estimate, not revenue.`);
+      break;
+    }
+    case "explain_customer": {
+      const c = ci.focus?.customer;
+      if (!c) { set("I couldn't find that customer, or you can't see their client.", ""); break; }
+      set(`This customer has ${plural(c.openOpportunities.length, "open opportunity", "open opportunities")} and ${plural(c.completedJobs, "completed job")}${c.dormancyMonths !== null ? `; last activity ${c.dormancyMonths} months ago` : "; no activity date recorded"}.`, "");
+      for (const o of c.openOpportunities.slice(0, 5)) b.opps.push(oppOf(o));
+      for (const s of c.services) b.evidence.push(`${s.name}: last ${s.lastDate ?? "unknown"}${s.nextDue ? `, next due ${s.nextDue}` : ""}`);
+      if (c.protections.length) b.warnings.push(`Contact restrictions: ${c.protections.map((p) => PROTECTION_TEXT[p] ?? p).join(", ")}.`);
+      break;
+    }
+    case "contact_conflicts": {
+      const entries = Object.entries(ci.conflicts).sort((x, y) => y[1] - x[1]);
+      set(entries.length ? `${plural(ci.blocked, "open opportunity", "open opportunities")} for ${who} are blocked by contact protections.` : "No open opportunities are blocked by contact protections.", "Protections can't be overridden by scores, approvals or segments. Atlas can't change consent or suppressions.");
+      for (const [k, v] of entries) b.evidence.push(`${PROTECTION_TEXT[k] ?? k}: ${n(v)}`);
+      if (ci.conflicts.unresolved_complaint) b.recs.push({ title: "Resolve complaints first", detail: `${plural(ci.conflicts.unresolved_complaint, "customer")} with an unresolved complaint can't be contacted for marketing.`, priority: "high", confidence: "high", evidence: [], requires_human_review: true });
+      break;
+    }
+    case "database_audit":
+    case "database_health": {
+      if (ci.scope === "all" || !ci.customers) { set("Choose a single client for a database audit: health is worked out per customer database.", ""); break; }
+      const cu = ci.customers;
+      set(`${who}'s customer database scores ${ci.healthScore ?? "—"} out of 100 for health.`, `${n(cu.total)} records; ${n(cu.anyEligible)} can currently be contacted for marketing; ${n(cu.dormant)} dormant; ${n(cu.historyUnknown)} with no history recorded (unknown, not inactive).`);
+      for (const i of ci.improvements.slice(0, 5)) b.recs.push({ title: i.action, detail: `${n(i.count)} records.`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true });
+      if (t === "database_audit") { b.evidence.push(`Estimated opportunity (primary per customer): ${gbp(ci.estimatedOpportunityMinor)} (estimate, not revenue).`); b.actions.push({ label: "Open the Database Audit", kind: "open_page", requires_human_review: true }); }
+      break;
+    }
+    case "weekly_priorities": {
+      set(`This week's priorities for ${who}, from the records.`, "");
+      const cands: Rec[] = [];
+      if (ci.pendingReview > 0) cands.push({ title: "Review new opportunities", detail: `${plural(ci.pendingReview, "opportunity", "opportunities")} waiting for review.`, priority: "high", confidence: "high", evidence: [], requires_human_review: true });
+      if (ci.serviceOverdue > 0) cands.push({ title: "Service reminders", detail: `${plural(ci.serviceOverdue, "customer")} overdue.`, priority: "high", confidence: "high", evidence: [], requires_human_review: true });
+      if (ci.highValueDormant > 0) cands.push({ title: "High-value win-back", detail: `${plural(ci.highValueDormant, "customer")}.`, priority: "medium", confidence: "medium", evidence: [], requires_human_review: true });
+      if (ci.capacity > 0) cands.push({ title: "Fill spare appointments", detail: `${plural(ci.capacity, "slot")} with free places.`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true });
+      if (ci.crossSell > 0) cands.push({ title: "Cross-selling", detail: `${plural(ci.crossSell, "opportunity", "opportunities")} from approved rules.`, priority: "low", confidence: "medium", evidence: [], requires_human_review: true });
+      b.recs.push(...cands.slice(0, 5));
+      if (cands.length === 0) set(`Nothing stands out for ${who} this week.`, "");
+      break;
+    }
+  }
 }

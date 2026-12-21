@@ -112,7 +112,12 @@ export async function askAtlasAction(input: unknown): Promise<Result<AskResult>>
     simulation_mode: true,
   };
   // Facts are read as this operator (Row Level Security), before anything is started.
-  const facts = await gatherAtlasFacts(supabase, conv.client_id);
+  // Explaining one record: the id travels in the message; it is read through RLS like everything else.
+  const focusId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(p.data.message)?.[0] ?? null;
+  const facts = await gatherAtlasFacts(supabase, conv.client_id, new Date(), {
+    opportunityId: p.data.requestType === "explain_opportunity" ? focusId : null,
+    contactId: p.data.requestType === "explain_customer" ? (p.data.customerId ?? focusId) : null,
+  });
   const toolToken = useMake ? randomBytes(32).toString("base64url") : undefined;
   if (useMake) {
     // Record the run BEFORE starting it: one active run per conversation, so a double click or a retry can't start a second execution.

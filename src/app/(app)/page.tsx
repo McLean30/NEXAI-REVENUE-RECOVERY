@@ -10,6 +10,7 @@ import { getLedgerTotals } from "@/lib/data/revenue-source";
 import { computeLiveOverview } from "@/lib/data/live-overview";
 import { AttentionQueue } from "@/components/dashboard/attention-queue";
 import { getAttentionQueue } from "@/lib/data/attention";
+import { CustomerIntelligenceHome } from "@/components/customer-intelligence/home-section";
 
 export default function OverviewPage({ searchParams }: PageProps<"/">) {
   return (
@@ -27,6 +28,7 @@ export default function OverviewPage({ searchParams }: PageProps<"/">) {
         <Suspense fallback={<LiveLoading><OverviewDashboard /></LiveLoading>}>
           <LiveAllClients>
             <LiveAttention searchParams={searchParams} />
+            <CustomerIntelligenceHome />
             <LiveOverviewDashboard />
           </LiveAllClients>
         </Suspense>

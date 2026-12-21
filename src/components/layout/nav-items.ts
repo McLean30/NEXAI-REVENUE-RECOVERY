@@ -1,4 +1,11 @@
 import {
+  ArrowLeftRight,
+  BookOpen,
+  ClipboardCheck,
+  Filter,
+  Gauge,
+  RotateCcw,
+  Target,
   Briefcase,
   CalendarDays,
   ClipboardList,
@@ -62,6 +69,18 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    label: "Customer intelligence",
+    items: [
+      { href: "/customer-intelligence", label: "Customer Overview", shortLabel: "Customers", icon: Gauge },
+      { href: "/customer-intelligence/audit", label: "Database Audit", shortLabel: "Audit", icon: ClipboardCheck },
+      { href: "/customer-intelligence/reactivation", label: "Reactivation", shortLabel: "Reactivation", icon: RotateCcw },
+      { href: "/customer-intelligence/cross-selling", label: "Cross-Selling", shortLabel: "Cross-sell", icon: ArrowLeftRight },
+      { href: "/customer-intelligence/opportunities", label: "Opportunity Centre", shortLabel: "Opportunities", icon: Target },
+      { href: "/customer-intelligence/segments", label: "Customer Segments", shortLabel: "Segments", icon: Filter },
+      { href: "/customer-intelligence/catalogue", label: "Service Catalogue", shortLabel: "Catalogue", icon: BookOpen },
+    ],
+  },
+  {
     label: "Workspace",
     items: [
       { href: "/sms-health", label: "SMS Health", shortLabel: "SMS Health", icon: Activity },
@@ -75,7 +94,7 @@ export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 /** Items shown in the mobile bottom tab bar (the rest live in the menu drawer). */
 export const MOBILE_TAB_HREFS = ["/", "/clients", "/campaign-studio", "/replies-leads"];
 
-const EXACT_HREFS = new Set(["/", "/revenue-intelligence"]);
+const EXACT_HREFS = new Set(["/", "/revenue-intelligence", "/customer-intelligence"]);
 
 export function isActivePath(pathname: string | null, href: string): boolean {
   if (!pathname) return false;

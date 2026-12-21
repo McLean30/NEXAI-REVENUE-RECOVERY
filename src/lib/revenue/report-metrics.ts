@@ -128,6 +128,7 @@ export const REPORT_KIND_LABELS: Record<string, string> = {
   monthly: "Monthly performance report", weekly: "Weekly summary", quarterly: "Quarterly review", annual: "Annual review", custom: "Custom period report",
   campaign: "Campaign report", quotation: "Quotation recovery report", appointment: "Appointment and capacity report", revenue: "Revenue report",
   commission_statement: "Commission statement", reconciliation: "Reconciliation report", internal: "Internal portfolio report",
+  database_audit: "Database Opportunity Audit",
 };
 
 export const REPORT_STATUS_LABELS: Record<string, string> = {

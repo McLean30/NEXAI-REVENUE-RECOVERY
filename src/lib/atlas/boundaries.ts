@@ -39,7 +39,7 @@ const json = (status: number, body: Record<string, unknown>) => Response.json(bo
 export function pickBoundary(b: Boundary, f: Partial<AtlasFacts>): Record<string, unknown> {
   const base = { scope: f.scope ?? null, generated_at: f.generatedAt ?? null, units: { money: "GBP_minor" } };
   switch (b) {
-    case "customer": return { ...base, customers: f.customers ?? null, top_services: (f.topServices ?? []).slice(0, 8) };
+    case "customer": return { ...base, customers: f.customers ?? null, top_services: (f.topServices ?? []).slice(0, 8), customer_intelligence: f.customerIntelligence ?? null };
     case "campaign": return { ...base, campaigns: f.campaigns ?? null, replies: f.replies ?? null };
     case "revenue": return { ...base, quotations: f.quotations ?? null, revenue: f.revenue ?? null, revenue_intelligence: f.intelligence ?? null };
     case "operational": {
