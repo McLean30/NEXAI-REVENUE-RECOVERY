@@ -14,6 +14,9 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Development only: the local populated demo is opened at 127.0.0.1. Without this,
+  // Next.js blocks that host from its dev resources (HMR), and pages never hydrate.
+  allowedDevOrigins: ["127.0.0.1"],
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
