@@ -72,7 +72,7 @@ describe.skipIf(!RUN)("live adapters against the local database", () => {
   it("SMS: blocked without a fresh pre-send check; NRR 09C clears it; one recipient sent", async () => {
     setup();
     const { id } = draft("agnes.lennox@customer.test", "sms", "Hi Agnes, an engineer will call you shortly. Reply STOP to opt out.");
-    const prov: SmsProvider = { name: "make_textbee", submit: vi.fn(async (r) => ({ outcome: "accepted", simulation: false, acceptedCount: 1,
+    const prov: SmsProvider = { name: "make_textbee", submit: vi.fn(async (r: Parameters<SmsProvider["submit"]>[0]) => ({ outcome: "accepted" as const, simulation: false, acceptedCount: 1,
       perMessage: [{ customer_id: r.messages[0].customer_id, phone_number: r.messages[0].phone_number, status: "accepted", provider_message_id: "tb-local-1" }] })) };
     const blocked = await dispatchReply(id, { db, env, sms: prov, sleep: noSleep });
     expect(blocked.status).toBe("blocked");
