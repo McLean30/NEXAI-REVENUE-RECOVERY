@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import {
   Building,
@@ -45,7 +46,7 @@ export default function SettingsPage() {
   const envStatus = getServerConfigStatus();
   return (
     <>
-      <PageHeader title="Settings" description="Workspace configuration, connections, notifications and security." />
+      <PageHeader title="Settings" description="Workspace configuration, connections, notifications and security." actions={<Link href="/settings/integrations" className="rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-navy shadow-card hover:bg-brand-50">Integration Control Centre</Link>} />
 
       <div className="space-y-6 lg:space-y-8">
         {IS_LIVE_MODE ? (

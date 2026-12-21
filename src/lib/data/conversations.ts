@@ -312,7 +312,7 @@ export async function listFollowupOrigins(clientId: string): Promise<{ id: strin
 }
 
 // ---------------------------------------------------------------- alerts
-export interface AlertPreferences { sms_reply: boolean; high_intent: boolean; callback: boolean; urgent_review: boolean; handover_issue: boolean; send_failed: boolean }
+export interface AlertPreferences { sms_reply: boolean; high_intent: boolean; callback: boolean; urgent_review: boolean; handover_issue: boolean; send_failed: boolean; device_problem: boolean; campaign_failed: boolean; daily_summary: boolean; quiet_start_hour: number | null; quiet_end_hour: number | null }
 export async function getAlertSettings(): Promise<{ prefs: AlertPreferences; recent: { id: string; kind: string; title: string; body: string; url: string; status: string; createdAt: string }[] } | NotReady> {
   const staff = await requireStaff();
   const supabase = await db();
@@ -321,7 +321,58 @@ export async function getAlertSettings(): Promise<{ prefs: AlertPreferences; rec
     supabase.from("nrr_alert_outbox").select("id, kind, title, body, url, status, created_at").order("created_at", { ascending: false }).limit(15),
   ]);
   if (missing(error)) return "not_ready";
-  const d: AlertPreferences = { sms_reply: true, high_intent: true, callback: true, urgent_review: true, handover_issue: true, send_failed: true };
-  return { prefs: p ? { sms_reply: p.sms_reply, high_intent: p.high_intent, callback: p.callback, urgent_review: p.urgent_review, handover_issue: p.handover_issue, send_failed: p.send_failed } : d,
+  const d: AlertPreferences = { sms_reply: true, high_intent: true, callback: true, urgent_review: true, handover_issue: true, send_failed: true, device_problem: true, campaign_failed: true, daily_summary: false, quiet_start_hour: null, quiet_end_hour: null };
+  return { prefs: p ? { ...d, sms_reply: p.sms_reply, high_intent: p.high_intent, callback: p.callback, urgent_review: p.urgent_review, handover_issue: p.handover_issue, send_failed: p.send_failed,
+      device_problem: p.device_problem ?? true, campaign_failed: p.campaign_failed ?? true, daily_summary: p.daily_summary ?? false, quiet_start_hour: p.quiet_start_hour ?? null, quiet_end_hour: p.quiet_end_hour ?? null } : d,
     recent: ((o ?? []) as any[]).map((x) => ({ id: x.id, kind: x.kind, title: x.title, body: x.body, url: x.url, status: x.status, createdAt: x.created_at })) };
+}
+
+// ---------------------------------------------------------------- live state (no secrets, ever)
+export interface ChannelLive { available: boolean; reasons: string[] }
+export interface LiveState { email: ChannelLive; sms: ChannelLive; presend: { ok: boolean; code?: string; reason?: string; checked_at?: string; last_seen?: string } | null; atlasMake: boolean; handover: boolean; usage: Record<string, unknown> | null }
+
+export async function getLiveState(): Promise<LiveState> {
+  const { liveConfig, emailReadiness, smsReadiness } = await import("@/lib/live/config");
+  const cfg = liveConfig();
+  const supabase = await db();
+  const [{ data: sw }, { data: pauses }, presend, usage] = await Promise.all([
+    supabase.rpc("nrr_live_switches"),
+    supabase.from("nrr_integration_controls").select("key, paused"),
+    cfg.sms.deviceRef ? supabase.rpc("nrr_sms_presend_state", { p_device_ref: cfg.sms.deviceRef }) : Promise.resolve({ data: null }),
+    supabase.rpc("nrr_provider_usage", { p_provider: "textbee" }),
+  ]);
+  const paused = new Set(((pauses ?? []) as { key: string; paused: boolean }[]).filter((p) => p.paused).map((p) => p.key));
+  const dbReasons = (ch: "email" | "sms") => {
+    const r: string[] = [];
+    if (!sw) r.push("The live-integration migration isn't applied in this database.");
+    else {
+      if (!sw.replies?.enabled || !sw.replies?.[ch]) r.push(`Live ${ch === "email" ? "email" : "SMS"} replies are switched off in the database.`);
+      if (!sw.integration_secret_set) r.push("The integration secret isn't set in the database.");
+    }
+    if (paused.has("all") || paused.has(ch === "email" ? "email_replies" : "sms_replies")) r.push("Paused by the emergency stop.");
+    return r;
+  };
+  const email = [...emailReadiness(cfg), ...dbReasons("email")];
+  const sms = [...smsReadiness(cfg), ...dbReasons("sms")];
+  return {
+    email: { available: email.length === 0, reasons: email },
+    sms: { available: sms.length === 0, reasons: sms },
+    presend: presend.data ?? null,
+    atlasMake: cfg.atlasAssist && !paused.has("atlas_make") && !paused.has("all"),
+    handover: cfg.handover && !paused.has("handover_delivery") && !paused.has("all"),
+    usage: usage.data ?? null,
+  };
+}
+
+export async function listHandoverDeliveries(handoverId: string): Promise<{ id: string; status: string; destination: string; createdAt: string; error: string | null }[]> {
+  const supabase = await db();
+  const { data } = await supabase.from("nrr_handover_deliveries").select("id, status, destination, created_at, error").eq("handover_id", handoverId).order("created_at", { ascending: false });
+  return ((data ?? []) as any[]).map((d) => ({ id: d.id, status: d.status, destination: d.destination, createdAt: d.created_at, error: d.error }));
+}
+
+export async function listReplyDispatches(conversationDraftIds: string[]): Promise<{ id: string; draftId: string; provider: string; status: string; blockReason: string | null; errorCode: string | null; error: string | null; createdAt: string }[]> {
+  if (!conversationDraftIds.length) return [];
+  const supabase = await db();
+  const { data } = await supabase.from("nrr_reply_dispatches").select("id, draft_id, provider, status, block_reason, error_code, error, created_at").in("draft_id", conversationDraftIds).order("created_at", { ascending: false }).limit(20);
+  return ((data ?? []) as any[]).map((d) => ({ id: d.id, draftId: d.draft_id, provider: d.provider, status: d.status, blockReason: d.block_reason, errorCode: d.error_code, error: d.error, createdAt: d.created_at }));
 }

@@ -7,12 +7,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAction } from "@/components/revenue-intelligence/use-action";
 import {
-  addNoteAction, clearReviewAction, confirmHandoverAction, correctClassificationAction, handoverEventAction, markConversationAction, prepareHandoverAction,
+  addNoteAction, clearReviewAction, confirmHandoverAction, deliverHandoverAction, correctClassificationAction, handoverEventAction, markConversationAction, prepareHandoverAction,
   recordFactAction, reminderAction, runAssistAction, setTemplateAction, suggestHandoverAction, updateConversationAction,
 } from "@/lib/actions/conversations";
 import type { AssistOutput } from "@/lib/conversations/assist";
 import { CLASSIFICATIONS, CLASSIFICATION_LABELS, isClassification } from "@/lib/conversations/classification";
-import type { Thread } from "@/lib/data/conversations";
+import type { LiveState, Thread } from "@/lib/data/conversations";
 import { Composer } from "./composer";
 
 const card = "rounded-2xl border border-line bg-surface p-4 shadow-card";
@@ -20,14 +20,14 @@ const input = "block w-full rounded-xl border border-line px-3 py-2 text-sm";
 const dt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 
 /** The interactive side of a thread: actions, reply, Atlas, qualification, handover, notes. */
-export function ThreadWorkspace({ thread, canEdit, isAdmin, now }: { thread: Thread; canEdit: boolean; isAdmin: boolean; now: string }) {
+export function ThreadWorkspace({ thread, canEdit, isAdmin, now, live }: { thread: Thread; canEdit: boolean; isAdmin: boolean; now: string; live?: LiveState | null }) {
   const [inject, setInject] = useState<{ text: string; nonce: number } | null>(null);
   return (
     <div className="space-y-4">
-      <div id="reply" className={card}><Composer thread={thread} canEdit={canEdit} inject={inject} /></div>
-      <div id="assist" className={card}><AssistPanel thread={thread} canEdit={canEdit} onUse={(text) => setInject({ text, nonce: Date.now() })} /></div>
+      <div id="reply" className={card}><Composer thread={thread} canEdit={canEdit} inject={inject} live={live} /></div>
+      <div id="assist" className={card}><AssistPanel thread={thread} canEdit={canEdit} atlasMake={!!live?.atlasMake} onUse={(text) => setInject({ text, nonce: Date.now() })} /></div>
       <div id="qualify" className={card}><QualificationPanel thread={thread} canEdit={canEdit} /></div>
-      <div id="handover" className={card}><HandoverPanel thread={thread} canEdit={canEdit} now={now} /></div>
+      <div id="handover" className={card}><HandoverPanel thread={thread} canEdit={canEdit} now={now} handoverLive={!!live?.handover} /></div>
       <div id="notes" className={card}><NotesPanel thread={thread} canEdit={canEdit} isAdmin={isAdmin} now={now} /></div>
     </div>
   );
@@ -75,13 +75,13 @@ export function ThreadActions({ thread, canEdit, isAdmin }: { thread: Thread; ca
 }
 
 // -------------------------------------------------------------------- Atlas
-function AssistPanel({ thread, canEdit, onUse }: { thread: Thread; canEdit: boolean; onUse: (text: string) => void }) {
+function AssistPanel({ thread, canEdit, onUse, atlasMake }: { thread: Thread; canEdit: boolean; onUse: (text: string) => void; atlasMake: boolean }) {
   const { run, pending } = useAction();
   const [out, setOut] = useState<AssistOutput | null>((thread.lastAssist?.output as AssistOutput) ?? null);
   const [reason, setReason] = useState("");
   const [cls, setCls] = useState<string>(thread.lead?.classification ?? "");
   const stale = !!out && thread.lastAssist?.basedOnMessageId !== null && thread.messages.filter((m) => m.direction === "inbound").at(-1)?.id !== thread.lastAssist?.basedOnMessageId;
-  const ask = (mode: "local" | "mock_agent") => run(() => runAssistAction({ conversationId: thread.id, mode }), { onDone: setOut, refresh: false });
+  const ask = (mode: "local" | "mock_agent" | "make") => run(() => runAssistAction({ conversationId: thread.id, mode }), { onDone: setOut, refresh: false });
   return (
     <section aria-labelledby="atlas-h" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -89,13 +89,14 @@ function AssistPanel({ thread, canEdit, onUse }: { thread: Thread; canEdit: bool
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" loading={pending} icon={<Sparkles className="size-4" />} onClick={() => ask("local")}>Ask (local rules)</Button>
           <Button size="sm" variant="ghost" loading={pending} onClick={() => ask("mock_agent")}>Ask (mock agent)</Button>
+          {atlasMake && <Button size="sm" variant="secondary" loading={pending} onClick={() => ask("make")}>Ask Atlas AI (NRR 10)</Button>}
         </div>
       </div>
       <p className="text-xs text-muted">Advice only. Atlas uses this client&apos;s published knowledge and this conversation; it never sends, books, changes opt-outs or money. Check everything.</p>
       {!out ? <p className="text-sm text-muted">No assistance yet for this conversation.</p> : (
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={out.source === "local_rules" ? "slate" : "violet"}>Source: {out.source === "local_rules" ? "local rules" : "mock agent"}</Badge>
+            <Badge tone={out.source === "local_rules" ? "slate" : "violet"}>Source: {out.source === "local_rules" ? "local rules" : out.source === "make_agent" ? "Atlas AI (NRR 10)" : "mock agent"}</Badge>
             <Badge tone={out.buying_intent === "high" ? "teal" : "slate"}>Intent: {out.buying_intent}</Badge>
             <Badge tone={out.urgency === "emergency" ? "rose" : out.urgency === "urgent" ? "amber" : "slate"}>Urgency: {out.urgency}</Badge>
             {out.handover_ready ? <Badge tone="teal">Ready to hand over</Badge> : <Badge tone="slate">Not ready to hand over</Badge>}
@@ -201,7 +202,7 @@ function QualificationPanel({ thread, canEdit }: { thread: Thread; canEdit: bool
 }
 
 // -------------------------------------------------------------------- handover
-function HandoverPanel({ thread, canEdit, now }: { thread: Thread; canEdit: boolean; now: string }) {
+function HandoverPanel({ thread, canEdit, now, handoverLive }: { thread: Thread; canEdit: boolean; now: string; handoverLive: boolean }) {
   const { run, pending } = useAction();
   const h = thread.handover;
   const [summary, setSummary] = useState(h?.summary ?? "");
@@ -234,6 +235,7 @@ function HandoverPanel({ thread, canEdit, now }: { thread: Thread; canEdit: bool
                   <Button size="sm" type="submit" loading={pending}>Record job</Button>
                 </form>
               )}
+              {handoverLive && <Button size="sm" onClick={() => run(() => deliverHandoverAction({ handoverId: h.id, conversationId: thread.id }), { success: (d) => d.status === "accepted" ? "Delivered to the client's verified address" : `Delivery ${d.status}: ${d.reason ?? ""}` })}>Deliver to client</Button>}
               <Button size="sm" variant="ghost" onClick={() => run(() => handoverEventAction({ handoverId: h.id, conversationId: thread.id, event: "completed", payload: { note: "Completed" } }), { success: "Recorded" })}>Completed</Button>
               <Button size="sm" variant="ghost" onClick={() => run(() => handoverEventAction({ handoverId: h.id, conversationId: thread.id, event: "lost", payload: { note: "Client reported lost" } }), { success: "Recorded" })}>Lost</Button>
             </div>

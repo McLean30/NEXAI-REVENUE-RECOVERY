@@ -355,7 +355,9 @@ export async function runWorkerAction(input: unknown): Promise<Result<WorkerRepo
 
 // ============================================================ alert preferences
 export async function saveAlertPreferencesAction(input: unknown): Promise<Result> {
-  const p = z.object({ sms_reply: z.boolean(), high_intent: z.boolean(), callback: z.boolean(), urgent_review: z.boolean(), handover_issue: z.boolean(), send_failed: z.boolean() }).strict().safeParse(input);
+  const p = z.object({ sms_reply: z.boolean(), high_intent: z.boolean(), callback: z.boolean(), urgent_review: z.boolean(), handover_issue: z.boolean(), send_failed: z.boolean(),
+    device_problem: z.boolean().optional(), campaign_failed: z.boolean().optional(), daily_summary: z.boolean().optional(),
+    quiet_start_hour: z.number().int().min(0).max(23).nullable().optional(), quiet_end_hour: z.number().int().min(0).max(23).nullable().optional() }).strict().safeParse(input);
   if (!p.success) return fail("invalid", "Invalid preferences.");
   const a = await authorise("view"); if (!a.ok) return a;
   const { error } = await (await db()).from("nrr_alert_preferences").upsert({ user_id: a.userId, ...p.data, updated_at: new Date().toISOString() });

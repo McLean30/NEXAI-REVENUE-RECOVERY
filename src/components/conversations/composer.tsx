@@ -5,8 +5,8 @@ import { CheckCircle2, Send, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
-import { approveReplyAction, discardDraftAction, saveDraftAction, simulateReplyAction, type DraftState } from "@/lib/actions/conversations";
-import type { ReplyDraft, Thread } from "@/lib/data/conversations";
+import { approveReplyAction, discardDraftAction, recheckPhoneAction, saveDraftAction, sendReplyLiveAction, simulateReplyAction, type DraftState } from "@/lib/actions/conversations";
+import type { LiveState, ReplyDraft, Thread } from "@/lib/data/conversations";
 import { analyseSms } from "@/lib/sms/segments";
 import { useRouter } from "next/navigation";
 
@@ -19,7 +19,7 @@ const key = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? cry
  * typed. Any edit withdraws approval. The final button is "Simulate reply":
  * real sending is switched off and nothing leaves the system.
  */
-export function Composer({ thread, canEdit, inject }: { thread: Thread; canEdit: boolean; inject: { text: string; nonce: number } | null }) {
+export function Composer({ thread, canEdit, inject, live }: { thread: Thread; canEdit: boolean; inject: { text: string; nonce: number } | null; live?: LiveState | null }) {
   const router = useRouter();
   const { toast } = useToast();
   const initial: ReplyDraft | null = thread.draft;
@@ -90,6 +90,28 @@ export function Composer({ thread, canEdit, inject }: { thread: Thread; canEdit:
     toast({ tone: "success", title: r.data.duplicate ? "Already recorded." : "Reply simulated. Nothing was sent." });
     setDraft(null); setBody(""); setSaving("idle"); sendKey.current = null; router.refresh();
   }
+  async function sendLive() {
+    if (!draft || draft.status !== "approved") return;
+    if (!sendKey.current) sendKey.current = key();
+    setBusy(true);
+    const r = await sendReplyLiveAction({ draftId: draft.id, version: draft.version, conversationId: thread.id, channel, idempotencyKey: sendKey.current });
+    setBusy(false);
+    if (!r.ok) { setError(r.message); toast({ tone: "error", title: r.message }); router.refresh(); return; }
+    const s = r.data.status;
+    const title = s === "accepted" ? "Sent. The provider accepted it (delivery is confirmed separately)." : s === "blocked" ? `Not sent: ${r.data.reason}` : s === "uncertain" ? "Outcome uncertain: it will NOT be resent. An owner must check and reconcile it." : s === "failed" ? `Not sent: ${r.data.reason}` : `Status: ${s}`;
+    toast({ tone: s === "accepted" ? "success" : "error", title });
+    if (s !== "blocked") { setDraft(null); setBody(""); setSaving("idle"); }
+    sendKey.current = null; router.refresh();
+  }
+  const [phone, setPhone] = useState(live?.presend ?? null);
+  async function recheck() {
+    setBusy(true);
+    const r = await recheckPhoneAction();
+    setBusy(false);
+    if (!r.ok) { toast({ tone: "error", title: r.message }); return; }
+    setPhone((r.data.state as typeof phone) ?? { ok: r.data.ok, reason: r.data.reason });
+    toast({ tone: r.data.ok ? "success" : "error", title: r.data.ok ? "Phone is cleared for live sending (for 10 minutes)." : r.data.reason ?? "The phone isn't available." });
+  }
   async function discard() {
     if (!draft) { setBody(""); return; }
     const r = await discardDraftAction({ draftId: draft.id, conversationId: thread.id });
@@ -141,10 +163,21 @@ export function Composer({ thread, canEdit, inject }: { thread: Thread; canEdit:
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={() => void save()} disabled={busy}>Save draft</Button>
         <Button variant="secondary" icon={<CheckCircle2 className="size-4" />} loading={busy && !approved} disabled={busy || !body.trim() || approved} onClick={approve}>Approve this version</Button>
-        <Button icon={<Send className="size-4" />} loading={busy && approved} disabled={busy || !approved || !perm.ok} onClick={simulate}>Simulate reply</Button>
+        {live?.[channel].available && <Button icon={<Send className="size-4" />} loading={busy && approved} disabled={busy || !approved || !perm.ok || (channel === "sms" && !phone?.ok)} onClick={sendLive}>Send reply</Button>}
+        <Button variant={live?.[channel].available ? "secondary" : "primary"} icon={<Send className="size-4" />} loading={busy && approved} disabled={busy || !approved || !perm.ok} onClick={simulate}>Simulate reply</Button>
         <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={discard} disabled={busy}>Discard</Button>
       </div>
-      <p className="text-xs text-muted">Real sending is switched off. &quot;Simulate reply&quot; records the reply in the thread as simulated; nothing is emailed or texted. A new customer message or any edit withdraws approval.</p>
+      {channel === "sms" && (phone || live?.sms.available) && (
+        <div className={`rounded-xl p-3 text-sm ${phone?.ok ? "bg-teal-50 text-teal-900" : "bg-amber-50 text-amber-900"}`} role="status">
+          <p>{phone?.ok ? "SMS phone cleared for live sending." : phone?.reason ?? "No pre-send check yet."}</p>
+          <Button className="mt-2" size="sm" variant="secondary" loading={busy} onClick={recheck}>Recheck phone (NRR 09C)</Button>
+        </div>
+      )}
+      {live?.[channel].available
+        ? <p className="text-xs text-muted">&quot;Send reply&quot; sends this exact approved version by {channel === "email" ? "Microsoft 365 in the same email thread" : "SMS through Textbee"}. Everything is checked again immediately before sending; an uncertain result is never resent automatically.</p>
+        : <details className="text-xs text-muted"><summary className="cursor-pointer">Real sending is switched off. &quot;Simulate reply&quot; records the reply as simulated; nothing is emailed or texted.</summary>
+            {live && <ul className="mt-1 list-disc pl-5">{live[channel].reasons.map((r) => <li key={r}>{r}</li>)}</ul>}</details>}
+      <p className="text-xs text-muted">A new customer message or any edit withdraws approval.</p>
       <ConfirmDialog open={pendingChannel !== null} title={`Switch this reply to ${pendingChannel === "sms" ? "SMS" : "email"}?`}
         description="The recipient changes to the customer's recorded address for that channel, and permission to contact them on it is checked again. Any approval is withdrawn."
         confirmLabel="Switch channel" onConfirm={confirmChannel} onCancel={() => setPendingChannel(null)} />

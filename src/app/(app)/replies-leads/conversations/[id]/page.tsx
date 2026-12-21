@@ -11,7 +11,8 @@ import { ChannelBadge, ClassificationBadge, PriorityBadge, ReviewFlag, SafeText,
 import { ThreadActions, ThreadWorkspace } from "@/components/conversations/thread-panels";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
-import { getThread, listConversations, type ThreadMessage } from "@/lib/data/conversations";
+import { getLiveState, getThread, listConversations, type ThreadMessage } from "@/lib/data/conversations";
+import { ReconcilePanel } from "@/components/conversations/reconcile-panel";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Conversation" };
@@ -47,7 +48,7 @@ async function Live({ params }: { params: PageProps<"/replies-leads/conversation
   const { id } = await params;
   const staff = await requireStaff();
   const isAdmin = staff.role === "owner" || staff.role === "admin";
-  const [t, list] = await Promise.all([getThread(id), listConversations({})]);
+  const [t, list, live] = await Promise.all([getThread(id), listConversations({}), getLiveState().catch(() => null)]);
   if (t === "not_ready") return (<><PageHeader title="Conversation" /><RiNotReady what="Conversations" /></>);
   if (!t) notFound();
   const canEdit = canEditClients(staff.role);
@@ -88,11 +89,13 @@ async function Live({ params }: { params: PageProps<"/replies-leads/conversation
           </nav>
           <section id="messages" aria-label="Messages" className="rounded-2xl border border-line bg-canvas p-3">
             <ol className="space-y-3">{t.messages.map((m) => <Message key={m.id} m={m} customer={t.customer.firstName ?? "Customer"} />)}</ol>
-            {t.recentReplies.some((r) => r.status === "uncertain") && <p role="alert" className="mt-2 text-sm text-[#9f1c13]">A reply&apos;s outcome is uncertain. It must be reconciled before another attempt.</p>}
+            {t.recentReplies.filter((r) => r.status === "uncertain").map((r) => isAdmin
+              ? <ReconcilePanel key={r.id} draftId={r.id} conversationId={t.id} channel={r.channel} />
+              : <p key={r.id} role="alert" className="mt-2 text-sm text-[#9f1c13]">A reply&apos;s outcome is uncertain. An owner or admin must reconcile it; it won&apos;t be resent.</p>)}
           </section>
-          <div className="xl:hidden"><ThreadWorkspace thread={t} canEdit={canEdit} isAdmin={isAdmin} now={loadedAt} /></div>
+          <div className="xl:hidden"><ThreadWorkspace thread={t} canEdit={canEdit} isAdmin={isAdmin} now={loadedAt} live={live} /></div>
         </div>
-        <div className="hidden min-w-0 xl:block"><ThreadWorkspace thread={t} canEdit={canEdit} isAdmin={isAdmin} now={loadedAt} /></div>
+        <div className="hidden min-w-0 xl:block"><ThreadWorkspace thread={t} canEdit={canEdit} isAdmin={isAdmin} now={loadedAt} live={live} /></div>
       </div>
     </>
   );
