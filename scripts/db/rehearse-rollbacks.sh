@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# LOCAL ONLY. Applies every migration to a scratch database, runs the Revenue Intelligence and multichannel
+# LOCAL ONLY. Applies every migration to a scratch database, runs the Customer Intelligence, Revenue Intelligence and multichannel
 # rollbacks in reverse order, then re-runs the pre-branch SQL suites. Never point this
 # at a shared database. Run as postgres:  su postgres -c "cd $(pwd) && bash scripts/db/rehearse-rollbacks.sh"
 DB=nrr_rollback_rehearsal
 psql -q -d postgres -c "drop database if exists $DB" -c "create database $DB" 2>/dev/null
 psql -q -v ON_ERROR_STOP=1 -d $DB -f scripts/db/supabase-auth-stub.sql >/dev/null
 for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "MIGRATION FAILED $f"; exit 1; }; done
+for r in 20261221130000_nrr_prospect_audits 20261221120000_nrr_customer_intelligence; do
+  out=$(psql -q -v ON_ERROR_STOP=1 -d $DB -f supabase/rollbacks/$r.rollback.sql 2>&1) && echo "OK   $r" || { echo "FAIL $r"; echo "$out" | grep -i error | head -3; }
+done
+# With Customer Intelligence rolled back, the Build 1 suites still pass.
+for t in scripts/db/nrr-revenue-intelligence-test.sql scripts/db/nrr-migration-review-test.sql scripts/db/nrr-client-deletion-test.sql scripts/db/nrr-phase6-test.sql; do
+  echo "after Customer Intelligence rollback: $t: $(psql -q -d $DB -f $t 2>&1 | grep -oE 'NRR_RLS_REPORT.*|ERROR.*' | head -1)"
+done
 for r in 20261220170000_nrr_review_fixes 20261220160000_nrr_reports_overview 20261220150000_nrr_commission 20261220140000_nrr_jobs_payments 20261220130000_nrr_fill_my_diary 20261220120000_nrr_quotation_recovery; do
   out=$(psql -q -v ON_ERROR_STOP=1 -d $DB -f supabase/rollbacks/$r.rollback.sql 2>&1) && echo "OK   $r" || { echo "FAIL $r"; echo "$out" | grep -i error | head -3; }
 done
