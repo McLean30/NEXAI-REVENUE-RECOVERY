@@ -145,7 +145,7 @@ $$;
 /** The detailed classification (one of 14) after NRR 04, decided server-side; never overrides a person. */
 create function public.nrr_inbound_set_detailed_classification(p_secret text, p_reply_id uuid, p_classification text, p_source text) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
-declare r public.nrr_replies;
+declare r public.nrr_replies; v_final text := p_classification; v_src text := p_source;
 begin
   perform nrr_private.check_inbound_secret(p_secret);
   if p_classification not in ('interested', 'quotation_requested', 'callback_requested', 'appointment_requested', 'customer_question', 'objection', 'interested_later',
@@ -156,9 +156,15 @@ begin
   select * into r from public.nrr_replies where id = p_reply_id for update;
   if r.id is null then raise exception 'unknown reply' using errcode = 'P0002'; end if;
   if exists (select 1 from public.nrr_classification_reviews x where x.reply_id = r.id) then return jsonb_build_object('status', 'kept_human_decision'); end if;
-  update public.nrr_replies set classification = p_classification, updated_at = now() where id = r.id;
-  perform nrr_private.audit(r.client_id, 'reply', r.id::text, 'reply_detailed_classification', format('Detailed classification %s (%s).', p_classification, p_source), '{}'::jsonb);
-  return jsonb_build_object('status', 'saved', 'classification', p_classification);
+  -- Deterministic rules outrank the AI for opt-outs and possible emergencies (both only ever make handling MORE cautious).
+  if r.reply_text ~* '^\s*(stop|stopall|unsubscribe|end|quit|cancel)\s*[.!]?\s*$' or r.reply_text ~* '(unsubscribe|remove me from|stop (emailing|texting|messaging|contacting) me)' then
+    v_final := 'opt_out'; v_src := 'deterministic';
+  elsif r.reply_text ~* '(smell(s|ing)? (of )?gas|gas leak|carbon monoxide|co alarm|sparking|burning smell|smoke|flooding)' then
+    v_final := 'potential_safety_emergency'; v_src := 'deterministic';
+  end if;
+  update public.nrr_replies set classification = v_final, updated_at = now() where id = r.id;
+  perform nrr_private.audit(r.client_id, 'reply', r.id::text, 'reply_detailed_classification', format('Detailed classification %s (%s).', v_final, v_src), '{}'::jsonb);
+  return jsonb_build_object('status', 'saved', 'classification', v_final, 'source', v_src);
 end;
 $$;
 
@@ -1200,6 +1206,23 @@ begin
 end;
 $$;
 
+
+/** Which database live switches are on (booleans only; never secret values). */
+create function public.nrr_live_switches() returns jsonb language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from public.nrr_staff s where s.user_id = auth.uid() and s.is_active) then raise exception 'Not permitted' using errcode = '42501'; end if;
+  return jsonb_build_object(
+    'replies', (select jsonb_build_object('enabled', enabled, 'email', email_enabled, 'sms', sms_enabled) from nrr_private.reply_send_config where id = 1),
+    'followups', (select jsonb_build_object('dispatch', dispatch_enabled, 'auto', auto_mode_enabled) from nrr_private.followup_config where id = 1),
+    'integration_secret_set', (select secret_sha256 is not null from nrr_private.integration_config where id = 1),
+    'inbound_capture', (select to_jsonb(c) ->> 'enabled' from nrr_private.inbound_reply_config c where id = 1),
+    'sms_capture', (select enabled from nrr_private.sms_ingest_config where id = 1),
+    'atlas_tools', (select enabled from nrr_private.atlas_tool_config where id = 1),
+    'job_schedules', (select jsonb_object_agg(job, enabled) from public.nrr_job_schedules));
+end;
+$$;
+revoke all on function public.nrr_live_switches() from public, anon;
+grant execute on function public.nrr_live_switches() to authenticated;
 
 -- -----------------------------------------------------------------------------
 -- Access

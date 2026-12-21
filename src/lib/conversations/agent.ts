@@ -51,7 +51,7 @@ const FORBIDDEN = [
 ] as const;
 
 /** Validate and police an agent's `atlas_response`. */
-export function parseAgentAnswer(raw: unknown, input: AssistInput): AssistOutput {
+export function parseAgentAnswer(raw: unknown, input: AssistInput, source: "mock_agent" | "make_agent" = "mock_agent"): AssistOutput {
   const local = localAssist(input);
   let parsed: z.infer<typeof AgentJson>;
   try {
@@ -81,7 +81,7 @@ export function parseAgentAnswer(raw: unknown, input: AssistInput): AssistOutput
   if (finalCls !== cls) warnings.push("The agent's classification was overridden by the safety/opt-out rules.");
   return {
     ...local,
-    source: "mock_agent",
+    source,
     summary: parsed.summary,
     buying_intent: HUMAN_ONLY.has(finalCls) ? local.buying_intent : parsed.buying_intent,
     urgency: local.urgency === "emergency" ? "emergency" : parsed.urgency,

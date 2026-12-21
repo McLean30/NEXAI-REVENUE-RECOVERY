@@ -157,7 +157,7 @@ export async function simulateReplyAction(input: unknown): Promise<Result<{ stat
 
 // ============================================================ Atlas assistance
 export async function runAssistAction(input: unknown): Promise<Result<AssistOutput>> {
-  const p = z.object({ conversationId: uuid, mode: z.enum(["local", "mock_agent"]) }).strict().safeParse(input);
+  const p = z.object({ conversationId: uuid, mode: z.enum(["local", "mock_agent", "make"]) }).strict().safeParse(input);
   if (!p.success) return fail("invalid", "Invalid request.");
   const a = await authorise("view"); if (!a.ok) return a;
   const { getThread } = await import("@/lib/data/conversations");
@@ -170,7 +170,15 @@ export async function runAssistAction(input: unknown): Promise<Result<AssistOutp
     facts: t.facts.map((f) => ({ key: f.key, value: f.value, source: f.source })), templateFields: tpl?.fields ?? null,
     knowledge: t.knowledge, needsReview: t.needsReview, optedOut: t.optedOut,
   };
-  const out = p.data.mode === "mock_agent" ? parseAgentAnswer(mockAgent(assistInput), assistInput) : localAssist(assistInput);
+  let out: AssistOutput;
+  if (p.data.mode === "make") {
+    const { liveConfig } = await import("@/lib/live/config");
+    if (!liveConfig().atlasAssist) return fail("disabled", "Atlas AI (NRR 10) isn't enabled on this server. Use the local rules.");
+    const { makeAssist } = await import("@/lib/live/atlas-assist");
+    out = await makeAssist(await db(), assistInput, { conversationId: t.id, clientId: t.clientId, operatorId: a.userId });
+  } else {
+    out = p.data.mode === "mock_agent" ? parseAgentAnswer(mockAgent(assistInput), assistInput) : localAssist(assistInput);
+  }
   const rec = await rpc("nrr_atlas_assist_record", { p_conversation_id: t.id, p_source: out.source, p_output: out, p_knowledge_ids: out.sources.map((s) => s.id) }, "Couldn't save the assistance.");
   if (!rec.ok) return rec;
   refresh(t.id); return ok(out);
@@ -353,4 +361,62 @@ export async function saveAlertPreferencesAction(input: unknown): Promise<Result
   const { error } = await (await db()).from("nrr_alert_preferences").upsert({ user_id: a.userId, ...p.data, updated_at: new Date().toISOString() });
   if (error) return dbFail(error, "Couldn't save your alert settings.");
   revalidatePath("/settings"); return ok(undefined);
+}
+
+// ============================================================ live (disabled unless every switch is on)
+/** Send an approved reply for real: the user claims it (database checks), then the server dispatches it. */
+export async function sendReplyLiveAction(input: unknown): Promise<Result<{ status: string; reason?: string }>> {
+  const p = z.object({ draftId: uuid, version: z.number().int().min(1), conversationId: uuid, channel: z.enum(["email", "sms"]), idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/) }).strict().safeParse(input);
+  if (!p.success) return fail("invalid", "Invalid request.");
+  const a = await authorise("edit"); if (!a.ok) return a;
+  const { liveConfig, emailReadiness, smsReadiness } = await import("@/lib/live/config");
+  const cfg = liveConfig();
+  const missing = p.data.channel === "email" ? emailReadiness(cfg) : smsReadiness(cfg);
+  if (missing.length) return fail("disabled", `Live ${p.data.channel === "email" ? "email" : "SMS"} replies aren't available: ${missing[0]}`);
+  const claim = await rpc<{ status: string; duplicate?: boolean; message?: string }>("nrr_reply_send",
+    { p_draft_id: p.data.draftId, p_version: p.data.version, p_idempotency_key: p.data.idempotencyKey, p_simulate: false }, "Couldn't claim the reply.");
+  if (!claim.ok) return claim;
+  if (claim.data.status === "blocked") { refresh(p.data.conversationId); return fail("stale", claim.data.message ?? "Approve the reply again."); }
+  if (claim.data.duplicate) { refresh(p.data.conversationId); return ok({ status: claim.data.status }); }
+  const { dispatchReply } = await import("@/lib/live/dispatch");
+  const { serviceDb } = await import("@/lib/live/service-db");
+  const out = await dispatchReply(p.data.draftId, { db: serviceDb() });
+  refresh(p.data.conversationId);
+  return ok({ status: out.status, reason: out.reason });
+}
+
+/** Run NRR 09C for the configured phone and record the result (a check, not a send). */
+export async function recheckPhoneAction(): Promise<Result<{ ok: boolean; reason?: string; state?: Record<string, unknown> }>> {
+  const a = await authorise("edit"); if (!a.ok) return a;
+  const { runPresendCheck } = await import("@/lib/live/dispatch");
+  const { serviceDb } = await import("@/lib/live/service-db");
+  const r = await runPresendCheck({ db: serviceDb() });
+  revalidatePath("/settings/integrations");
+  return ok(r);
+}
+
+export async function reconcileReplyAction(input: unknown): Promise<Result> {
+  const p = z.object({ draftId: uuid, conversationId: uuid, result: z.enum(["sent", "not_sent"]), note: z.string().trim().min(5).max(500) }).strict().safeParse(input);
+  if (!p.success) return fail("invalid", "Choose sent or not sent and say how you checked.");
+  const a = await authorise("admin"); if (!a.ok) return a;
+  const r = await rpc("nrr_reply_reconcile", { p_draft_id: p.data.draftId, p_result: p.data.result, p_note: p.data.note }, "Couldn't reconcile.");
+  if (!r.ok) return r;
+  refresh(p.data.conversationId); return ok(undefined);
+}
+
+/** Deliver a confirmed handover to the client's VERIFIED address through NRR 13. */
+export async function deliverHandoverAction(input: unknown): Promise<Result<{ status: string; reason?: string }>> {
+  const p = z.object({ handoverId: uuid, conversationId: uuid }).strict().safeParse(input);
+  if (!p.success) return fail("invalid", "Invalid request.");
+  const a = await authorise("edit"); if (!a.ok) return a;
+  const { liveConfig } = await import("@/lib/live/config");
+  if (!liveConfig().handover) return fail("disabled", "Handover delivery isn't enabled on this server. The handover stays recorded as simulated.");
+  const { randomUUID } = await import("node:crypto");
+  const begin = await rpc<Parameters<typeof import("@/lib/live/dispatch").deliverHandover>[0]>("nrr_handover_delivery_begin", { p_handover_id: p.data.handoverId, p_request_id: randomUUID() }, "Couldn't start delivery.");
+  if (!begin.ok) return begin;
+  const { deliverHandover } = await import("@/lib/live/dispatch");
+  const { serviceDb } = await import("@/lib/live/service-db");
+  const out = await deliverHandover(begin.data, { db: serviceDb() });
+  refresh(p.data.conversationId);
+  return ok({ status: out.status, reason: out.reason });
 }

@@ -31,7 +31,7 @@ export interface AssistInput {
 export type Intent = "high" | "medium" | "low" | "none";
 export type Urgency = "emergency" | "urgent" | "soon" | "flexible" | "unknown";
 export interface AssistOutput {
-  source: "local_rules" | "mock_agent";
+  source: "local_rules" | "mock_agent" | "make_agent";
   summary: string;
   evidence: { quote: string; messageId: string | null }[];
   buying_intent: Intent;

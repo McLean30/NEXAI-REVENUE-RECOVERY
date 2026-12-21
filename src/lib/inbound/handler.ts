@@ -29,6 +29,7 @@ import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
+import { detailedFromNrr04 } from "@/lib/conversations/nrr04-detail";
 import { parseNrr04Response } from "@/lib/integrations/nrr04-response";
 import { htmlToText, isAutomatedMessage, minimiseReplyText } from "./minimise";
 import { after } from "next/server";
@@ -280,6 +281,13 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   const d = (data ?? {}) as Record<string, unknown>;
   if (d.status === "mailbox_paused") return reply(202, "mailbox_paused");
   const status = d.status === "duplicate" ? "duplicate" : "captured";
+  // Microsoft 365 ids (NRR 06, optional): needed to thread a later one-to-one reply to this exact message.
+  const providerMessageId = str(body.provider_message_id, 300);
+  if (providerMessageId && typeof d.id === "string" && typeof d.message_key === "string") {
+    const { error: pe } = await db.rpc("nrr_inbound_set_provider_ids", { p_secret: dbSecret, p_message_id: d.id, p_message_key: d.message_key, p_provider_message_id: providerMessageId,
+      p_internet_message_id: str(body.message_id, 300), p_provider_conversation_id: str(body.provider_conversation_id, 300) });
+    if (pe) console.warn("[inbound] provider ids not recorded", { code: pe.code ?? "unknown" });
+  }
   console.info("[inbound] message processed", { status, routed: d.client_matched === true || d.needs_analysis === true });
   // A genuine campaign reply that has just entered the dashboard: alert the owner's phone (once; never for duplicates or unrouted mail).
   if (status === "captured" && d.client_matched === true && typeof d.id === "string" && typeof d.message_key === "string") {
@@ -318,11 +326,24 @@ export async function handleInboundClassification(req: Request, deps: InboundDep
   if (error) return dbRefusal("classification", error);
   const d = (data ?? {}) as Record<string, unknown>;
   const status = d.status === "duplicate" ? "duplicate" : "saved";
+  // The detailed class (14) from NRR 04's structured field or bracketed tag. The database applies the
+  // deterministic opt-out/emergency rules first and never overrides a person's decision. Best effort:
+  // the lead is already saved with its broad category, so a failure here loses nothing.
+  let detailed: string | null = null;
+  if (status === "saved" && typeof d.reply_id === "string") {
+    const det = detailedFromNrr04({ summary: an.summary, classification: (body.analysis as Record<string, unknown>).classification,
+      detailed_classification: (body.analysis as Record<string, unknown>).detailed_classification });
+    if (det.classification) {
+      const { data: dc, error: de } = await db.rpc("nrr_inbound_set_detailed_classification", { p_secret: dbSecret, p_reply_id: d.reply_id, p_classification: det.classification, p_source: det.source });
+      if (!de) detailed = (dc as { classification?: string } | null)?.classification ?? null;
+    }
+  }
   console.info("[inbound] classification processed", { status });
   return reply(200, status, {
     reply_id: d.reply_id ?? null,
     ...(status === "saved" ? {
       category: d.category, contact_linked: d.contact_linked === true, campaign_linked: d.campaign_linked === true, suppression_review: d.suppression_review === true,
+      ...(detailed ? { classification: detailed } : {}),
     } : {}),
   });
 }

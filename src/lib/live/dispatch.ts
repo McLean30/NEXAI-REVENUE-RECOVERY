@@ -1,0 +1,185 @@
+import "server-only";
+/**
+ * Server-only dispatch orchestration. Each step goes through the database with
+ * the integration secret: begin (final checks, single in-flight record) →
+ * provider → finish (acknowledgement, failure or uncertainty). An uncertain
+ * outcome is recorded and never retried automatically; reconciliation is a
+ * separate owner/admin action.
+ */
+import { randomUUID } from "node:crypto";
+import { makeApiConfig } from "@/lib/integrations/make-api";
+import { getVapidConfig } from "@/lib/push/config";
+import { sendWebPush, type PushSender } from "@/lib/push/sender";
+import { readSmsConfig } from "@/lib/sms/config";
+import { providerFor, type SmsProvider } from "@/lib/sms/provider";
+import { sendTransactional } from "./brevo-transactional";
+import { liveConfig } from "./config";
+import { runAndWait } from "./make-run";
+import { buildNrr13Request, sendViaNrr13, type Nrr13Outcome } from "./nrr13";
+import { presendFromRun } from "./nrr09c";
+import { sendSingleSms } from "./nrr07-single";
+import type { ServiceDb } from "./service-db";
+
+type Env = Record<string, string | undefined>;
+export interface DispatchDeps { db: ServiceDb; env?: Env; fetchImpl?: typeof fetch; sms?: SmsProvider; sleep?: (ms: number) => Promise<void>; push?: PushSender; waitMs?: number }
+export type DispatchOutcome = { status: "accepted" | "failed" | "uncertain" | "blocked" | "duplicate" | "not_configured" | "unchanged"; reason?: string };
+
+const err = (e: { message?: string } | null) => (e?.message ?? "database error").slice(0, 200);
+
+// ------------------------------------------------------------------ replies
+export async function dispatchReply(draftId: string, d: DispatchDeps): Promise<DispatchOutcome> {
+  const env = d.env ?? process.env;
+  const cfg = liveConfig(env);
+  if (!cfg.secret) return { status: "not_configured", reason: "NRR_INTEGRATION_DB_SECRET isn't set." };
+  const requestId = randomUUID();
+  const { data: b, error } = await d.db.rpc("nrr_reply_dispatch_begin", { p_secret: cfg.secret, p_draft_id: draftId, p_request_id: requestId, p_device_ref: cfg.sms.deviceRef });
+  if (error) return { status: "blocked", reason: err(error) };
+  if (b.status === "blocked") return { status: "blocked", reason: b.reason };
+  if (b.status === "duplicate") return { status: "duplicate" };
+  let out: { outcome: "accepted"; providerMessageId: string; internetMessageId?: string | null; executionId?: string } | { outcome: "failed" | "uncertain"; errorCode: string; error: string; executionId?: string };
+  if (b.channel === "email") {
+    const make = makeApiConfig(env);
+    if (!cfg.email.enabled || !make || !cfg.email.scenarioId || !cfg.email.mailbox) out = { outcome: "failed", errorCode: "not_configured", error: "Microsoft 365 replies aren't configured on this server." };
+    else {
+      const built = buildNrr13Request({ request_id: requestId, kind: "customer_reply", mailbox: cfg.email.mailbox, client_id: b.client_id, client_name: b.client_name, conversation_id: b.conversation_id,
+        customer_id: b.customer_id, draft_id: b.draft_id, draft_version: b.version, to: b.to, subject: b.subject ?? "", body_text: b.body_text, reply_to_message_id: b.reply_to_message_id,
+        internet_message_id: b.internet_message_id, provider_conversation_id: b.provider_conversation_id });
+      out = !built.ok ? { outcome: "failed", errorCode: `local_${built.reason}`, error: "The reply failed a final local check." }
+        : await sendViaNrr13(make, cfg.email.scenarioId, built.request, { fetchImpl: d.fetchImpl, sleep: d.sleep, waitMs: d.waitMs }) as Nrr13Outcome;
+    }
+  } else {
+    const provider = d.sms ?? providerFor(readSmsConfig(env), env, d.fetchImpl);
+    out = !cfg.sms.enabled ? { outcome: "failed", errorCode: "not_configured", error: "Live SMS replies aren't configured on this server." }
+      : await sendSingleSms({ requestId, clientId: b.client_id, campaignRef: b.sms_campaign_id ?? b.conversation_id, conversationId: b.conversation_id, customerId: b.customer_id,
+          phone: b.to, message: b.body_text, deviceRef: b.device_id, kind: "direct_reply" }, provider);
+  }
+  const { error: fe } = await d.db.rpc("nrr_reply_dispatch_finish", {
+    p_secret: cfg.secret, p_request_id: requestId, p_outcome: out.outcome,
+    p_provider_message_id: out.outcome === "accepted" ? out.providerMessageId : null,
+    p_internet_message_id: out.outcome === "accepted" ? out.internetMessageId ?? null : null,
+    p_execution_id: out.executionId ?? null, p_error_code: out.outcome === "accepted" ? null : out.errorCode, p_error: out.outcome === "accepted" ? null : out.error,
+  });
+  // If even recording failed, the dispatch row stays "requested": visible and never retried.
+  if (fe) return { status: "uncertain", reason: "The provider answered but the result couldn't be recorded. Check before doing anything else." };
+  return { status: out.outcome, reason: out.outcome === "accepted" ? undefined : out.error };
+}
+
+// ------------------------------------------------------------------ NRR 09C
+export async function runPresendCheck(d: DispatchDeps): Promise<{ ok: boolean; state?: Record<string, unknown>; reason?: string }> {
+  const env = d.env ?? process.env;
+  const cfg = liveConfig(env);
+  const make = makeApiConfig(env);
+  if (!cfg.presend.enabled || !make || !cfg.secret) return { ok: false, reason: "The pre-send check (NRR 09C) isn't enabled on this server." };
+  if (!cfg.sms.deviceRef) return { ok: false, reason: "NRR_SMS_DEVICE_ID isn't set." };
+  const requestId = randomUUID();
+  const run = await runAndWait(make, cfg.presend.scenarioId, { request_id: requestId, device_id: cfg.sms.deviceRef, check_kind: "pre_send" }, { fetchImpl: d.fetchImpl, sleep: d.sleep, waitMs: d.waitMs ?? 30_000 });
+  const p = presendFromRun(run);
+  if (!p.ok) return { ok: false, reason: p.reason };
+  const { data, error } = await d.db.rpc("nrr_sms_record_presend", { p_secret: cfg.secret, p_device_ref: cfg.sms.deviceRef, p_request_id: requestId, p_result: p.result });
+  if (error) return { ok: false, reason: err(error) };
+  return { ok: !!data?.ok, state: data, reason: data?.ok ? undefined : data?.reason };
+}
+
+// ------------------------------------------------------------------ follow-ups
+export async function dispatchFollowupAttempt(attemptId: string, d: DispatchDeps): Promise<DispatchOutcome> {
+  const env = d.env ?? process.env;
+  const cfg = liveConfig(env);
+  if (!cfg.secret || !cfg.followups) return { status: "not_configured", reason: "Follow-up dispatch isn't enabled on this server." };
+  const { data: b, error } = await d.db.rpc("nrr_followup_dispatch_begin", { p_secret: cfg.secret, p_attempt_id: attemptId, p_device_ref: cfg.sms.deviceRef });
+  if (error) return { status: "blocked", reason: err(error) };
+  if (b.status !== "ready") return { status: b.status === "blocked" ? "blocked" : "unchanged", reason: b.reason };
+  let out: { outcome: "accepted"; id: string } | { outcome: "failed" | "uncertain"; error: string };
+  if (b.channel === "email") {
+    const r = await sendTransactional({ requestId: attemptId, to: b.to, toName: b.first_name, senderEmail: b.sender, senderName: b.client_name, replyTo: null, subject: b.subject ?? "",
+      text: b.body, tags: ["nrr-followup"] }, { env, fetchImpl: d.fetchImpl });
+    out = r.outcome === "accepted" ? { outcome: "accepted", id: r.messageId } : { outcome: r.outcome, error: r.error };
+  } else {
+    const provider = d.sms ?? providerFor(readSmsConfig(env), env, d.fetchImpl);
+    const r = await sendSingleSms({ requestId: attemptId, clientId: b.client_id, campaignRef: b.sms_campaign_id ?? b.sequence_id, conversationId: null, customerId: b.customer_id,
+      phone: b.to, message: b.body, deviceRef: b.device_id, kind: "followup" }, provider);
+    out = r.outcome === "accepted" ? { outcome: "accepted", id: r.providerMessageId } : { outcome: r.outcome, error: r.error };
+  }
+  const { error: fe } = await d.db.rpc("nrr_followup_dispatch_finish", { p_secret: cfg.secret, p_attempt_id: attemptId, p_outcome: out.outcome,
+    p_provider_message_id: out.outcome === "accepted" ? out.id : null, p_error: out.outcome === "accepted" ? null : out.error });
+  if (fe) return { status: "uncertain", reason: "The provider answered but the result couldn't be recorded." };
+  return { status: out.outcome, reason: out.outcome === "accepted" ? undefined : out.error };
+}
+
+export interface WorkerReport { acquired: boolean; claimed: number; dispatched: number; blocked: number; failed: number; uncertain: number; errors: string[] }
+
+/** The scheduled worker: one at a time (lease), auto-claims (automatic mode only), then dispatches claimed attempts. */
+export async function runFollowupWorker(d: DispatchDeps, trigger: "schedule" | "manual" = "schedule"): Promise<WorkerReport> {
+  const env = d.env ?? process.env;
+  const cfg = liveConfig(env);
+  const rep: WorkerReport = { acquired: false, claimed: 0, dispatched: 0, blocked: 0, failed: 0, uncertain: 0, errors: [] };
+  if (!cfg.secret || !cfg.followups) { rep.errors.push("Follow-up dispatch isn't enabled."); return rep; }
+  const holder = randomUUID();
+  const { data: lease, error } = await d.db.rpc("nrr_worker_begin", { p_secret: cfg.secret, p_worker: "followup_dispatch", p_holder: holder, p_trigger: trigger, p_ttl_seconds: 300 });
+  if (error || !lease?.acquired) { if (error) rep.errors.push(err(error)); return rep; }
+  rep.acquired = true;
+  let status = "succeeded";
+  try {
+    const { data: due } = await d.db.rpc("nrr_followup_service_due", { p_secret: cfg.secret, p_limit: 50 });
+    rep.claimed = (due?.claimed ?? []).length;
+    const { data: pending } = await d.db.rpc("nrr_followup_service_pending", { p_secret: cfg.secret, p_limit: 50 });
+    for (const id of (pending ?? []) as string[]) {
+      const r = await dispatchFollowupAttempt(id, d);
+      if (r.status === "accepted") rep.dispatched++; else if (r.status === "blocked") rep.blocked++; else if (r.status === "failed") rep.failed++; else if (r.status === "uncertain") rep.uncertain++;
+    }
+    if (rep.failed || rep.uncertain) status = "partial";
+  } catch (e) {
+    status = "failed"; rep.errors.push(e instanceof Error ? e.message.slice(0, 200) : "worker error");
+  } finally {
+    await d.db.rpc("nrr_worker_end", { p_secret: cfg.secret, p_worker: "followup_dispatch", p_holder: holder, p_run_id: lease.run_id, p_status: status, p_result: { ...rep, errors: undefined }, p_error: rep.errors[0] ?? null });
+  }
+  return rep;
+}
+
+// ------------------------------------------------------------------ handover
+export async function deliverHandover(payload: { request_id: string; client_id: string; client_name: string; to: string; summary: string; details: Record<string, string>; callback_requested: boolean; caveats: string | null; reference: string },
+  d: DispatchDeps): Promise<DispatchOutcome> {
+  const env = d.env ?? process.env;
+  const cfg = liveConfig(env);
+  const make = makeApiConfig(env);
+  let out: Nrr13Outcome;
+  if (!cfg.handover || !make || !cfg.email.scenarioId || !cfg.email.mailbox) out = { outcome: "failed", errorCode: "not_configured", error: "Handover delivery isn't configured on this server." };
+  else {
+    const LABELS: Record<string, string> = { customer_name: "Customer", contact_method: "Preferred contact", contact_value: "Contact", area: "Area", service: "Service", urgency: "Urgency", requested_time: "Preferred time", job_details: "Job details", quote_ref: "Quotation" };
+    const lines = Object.entries(payload.details).filter(([k]) => k in LABELS).map(([k, v]) => `${LABELS[k]}: ${v}`);
+    const text = [`New enquiry handed over by Nexai (ref ${payload.reference}).`, "", payload.summary, "", ...lines, ...(payload.callback_requested ? ["", "The customer asked for a call back."] : []),
+      ...(payload.caveats ? ["", `Please note: ${payload.caveats}`] : [])].join("\n");
+    const built = buildNrr13Request({ request_id: payload.request_id, kind: "client_handover", mailbox: cfg.email.mailbox, client_id: payload.client_id, client_name: payload.client_name,
+      conversation_id: null, customer_id: null, draft_id: null, draft_version: null, to: payload.to, subject: `New enquiry from Nexai (ref ${payload.reference})`, body_text: text,
+      reply_to_message_id: null, internet_message_id: null, provider_conversation_id: null });
+    out = built.ok ? await sendViaNrr13(make, cfg.email.scenarioId, built.request, { fetchImpl: d.fetchImpl, sleep: d.sleep, waitMs: d.waitMs }) : { outcome: "failed", errorCode: built.reason, error: "Local check failed." };
+  }
+  if (!cfg.secret) return { status: "not_configured", reason: "NRR_INTEGRATION_DB_SECRET isn't set." };
+  const { error } = await d.db.rpc("nrr_handover_delivery_finish", { p_secret: cfg.secret, p_request_id: payload.request_id, p_outcome: out.outcome,
+    p_provider_message_id: out.outcome === "accepted" ? out.providerMessageId : null, p_error: out.outcome === "accepted" ? null : out.error });
+  if (error) return { status: "uncertain", reason: "The result couldn't be recorded." };
+  return { status: out.outcome, reason: out.outcome === "accepted" ? undefined : out.error };
+}
+
+// ------------------------------------------------------------------ alerts
+export async function dispatchAlerts(d: DispatchDeps): Promise<{ sent: number; failed: number; skipped: string | null }> {
+  const env = d.env ?? process.env;
+  const cfg = liveConfig(env);
+  if (!cfg.secret) return { sent: 0, failed: 0, skipped: "not_configured" };
+  const vapid = getVapidConfig(env);
+  if (!cfg.push || !vapid.ok) return { sent: 0, failed: 0, skipped: "live push disabled" };
+  const { data: batch, error } = await d.db.rpc("nrr_alert_push_batch", { p_secret: cfg.secret, p_limit: 100 });
+  if (error) return { sent: 0, failed: 0, skipped: err(error) };
+  const send = d.push ?? sendWebPush;
+  const results: { alert_id: string; accepted: number; gone: string[] }[] = [];
+  for (const a of (batch ?? []) as { alert_id: string; title: string; body: string; url: string; tag: string; targets: { subscription_id: string; endpoint: string; p256dh: string; auth_secret: string }[] | null }[]) {
+    let accepted = 0; const gone: string[] = [];
+    for (const t of a.targets ?? []) {
+      const r = await send({ id: t.subscription_id, endpoint: t.endpoint, p256dh: t.p256dh, auth_secret: t.auth_secret }, { title: a.title, body: a.body, url: a.url, tag: a.tag }, vapid.config)
+        .catch(() => ({ ok: false as const, status: null, gone: false, transient: true }));
+      if (r.ok) accepted++; else if (r.gone) gone.push(t.subscription_id);
+    }
+    results.push({ alert_id: a.alert_id, accepted, gone });
+  }
+  if (results.length) await d.db.rpc("nrr_alert_push_results", { p_secret: cfg.secret, p_results: results });
+  return { sent: results.filter((r) => r.accepted > 0).length, failed: results.filter((r) => r.accepted === 0).length, skipped: null };
+}

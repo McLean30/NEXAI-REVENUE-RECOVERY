@@ -21,6 +21,7 @@ end;
 $$;
 delete from nrr_private.replaced_functions where migration = '20261223120000';
 
+drop function if exists public.nrr_live_switches();
 drop function if exists public.nrr_alert_queue_daily_summary(text);
 drop function if exists public.nrr_alert_push_results(text, jsonb);
 drop function if exists public.nrr_alert_push_batch(text, int);
