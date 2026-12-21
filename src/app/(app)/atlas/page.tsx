@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: "Atlas" };
 export default function AtlasPage({ searchParams }: PageProps<"/atlas">) {
   return (
     <>
-      <PageHeader title="Atlas — AI Revenue Manager" description="Ask where revenue is being lost, which leads matter most and what to do next. Atlas advises; you decide and act." />
+      <PageHeader title="Atlas — AI Revenue Manager" description="Ask where revenue is being lost, which leads matter most and what to do next. Atlas advises; you decide and act." actions={<a href="/atlas/knowledge" className="rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-navy shadow-card hover:bg-brand-50">Client knowledge</a>} />
       <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
         {IS_DEMO_MODE ? (
           <Card><EmptyState icon={<Bot className="size-6" />} title="Atlas needs live data" description="Atlas answers from a client's real customers, replies, campaigns and revenue, so it isn't available in demo mode." /></Card>

@@ -3,7 +3,7 @@ import { INTEGRATION_STATUS_LABELS, MAKE_SCENARIOS, formatVerifiedOn } from "@/l
 import { Suspense } from "react";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { ButtonLink } from "@/components/ui/button";
-import { MessageSquareText } from "lucide-react";
+import { MessageSquareText, Repeat } from "lucide-react";
 import { DemoCampaignStudio, type ScenarioStatus } from "@/components/campaigns/demo-campaign-studio";
 import { LiveCampaignStudio } from "@/components/campaigns/live-campaign-studio";
 import { requireStaff } from "@/lib/auth/staff";
@@ -41,7 +41,7 @@ export default function CampaignStudioPage() {
       <PageHeader
         title="Campaign Studio"
         description="Review and edit AI-generated campaign drafts, and prepare unsent Brevo drafts. Nothing here can send email."
-        actions={<ButtonLink href="/campaign-studio/sms" variant="secondary" icon={<MessageSquareText className="size-4" aria-hidden />}>SMS campaigns</ButtonLink>}
+        actions={<div className="flex flex-wrap gap-2"><ButtonLink href="/campaign-studio/follow-ups" variant="secondary" icon={<Repeat className="size-4" aria-hidden />}>Follow-ups</ButtonLink><ButtonLink href="/campaign-studio/sms" variant="secondary" icon={<MessageSquareText className="size-4" aria-hidden />}>SMS campaigns</ButtonLink></div>}
       />
       <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
         <LiveStudio scenarios={statuses} />

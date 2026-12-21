@@ -1,3 +1,4 @@
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { ArrowLeft, SearchX } from "lucide-react";
@@ -64,9 +65,26 @@ async function Contact({ params }: { params: PageProps<"/customer-databases/cont
         canEdit={canEditClients(staff.role)}
         isAdmin={staff.role === "owner" || staff.role === "admin"}
       />
+      <Suspense fallback={null}>
+        <ConversationLink contactId={contactId} />
+      </Suspense>
       <Suspense fallback={<Skeleton className="mt-6 h-64 rounded-2xl" />}>
         <CustomerIntelligencePanel contactId={contactId} />
       </Suspense>
     </>
+  );
+}
+
+/** The customer's email and SMS conversation, if there is one (Build 3). */
+async function ConversationLink({ contactId }: { contactId: string }) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = (await createSupabaseServerClient()) as any;
+  const { data, error } = await supabase.from("nrr_conversations").select("id, unread, last_message_at").eq("contact_id", contactId).maybeSingle();
+  if (error || !data) return null;
+  return (
+    <p className="mt-6 rounded-2xl border border-line bg-surface p-4 text-sm shadow-card">
+      <a className="font-semibold text-brand underline" href={`/replies-leads/conversations/${data.id}`}>Open this customer&apos;s conversation</a>
+      {data.unread ? " · unread messages" : ""}
+    </p>
   );
 }

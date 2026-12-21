@@ -1,4 +1,5 @@
 import { UnmatchedSmsQueue } from "@/components/replies/unmatched-sms";
+import { RepliesTabs } from "@/components/conversations/shared";
 import { listUnmatchedSms } from "@/lib/data/sms";
 import type { Metadata } from "next";
 import { Suspense } from "react";
@@ -61,6 +62,7 @@ async function LiveReplies({ searchParams }: { searchParams: PageProps<"/replies
   const unmatched = isAdmin ? await listUnmatchedSms().catch(() => "not_ready" as const) : "not_ready";
   return (
     <>
+    <RepliesTabs active="leads" isAdmin={isAdmin} />
     {unmatched !== "not_ready" && <UnmatchedSmsQueue items={unmatched} />}
     <DemoRepliesLeads
       segments={[]}

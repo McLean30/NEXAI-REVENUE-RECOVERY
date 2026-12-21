@@ -51,6 +51,21 @@ export async function getAttentionQueue(clientParam: unknown): Promise<Attention
     if (r.followUpDue) items.push({ key: "follow", label: "Follow-ups due", count: r.followUpDue, href: "/replies-leads", tone: "amber" });
     if (r.awaitingHandover) items.push({ key: "handover", label: "Leads ready to hand over", count: r.awaitingHandover, href: "/replies-leads", tone: "sky" });
   }
+  // Build 3 conversation counts: only what the tiles above don't already show (no duplicates).
+  {
+    const { data: na, error } = await supabase.rpc("nrr_needs_attention", { p_client_id: clientId });
+    if (!error && na) {
+      const n = na as Record<string, number>;
+      const conv = "/replies-leads/conversations";
+      for (const it of items) if (["urgent", "unread", "callbacks"].includes(it.key)) it.href = it.key === "urgent" ? `${conv}?review=1` : it.key === "unread" ? `${conv}?unread=1` : conv;
+      if (n.send_problems) items.unshift({ key: "send-problems", label: "Replies or follow-ups failed or uncertain", count: n.send_problems, href: conv, tone: "rose", detail: "Reconcile before any retry" });
+      if (isAdmin && n.review_queue) items.unshift({ key: "review-queue", label: "Messages in the review queue", count: n.review_queue, href: "/replies-leads/review", tone: "rose" });
+      if (n.replies_awaiting_approval) items.push({ key: "approve", label: "Reply drafts awaiting approval", count: n.replies_awaiting_approval, href: conv, tone: "sky" });
+      if (n.handover_overdue) items.push({ key: "client-updates", label: "Client updates overdue after handover", count: n.handover_overdue, href: conv, tone: "amber" });
+      if (n.followups_due) items.push({ key: "sequence-due", label: "Follow-up steps due for approval", count: n.followups_due, href: "/campaign-studio/follow-ups", tone: "sky" });
+      if (n.followups_held) items.push({ key: "sequence-held", label: "Follow-ups held for a person", count: n.followups_held, href: "/campaign-studio/follow-ups", tone: "slate" });
+    }
+  }
   if (facts.quotations?.expiringSoon) items.push({ key: "quotes", label: "Quotations expiring in 30 days", count: facts.quotations.expiringSoon, href: "/atlas", tone: "sky" });
   if (facts.customers?.serviceOverdue) items.push({ key: "overdue", label: "Customers past their service date", count: facts.customers.serviceOverdue, href: `/customer-databases${q}`, tone: "slate" });
 

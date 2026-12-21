@@ -20,6 +20,8 @@ import { PushNotificationsSettings } from "@/components/settings/push-notificati
 import { IS_LIVE_MODE, SUPABASE_URL, getServerConfigStatus } from "@/lib/config";
 import { getStaffAccess } from "@/lib/auth/staff";
 import { Suspense } from "react";
+import { ConversationAlertsSettings } from "@/components/settings/conversation-alerts";
+import { getAlertSettings } from "@/lib/data/conversations";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -114,6 +116,7 @@ export default function SettingsPage() {
 
         {/* Owner-only dashboard: anyone who can open Settings is the owner; the server re-checks every request. */}
         <PushNotificationsSettings live={IS_LIVE_MODE} canEdit />
+        {IS_LIVE_MODE && <Suspense fallback={null}><LiveConversationAlerts /></Suspense>}
 
         <section aria-labelledby="areas-heading">
           <h2 id="areas-heading" className="mb-3 text-sm font-semibold tracking-wide text-muted uppercase">
@@ -185,4 +188,10 @@ async function CurrentStaff() {
       <p className="mt-2 text-ink">{ROLE_DESCRIPTIONS[access.staff.role]}</p>
     </div>
   );
+}
+
+async function LiveConversationAlerts() {
+  const s = await getAlertSettings().catch(() => "not_ready" as const);
+  if (s === "not_ready") return null;
+  return <ConversationAlertsSettings prefs={s.prefs} recent={s.recent} />;
 }
