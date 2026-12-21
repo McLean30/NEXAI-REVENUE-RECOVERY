@@ -1,0 +1,153 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { CheckCircle2, Send, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useToast } from "@/components/ui/toast";
+import { approveReplyAction, discardDraftAction, saveDraftAction, simulateReplyAction, type DraftState } from "@/lib/actions/conversations";
+import type { ReplyDraft, Thread } from "@/lib/data/conversations";
+import { analyseSms } from "@/lib/sms/segments";
+import { useRouter } from "next/navigation";
+
+type Channel = "email" | "sms";
+const key = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, "");
+
+/**
+ * Reply composer. Drafts autosave (versioned: a second tab can't silently
+ * overwrite). Recipient, sender and thread come from the record and can't be
+ * typed. Any edit withdraws approval. The final button is "Simulate reply":
+ * real sending is switched off and nothing leaves the system.
+ */
+export function Composer({ thread, canEdit, inject }: { thread: Thread; canEdit: boolean; inject: { text: string; nonce: number } | null }) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const initial: ReplyDraft | null = thread.draft;
+  const lastInbound = [...thread.messages].reverse().find((m) => m.direction === "inbound");
+  const [channel, setChannel] = useState<Channel>(initial?.channel ?? (lastInbound?.channel ?? "email"));
+  const [subject, setSubject] = useState(initial?.subject ?? (thread.subject ? (thread.subject.startsWith("Re:") ? thread.subject : `Re: ${thread.subject}`) : "Re: your enquiry"));
+  const [body, setBody] = useState(initial?.body ?? "");
+  const [draft, setDraft] = useState<DraftState | null>(initial ? { id: initial.id, version: initial.version, status: initial.status, channel: initial.channel, toAddress: initial.toAddress, senderIdentity: initial.senderIdentity, updatedAt: initial.updatedAt } : null);
+  const [saving, setSaving] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [pendingChannel, setPendingChannel] = useState<Channel | null>(null);
+  const [source, setSource] = useState<"operator" | "atlas_suggestion">(initial?.source === "atlas_suggestion" ? "atlas_suggestion" : "operator");
+  const sendKey = useRef<string | null>(null);
+  const dirty = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const perm = thread.permission[channel];
+
+  // An Atlas suggestion arrives as a new nonce: adopt it during render, then autosave.
+  const [seenNonce, setSeenNonce] = useState(inject?.nonce ?? 0);
+  if (inject && inject.nonce !== seenNonce) { setSeenNonce(inject.nonce); setBody(inject.text); setSource("atlas_suggestion"); }
+  useEffect(() => {
+    if (!seenNonce) return;
+    dirty.current = true; schedule();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seenNonce]);
+
+  async function save(confirmChannelChange = false, ch: Channel = channel): Promise<DraftState | null> {
+    if (!canEdit) return null;
+    setSaving("saving"); setError(null);
+    const r = await saveDraftAction({ conversationId: thread.id, expectedVersion: draft?.version ?? 0, channel: ch, subject: ch === "email" ? subject : null, body, source, confirmChannelChange });
+    if (!r.ok) { setSaving("error"); setError(r.message); return null; }
+    dirty.current = false; setDraft(r.data); setSaving("saved"); sendKey.current = null;
+    return r.data;
+  }
+  function schedule() {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => { if (dirty.current) void save(); }, 1200);
+  }
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+  function changeChannel(next: Channel) {
+    if (next === channel) return;
+    if (draft) setPendingChannel(next); else { setChannel(next); }
+  }
+  async function confirmChannel() {
+    const next = pendingChannel!; setPendingChannel(null); setChannel(next);
+    const d = await save(true, next);
+    if (d) toast({ tone: "success", title: `Switched to ${next === "sms" ? "SMS" : "email"}. Permissions checked again.` });
+  }
+
+  async function approve() {
+    setBusy(true);
+    const d = dirty.current || !draft ? await save() : draft;
+    if (!d) { setBusy(false); return; }
+    const r = await approveReplyAction({ draftId: d.id, version: d.version, conversationId: thread.id });
+    setBusy(false);
+    if (!r.ok) { setError(r.message); toast({ tone: "error", title: r.message }); return; }
+    setDraft(r.data); sendKey.current = key(); toast({ tone: "success", title: `Approved version ${r.data.version}.` });
+  }
+  async function simulate() {
+    if (!draft || draft.status !== "approved") return;
+    if (!sendKey.current) sendKey.current = key();
+    setBusy(true);
+    const r = await simulateReplyAction({ draftId: draft.id, version: draft.version, conversationId: thread.id, idempotencyKey: sendKey.current });
+    setBusy(false);
+    if (!r.ok) { setError(r.message); toast({ tone: "error", title: r.message }); router.refresh(); return; }
+    toast({ tone: "success", title: r.data.duplicate ? "Already recorded." : "Reply simulated. Nothing was sent." });
+    setDraft(null); setBody(""); setSaving("idle"); sendKey.current = null; router.refresh();
+  }
+  async function discard() {
+    if (!draft) { setBody(""); return; }
+    const r = await discardDraftAction({ draftId: draft.id, conversationId: thread.id });
+    if (!r.ok) { toast({ tone: "error", title: r.message }); return; }
+    setDraft(null); setBody(""); setSaving("idle"); router.refresh();
+  }
+
+  const sms = channel === "sms" ? analyseSms(body) : null;
+  const approved = draft?.status === "approved" && !dirty.current;
+  const to = draft?.channel === channel ? draft.toAddress : channel === "email" ? thread.customer.email : thread.customer.mobile;
+  if (!canEdit) return <p className="text-sm text-muted">Your access to this client is read-only.</p>;
+  return (
+    <section aria-labelledby="reply-h" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="reply-h" className="text-[15px] font-semibold text-navy">Reply</h2>
+        <fieldset className="flex gap-1 rounded-xl border border-line p-1" aria-label="Channel">
+          {(["email", "sms"] as Channel[]).map((c) => (
+            <label key={c} className={`cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold ${channel === c ? "bg-navy text-white" : "text-muted"}`}>
+              <input type="radio" className="sr-only" name="channel" value={c} checked={channel === c} onChange={() => changeChannel(c)} />{c === "email" ? "Email" : "SMS"}
+            </label>
+          ))}
+        </fieldset>
+      </div>
+      <dl className="grid gap-x-4 gap-y-1 rounded-xl bg-ice/60 p-3 text-xs sm:grid-cols-2">
+        <div><dt className="inline font-semibold text-navy">To: </dt><dd className="inline break-all">{to ?? "No address on record"} <span className="text-muted">(from the customer record)</span></dd></div>
+        <div><dt className="inline font-semibold text-navy">From: </dt><dd className="inline break-all">{draft?.channel === channel ? draft.senderIdentity : channel === "email" ? "The client's reply mailbox" : "The client's texting device"}</dd></div>
+        <div><dt className="inline font-semibold text-navy">Client: </dt><dd className="inline">{thread.clientName}</dd></div>
+        <div><dt className="inline font-semibold text-navy">Campaign: </dt><dd className="inline">{thread.originCampaign?.name ?? thread.originSmsCampaign?.name ?? thread.lead?.campaignName ?? "—"}</dd></div>
+        {channel === "email" && <div className="sm:col-span-2"><dt className="inline font-semibold text-navy">Thread: </dt><dd className="inline">replies in the same email thread{lastInbound?.emailMessageId ? "" : " (original message id not captured yet)"}</dd></div>}
+      </dl>
+      {!perm.ok && <ul role="alert" className="list-disc rounded-xl bg-[#fde8e6] p-3 pl-7 text-sm text-[#9f1c13]">{perm.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+      {channel === "email" && (
+        <label className="block text-sm font-semibold text-navy">Subject
+          <input className="mt-1 block w-full rounded-xl border border-line px-3 py-2 text-sm font-normal" value={subject} maxLength={200}
+            onChange={(e) => { setSubject(e.target.value); dirty.current = true; setSaving("idle"); schedule(); }} />
+        </label>
+      )}
+      <label className="block text-sm font-semibold text-navy">Message
+        <textarea className="mt-1 block min-h-40 w-full rounded-xl border border-line px-3 py-2 text-sm font-normal leading-relaxed" value={body} maxLength={channel === "sms" ? 918 : 5000}
+          onChange={(e) => { setBody(e.target.value); dirty.current = true; setSaving("idle"); schedule(); }} aria-describedby="draft-status" />
+      </label>
+      <p id="draft-status" className="flex flex-wrap gap-x-3 text-xs text-muted" role="status">
+        <span>{saving === "saving" ? "Saving…" : saving === "saved" ? `Draft saved (version ${draft?.version})` : saving === "error" ? "Not saved" : draft ? `Draft version ${draft.version}` : "Not saved yet"}</span>
+        {source === "atlas_suggestion" && <span>Started from an Atlas suggestion: check every word.</span>}
+        {sms && <span>{sms.characters} characters · {sms.segments} part{sms.segments === 1 ? "" : "s"} ({sms.encoding})</span>}
+        {draft?.status === "approved" && <span className="font-semibold text-teal-700">Approved version {draft.version}</span>}
+      </p>
+      {error && <p role="alert" className="text-sm text-[#b42318]">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" onClick={() => void save()} disabled={busy}>Save draft</Button>
+        <Button variant="secondary" icon={<CheckCircle2 className="size-4" />} loading={busy && !approved} disabled={busy || !body.trim() || approved} onClick={approve}>Approve this version</Button>
+        <Button icon={<Send className="size-4" />} loading={busy && approved} disabled={busy || !approved || !perm.ok} onClick={simulate}>Simulate reply</Button>
+        <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={discard} disabled={busy}>Discard</Button>
+      </div>
+      <p className="text-xs text-muted">Real sending is switched off. &quot;Simulate reply&quot; records the reply in the thread as simulated; nothing is emailed or texted. A new customer message or any edit withdraws approval.</p>
+      <ConfirmDialog open={pendingChannel !== null} title={`Switch this reply to ${pendingChannel === "sms" ? "SMS" : "email"}?`}
+        description="The recipient changes to the customer's recorded address for that channel, and permission to contact them on it is checked again. Any approval is withdrawn."
+        confirmLabel="Switch channel" onConfirm={confirmChannel} onCancel={() => setPendingChannel(null)} />
+    </section>
+  );
+}
