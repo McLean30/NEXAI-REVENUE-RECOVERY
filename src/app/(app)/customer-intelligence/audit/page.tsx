@@ -14,6 +14,7 @@ import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
 import { getDatabaseAudit, listAuditReports, listProspectAudits, listScenarios } from "@/lib/data/customer-intelligence";
 import { formatBusinessDate } from "@/lib/revenue/dates";
+import { formatMoney } from "@/lib/revenue/money";
 
 export const metadata: Metadata = { title: "Database Opportunity Audit" };
 
@@ -48,9 +49,9 @@ async function Live({ searchParams }: { searchParams: PageProps<"/customer-intel
       <CiTabs active="/customer-intelligence/audit" clientId={client.id} />
       <ClientPicker action="/customer-intelligence/audit" clients={clients} clientId={client.id} />
       <ClientAuditView audit={audit} link={link} />
-      <Section title="Revenue potential calculator" description="Three editable scenarios compared side by side. Save them to include in the audit report.">
+      <Section title="Revenue potential calculator" description={`Three editable scenarios compared side by side. Save them to include in the audit report.${m.avg_job_value ? ` Average job value starts from this client's completed jobs (${formatMoney(m.avg_job_value, { whole: true })}).` : " No completed job values are recorded, so enter an average job value."}`}>
         <ScenarioCalculator owner={{ clientId: client.id }} saved={scenarios} canEdit={canEdit} showCommission={isAdmin}
-          defaults={{ databaseSize: m.total ?? null, eligible: m.any_eligible ?? null, averageValuePence: null, commissionBps: null }} />
+          defaults={{ databaseSize: m.total ?? null, eligible: m.any_eligible ?? null, averageValuePence: m.avg_job_value ?? null, commissionBps: null }} />
       </Section>
       <Section title="Branded audit report" description="Preview, approve and share through Client Reports.">
         <AuditReportPanel clientId={client.id} isAdmin={isAdmin} canEdit={canEdit} />

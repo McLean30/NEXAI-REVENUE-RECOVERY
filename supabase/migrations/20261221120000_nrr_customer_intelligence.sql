@@ -731,11 +731,12 @@ begin
     jsonb_build_object('urgency', case when d.due_on < today then least(1, 0.6 + (today - d.due_on)::numeric / 180) else 0.5 * (1 - (d.due_on - today)::numeric / greatest(d.win, 1)) end,
       'historical_value', case when d.hv is null then null else least(1, d.hv::numeric / s.high_value_pence) end,
       'geography', case when nrr_private.in_areas(d.outw, d.service_areas) is null then null when nrr_private.in_areas(d.outw, d.service_areas) then 1 else 0 end,
-      'capacity', case when exists (select 1 from spare where spare.svc = lower(d.name)) then 1 else 0 end, 'completeness', d.completeness),
+      'capacity', case when exists (select 1 from spare where spare.svc = lower(d.name)) then 1 else 0 end, 'completeness', d.completeness,
+      'recorded_value', case when d.pmin is null and d.pmax is null then null else least(1, coalesce((d.pmin + d.pmax) / 2, d.pmin, d.pmax)::numeric / s.high_value_pence) end),
     case when d.evidence = 'completed_job' then 'strong' else 'moderate' end, case when d.evidence = 'completed_job' then 'high' else 'medium' end,
     array_remove(array[case when d.hv is null then 'historical value' end, case when d.outw is null then 'postcode' end], null),
     format('%s last recorded %s; due %s.', d.name, to_char(d.last_date, 'DD Mon YYYY'), to_char(d.due_on, 'DD Mon YYYY')),
-    greatest(today, d.due_on - d.win), d.due_on + 60
+    greatest(today, d.due_on - d.win), greatest(d.due_on + 60, today + 30)
   from due_ok d
   union all
   -- Dormancy (one per customer; high value supersedes)
@@ -770,7 +771,9 @@ begin
   select 'seasonal', 'season:' || c.id || ':' || cat.id || ':' || extract(year from today), c.id, cat.id, cat.name, null::uuid, null::uuid, null::uuid,
     case when cat.price_min_pence is not null and cat.price_max_pence is not null then (cat.price_min_pence + cat.price_max_pence) / 2 else coalesce(cat.price_min_pence, cat.price_max_pence) end,
     case when cat.price_min_pence is null and cat.price_max_pence is null then null else 'Typical price from the service catalogue' end,
-    jsonb_build_object('timing', 1, 'completeness', c.completeness), 'moderate', 'medium', '{}'::text[],
+    jsonb_build_object('timing', 0.8, 'completeness', c.completeness, 'historical_value', case when c.historical_value_pence is null then null else least(1, c.historical_value_pence::numeric / s.high_value_pence) end,
+      'recorded_value', case when cat.price_min_pence is null and cat.price_max_pence is null then null else least(1, coalesce((cat.price_min_pence + cat.price_max_pence) / 2, cat.price_min_pence, cat.price_max_pence)::numeric / s.high_value_pence) end),
+    'moderate', 'medium', '{}'::text[],
     format('Had %s in %s; the season starts now.', cat.name, to_char(cs.last_date, 'Mon YYYY')), today, today + 45
   from c join cs on cs.contact_id = c.id join cat on cat.id = cs.service_id
   where cardinality(cat.seasons) > 0 and next_month = any(cat.seasons) and extract(month from cs.last_date)::int = any(cat.seasons)
@@ -781,7 +784,8 @@ begin
   select 'cross_sell', 'xsell:' || x.cid || ':' || x.tid, x.cid, x.tid, x.tname, null::uuid, null::uuid, null::uuid,
     case when x.pmin is not null and x.pmax is not null then (x.pmin + x.pmax) / 2 else coalesce(x.pmin, x.pmax) end,
     case when x.pmin is null and x.pmax is null then null else 'Typical price from the service catalogue' end,
-    jsonb_build_object('timing', 1, 'engagement', x.weight::numeric / 100, 'geography', case when nrr_private.in_areas(x.outw, x.service_areas) then 1 end, 'completeness', x.completeness),
+    jsonb_build_object('timing', 0.8, 'engagement', x.weight::numeric / 100, 'geography', case when nrr_private.in_areas(x.outw, x.service_areas) then 1 end, 'completeness', x.completeness,
+      'recorded_value', case when x.pmin is null and x.pmax is null then null else least(1, coalesce((x.pmin + x.pmax) / 2, x.pmin, x.pmax)::numeric / s.high_value_pence) end),
     case when x.evidence = 'completed_job' then 'strong' else 'moderate' end, case when x.evidence = 'completed_job' then 'medium' else 'low' end, '{}'::text[],
     format('Had %s (%s). %s', x.sname, to_char(x.src_date, 'Mon YYYY'), x.rationale), today, today + 60
   from xs x
@@ -803,7 +807,8 @@ begin
   select 'spare_capacity', 'slot:' || sl.id, null::uuid, null::uuid, sl.service_category, null::uuid, sl.id, null::uuid,
     case when sl.estimated_value_pence is null then null else sl.estimated_value_pence * nrr_private.capacity_remaining(sl.id) end,
     case when sl.estimated_value_pence is null then null else 'Estimated value per job × free places (capacity, not revenue)' end,
-    jsonb_build_object('urgency', 1 - least(1, (sl.slot_date - today)::numeric / 14), 'capacity', 1),
+    jsonb_build_object('urgency', 1 - least(1, (sl.slot_date - today)::numeric / 14), 'capacity', 1,
+      'recorded_value', case when sl.estimated_value_pence is null then null else least(1, (sl.estimated_value_pence * nrr_private.capacity_remaining(sl.id))::numeric / s.high_value_pence) end),
     'strong', 'high', '{}'::text[], format('%s free place(s) on %s.', nrr_private.capacity_remaining(sl.id), to_char(sl.slot_date, 'DD Mon')), today, sl.slot_date
   from public.nrr_capacity_slots sl
   where sl.client_id = p_client and sl.status = 'open' and sl.slot_date between today and today + 14 and nrr_private.capacity_remaining(sl.id) > 0
@@ -1472,6 +1477,8 @@ begin
       count(*) filter (where jobs_n >= 2) repeat_customers, count(*) filter (where jobs_n >= 1) job_customers,
       round(avg((last_d - first_d)::numeric / nullif(jobs_n - 1, 0)) filter (where jobs_n >= 2)) avg_gap_days,
       count(*) filter (where m < 12) retained_12m,
+      (select round(avg(coalesce(j.invoiced_value_pence, j.accepted_value_pence))) from public.nrr_jobs j where j.client_id = p_client_id and j.completed_on is not null
+         and j.stage not in ('cancelled', 'lost') and coalesce(j.invoiced_value_pence, j.accepted_value_pence) is not null) avg_job_value,
       round(100.0 * (count(*) filter (where has_name) + count(*) filter (where postcode is not null) + count(*) filter (where email_valid or mobile_valid) + count(*) filter (where last_act is not null)) / nullif(4 * count(*), 0), 1) completeness_pct
     from d
   ),

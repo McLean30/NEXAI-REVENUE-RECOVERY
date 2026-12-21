@@ -13,7 +13,7 @@ import {
   addProspectRowsAction, analyseProspectAction, convertProspectAuditAction, createProspectAuditAction, deleteProspectAuditAction, deleteScenarioAction,
   generateAuditReportAction, saveScenarioAction, setProspectAggregateAction,
 } from "@/lib/actions/customer-intelligence";
-import { ILLUSTRATIVE_PRESETS, calcScenario, type ScenarioInputs } from "@/lib/customer-intelligence/scenario";
+import { ILLUSTRATIVE_PRESETS, SCENARIO_FIELD_LABELS, calcScenario, type ScenarioInputs } from "@/lib/customer-intelligence/scenario";
 import {
   AGGREGATE_FIELDS, PROSPECT_FIELDS, PROSPECT_FIELD_LABELS, PROSPECT_ISSUE_LABELS, prepareProspectRows, suggestProspectMapping, toProspectPayload, type ProspectField, type ProspectIssue,
 } from "@/lib/customer-intelligence/prospect-import";
@@ -102,7 +102,7 @@ export function ScenarioCalculator({ owner, saved, defaults, canEdit, showCommis
                 {field(k, "running", "Running costs", "£")}
                 {field(k, "campaign", "Campaign costs", "£")}
               </div>
-              {!r.ok && <p role="alert" className="mt-2 text-xs text-[#b42318]">{r.missing.length ? `Needed: ${r.missing.join(", ").replace(/_/g, " ")}. ` : ""}{r.invalid.length ? `Check: ${r.invalid.join(", ").replace(/_/g, " ")} (rates 0–100%, no negatives; eligible can't exceed the database).` : ""}</p>}
+              {!r.ok && <p role="alert" className="mt-2 text-xs text-[#b42318]">{r.missing.length ? `Needed: ${r.missing.map((x) => SCENARIO_FIELD_LABELS[x] ?? x).join(", ")}. ` : ""}{r.invalid.length ? `Check: ${r.invalid.map((x) => SCENARIO_FIELD_LABELS[x] ?? x).join(", ")} (rates 0–100%, whole numbers, no negatives; eligible can't exceed the database).` : ""}</p>}
               {canEdit && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={forms[k].include} onChange={(e) => set(k, { include: e.target.checked })} /> Include in report</label>

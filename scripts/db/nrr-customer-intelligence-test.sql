@@ -156,6 +156,7 @@ begin
   perform pg_temp.ck('spare capacity found (no customer)', exists (select 1 from public.nrr_opportunities where slot_id = slot and type = 'spare_capacity' and contact_id is null));
   perform pg_temp.ck('client isolation in scan', not exists (select 1 from public.nrr_opportunities where client_id = c1 and contact_id = k_c2)
     and not exists (select 1 from public.nrr_opportunities where client_id = c2));
+  perform pg_temp.ck('contact windows never end before they start', not exists (select 1 from public.nrr_opportunities where window_to < window_from));
   perform pg_temp.ck('priority within 0..100 with reasons', not exists (select 1 from public.nrr_opportunities where client_id = c1 and (priority < 0 or priority > 100 or jsonb_array_length(priority_reasons) = 0)));
   select count(distinct priority) into n from public.nrr_opportunities where client_id = c1;
   perform pg_temp.ck('priorities are spread (not all equal)', n >= 4, n::text);

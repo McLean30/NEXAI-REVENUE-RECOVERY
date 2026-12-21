@@ -25,6 +25,8 @@ mkdir -p "$STATE"
 if [ "${1:-}" = "stop" ]; then
   for p in "$STATE"/*.pid; do [ -f "$p" ] && kill "$(cat "$p")" 2>/dev/null || true; rm -f "$p"; done
   pkill -f "next dev -p 3200" 2>/dev/null || true
+  pkill -f "next start -p 3200" 2>/dev/null || true
+  pkill -f "next build" 2>/dev/null || true
   echo "Local demo stopped."; exit 0
 fi
 
@@ -70,10 +72,12 @@ fi
 URL="http://127.0.0.1:54321"
 case "$URL" in *supabase.co*|*supabase.com*) echo "Refusing: hosted Supabase URL."; exit 1;; esac
 
-( cd "$WT" && env -i PATH="$PATH" HOME="$HOME" NODE_ENV=development NEXT_TELEMETRY_DISABLED=1 \
+# NRR_DEMO_PROD=1 serves a production build (next build + next start) instead of next dev.
+if [ "${NRR_DEMO_PROD:-}" = "1" ]; then NEXT_CMD="npx next build > $STATE/build.log 2>&1 && npx next start -p 3200"; MODE_ENV=production; else NEXT_CMD="npx next dev -p 3200"; MODE_ENV=development; fi
+( cd "$WT" && env -i PATH="$PATH" HOME="$HOME" NODE_ENV=$MODE_ENV NEXT_TELEMETRY_DISABLED=1 \
   NEXT_PUBLIC_SUPABASE_URL="$URL" NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$ANON" \
   NRR_OWNER_EMAIL="$OWNER_EMAIL" NRR_LOGIN_THROTTLE_SECRET="$THROTTLE" \
-  npx next dev -p 3200 > "$STATE/next.log" 2>&1 & echo $! > "$STATE/next.pid" )
+  bash -c "$NEXT_CMD" > "$STATE/next.log" 2>&1 & echo $! > "$STATE/next.pid" )
 
 cat > "$STATE/credentials.txt" <<EOF
 URL: http://127.0.0.1:3200/sign-in
