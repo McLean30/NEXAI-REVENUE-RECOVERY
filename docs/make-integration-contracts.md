@@ -204,3 +204,25 @@ This document lists exactly what each existing scenario must send or return. Whe
 The optional Brevo clean-up after client deletion is documented in `docs/brevo-cleanup-contract.md`.
 - It was previously labelled "NRR 07", which conflicted with the SMS sender.
 - Its webhook variable is now `MAKE_BREVO_CLEANUP_WEBHOOK_URL`. The legacy `MAKE_NRR07_WEBHOOK_URL` is still read.
+
+## 7. Build 3 changes needed in Make (NOT made; for a later, reviewed activation)
+
+Conversations, one-to-one replies, handover and follow-ups are designed in NRR (see `docs/conversations-and-followups.md`). Make stays a transport. **Reporting stays native in NRR; no Make scenario computes revenue or eligibility.** Nothing below has been changed in Make.
+
+| Scenario | Change needed | Why |
+| --- | --- | --- |
+| NRR 04 (classification) | Return one of the 14 classifications (mapping in `src/lib/conversations/classification.ts`) plus `summary`; never `send`/`book` fields. Keep `requires_human` true. | NRR derives the NRR 04 category itself; safety/opt-out are decided deterministically in NRR first. |
+| NRR 06 (inbound email relay) | Also pass `message_id`, `in_reply_to` and `references` header values (as text) so threads link. Keep routing by the tagged Reply-To. Later replies to a Microsoft 365 one-to-one reply must arrive through NRR 06 as well. | Threading and deduplication (`provider_event_id`). |
+| NRR 07 (SMS sender) | Accept `kind: "direct_reply" \| "followup"` with exactly one recipient, a `request_id` = NRR idempotency key, and the device NRR chose. Return per-recipient acceptance only; never retry after a timeout. | Single-recipient replies and follow-ups reuse the Textbee path; uncertain = reconcile, not resend. |
+| NRR 08 (incoming SMS) | Keep inbound **off** until device filtering is proven (see field observations). When on: forward only messages from numbers NRR texted from that device; pass `event_id`. | Shared personal phones must not forward unrelated texts or one-time codes. |
+| NRR 09 (delivery) | Per-recipient delivery events with `event_id`; out-of-order events are fine (NRR never moves a status backwards). | Acceptance ≠ delivery. |
+| NRR 09B (device health) | Add a distinct authenticated **pre-send** check request returning a fresh result for the named device; the 12-hour heartbeat never authorises a send. | Fresh pre-send health for each reply/follow-up. |
+| NRR 10 / 10A–D (Atlas) | Add request type `conversation_assist` (input shape: `agentRequest()` in `src/lib/conversations/agent.ts`); answer with ONE `atlas_response` JSON text field. Integer pence; unknown = null. No integration tokens in the prompt. | NRR validates the answer, keeps only published prices, and falls back to local rules. |
+| NRR 11 | Advisory simulation reference only: it must not schedule or send follow-ups. NRR owns eligibility, approval, claims and stopping. | Never two competing schedulers. |
+| NRR 12 | Unchanged. It can't write opportunities directly; handover outcomes are recorded in NRR. | |
+| Microsoft 365 replies (new, not built) | A scenario that sends one email from the client's approved shared mailbox **only** when NRR passes a claimed draft id + idempotency key, sets `In-Reply-To`/`References` from NRR, and returns the Graph message id. | Separate from Brevo marketing. Needs `Mail.Send` on that one mailbox only (application access policy), not tenant-wide. |
+
+**Field observations (to verify before any activation):**
+- Textbee: dashboard-initiated live SMS, per-recipient reconciliation and inbound SMS are **unproven**. RCS did not arrive as SMS. A text sent outside NRR stays unmatched unless an operator resolves it.
+- Textbee free plan: 50 messages/day and 300 per billing period, **incoming and outgoing combined**. NRR's limits (`nrr_sms_settings.daily_limit`, device `daily_limit`) must be set at or below these, and remaining usage is treated as uncertain.
+- Simulation client ids differ from production ids; fictional data is never a live fallback.
