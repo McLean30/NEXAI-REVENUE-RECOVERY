@@ -20,15 +20,15 @@ const input = "block w-full rounded-xl border border-line px-3 py-2 text-sm";
 const dt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 
 /** The interactive side of a thread: actions, reply, Atlas, qualification, handover, notes. */
-export function ThreadWorkspace({ thread, canEdit, isAdmin }: { thread: Thread; canEdit: boolean; isAdmin: boolean }) {
+export function ThreadWorkspace({ thread, canEdit, isAdmin, now }: { thread: Thread; canEdit: boolean; isAdmin: boolean; now: string }) {
   const [inject, setInject] = useState<{ text: string; nonce: number } | null>(null);
   return (
     <div className="space-y-4">
       <div id="reply" className={card}><Composer thread={thread} canEdit={canEdit} inject={inject} /></div>
       <div id="assist" className={card}><AssistPanel thread={thread} canEdit={canEdit} onUse={(text) => setInject({ text, nonce: Date.now() })} /></div>
       <div id="qualify" className={card}><QualificationPanel thread={thread} canEdit={canEdit} /></div>
-      <div id="handover" className={card}><HandoverPanel thread={thread} canEdit={canEdit} /></div>
-      <div id="notes" className={card}><NotesPanel thread={thread} canEdit={canEdit} isAdmin={isAdmin} /></div>
+      <div id="handover" className={card}><HandoverPanel thread={thread} canEdit={canEdit} now={now} /></div>
+      <div id="notes" className={card}><NotesPanel thread={thread} canEdit={canEdit} isAdmin={isAdmin} now={now} /></div>
     </div>
   );
 }
@@ -201,7 +201,7 @@ function QualificationPanel({ thread, canEdit }: { thread: Thread; canEdit: bool
 }
 
 // -------------------------------------------------------------------- handover
-function HandoverPanel({ thread, canEdit }: { thread: Thread; canEdit: boolean }) {
+function HandoverPanel({ thread, canEdit, now }: { thread: Thread; canEdit: boolean; now: string }) {
   const { run, pending } = useAction();
   const h = thread.handover;
   const [summary, setSummary] = useState(h?.summary ?? "");
@@ -212,7 +212,7 @@ function HandoverPanel({ thread, canEdit }: { thread: Thread; canEdit: boolean }
   const [jobDesc, setJobDesc] = useState("");
   const [jobValue, setJobValue] = useState("");
   const active = h && h.status !== "draft" && h.status !== "cancelled";
-  const overdue = h?.clientUpdateDueAt && new Date(h.clientUpdateDueAt) < new Date() && ["dispatched", "acknowledged", "assigned"].includes(h.status);
+  const overdue = h?.clientUpdateDueAt && h.clientUpdateDueAt < now && ["dispatched", "acknowledged", "assigned"].includes(h.status);
   return (
     <section aria-labelledby="hand-h" className="space-y-3">
       <h2 id="hand-h" className="flex items-center gap-2 text-[15px] font-semibold text-navy"><Handshake className="size-4" aria-hidden />Handover to {thread.clientName}</h2>
@@ -272,7 +272,7 @@ function HandoverPanel({ thread, canEdit }: { thread: Thread; canEdit: boolean }
 }
 
 // -------------------------------------------------------------------- notes and reminders
-function NotesPanel({ thread, canEdit, isAdmin }: { thread: Thread; canEdit: boolean; isAdmin: boolean }) {
+function NotesPanel({ thread, canEdit, isAdmin, now }: { thread: Thread; canEdit: boolean; isAdmin: boolean; now: string }) {
   const { run, pending } = useAction();
   const [note, setNote] = useState("");
   const [due, setDue] = useState("");
@@ -292,7 +292,7 @@ function NotesPanel({ thread, canEdit, isAdmin }: { thread: Thread; canEdit: boo
       )}
       <ul className="space-y-1">{thread.reminders.map((r) => (
         <li key={r.id} className="flex flex-wrap items-center gap-2 text-sm">
-          <span className={r.doneAt ? "text-muted line-through" : new Date(r.dueAt) < new Date() ? "font-semibold text-[#9f1c13]" : ""}>{dt(r.dueAt)} · {r.note}</span>
+          <span className={r.doneAt ? "text-muted line-through" : r.dueAt < now ? "font-semibold text-[#9f1c13]" : ""}>{dt(r.dueAt)} · {r.note}</span>
           {canEdit && !r.doneAt && <Button size="sm" variant="ghost" onClick={() => run(() => reminderAction({ id: thread.id, reminderId: r.id, dueAt: null, note: r.note, done: true }), { success: "Done" })}>Done</Button>}
         </li>))}</ul>
       {canEdit && (

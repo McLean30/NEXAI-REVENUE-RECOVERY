@@ -55,8 +55,8 @@ async function Live({ params }: { params: PageProps<"/replies-leads/conversation
   return (
     <>
       <nav aria-label="Back" className="mb-3"><Link href="/replies-leads/conversations" className="inline-flex items-center gap-1 text-sm font-semibold text-brand"><ArrowLeft className="size-4" aria-hidden />All conversations</Link></nav>
-      <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)_26rem]">
-        <aside className="hidden lg:block" aria-label="Other conversations">{list !== "not_ready" && <ConversationList items={list.slice(0, 40)} activeId={t.id} compact />}</aside>
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_26rem] 2xl:grid-cols-[19rem_minmax(0,1fr)_27rem]">
+        <aside className="hidden 2xl:block" aria-label="Other conversations">{list !== "not_ready" && <ConversationList items={list.slice(0, 40)} activeId={t.id} compact />}</aside>
         <div className="min-w-0 space-y-4">
           <header className="rounded-2xl border border-line bg-surface p-4 shadow-card">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -90,9 +90,9 @@ async function Live({ params }: { params: PageProps<"/replies-leads/conversation
             <ol className="space-y-3">{t.messages.map((m) => <Message key={m.id} m={m} customer={t.customer.firstName ?? "Customer"} />)}</ol>
             {t.recentReplies.some((r) => r.status === "uncertain") && <p role="alert" className="mt-2 text-sm text-[#9f1c13]">A reply&apos;s outcome is uncertain. It must be reconciled before another attempt.</p>}
           </section>
-          <div className="xl:hidden"><ThreadWorkspace thread={t} canEdit={canEdit} isAdmin={isAdmin} /></div>
+          <div className="xl:hidden"><ThreadWorkspace thread={t} canEdit={canEdit} isAdmin={isAdmin} now={loadedAt} /></div>
         </div>
-        <div className="hidden min-w-0 xl:block"><ThreadWorkspace thread={t} canEdit={canEdit} isAdmin={isAdmin} /></div>
+        <div className="hidden min-w-0 xl:block"><ThreadWorkspace thread={t} canEdit={canEdit} isAdmin={isAdmin} now={loadedAt} /></div>
       </div>
     </>
   );

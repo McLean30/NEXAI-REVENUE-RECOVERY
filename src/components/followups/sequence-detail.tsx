@@ -13,7 +13,7 @@ const TONE: Record<string, "teal" | "amber" | "slate" | "rose" | "sky"> = { pend
 const newKey = () => `ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /** Review, approve, activate, evaluate (or dry-run) and work the due queue. Every claim is simulated. */
-export function SequenceDetail({ seq, canEdit }: { seq: Detail; canEdit: boolean }) {
+export function SequenceDetail({ seq, canEdit, now }: { seq: Detail; canEdit: boolean; now: string }) {
   const { run, pending, error } = useAction();
   const [cross, setCross] = useState(false);
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof evaluateSequenceAction>> | null>(null);
@@ -23,7 +23,7 @@ export function SequenceDetail({ seq, canEdit }: { seq: Detail; canEdit: boolean
   const originChannel = seq.originKind === "email_campaign" ? "email" : "sms";
   const isCross = seq.steps.some((s) => s.channel !== originChannel);
   const approvedCurrent = seq.approvedVersion === seq.version;
-  const due = seq.enrolments.filter((e) => e.status === "due" || (e.status === "pending" && e.nextDueAt && new Date(e.nextDueAt) <= new Date()));
+  const due = seq.enrolments.filter((e) => e.status === "due" || (e.status === "pending" && e.nextDueAt && new Date(e.nextDueAt).getTime() <= new Date(now).getTime()));
   return (
     <div className="space-y-6">
       <section aria-labelledby="tl-h" className="rounded-2xl border border-line bg-surface p-4 shadow-card">
@@ -102,7 +102,7 @@ export function SequenceDetail({ seq, canEdit }: { seq: Detail; canEdit: boolean
               <li key={e.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
                 <span className="font-semibold text-navy">{e.customerName}</span><Badge tone={TONE[e.status] ?? "slate"}>{e.status}</Badge>
                 <span className="text-xs text-muted">step {Math.min(e.nextStep, seq.steps.length)} · due {dt(e.nextDueAt)}{e.heldReason ? ` · held: ${e.heldReason}` : ""}{e.stopReason ? ` · ${e.stopReason}` : ""}</span>
-                {canEdit && seq.status === "active" && (e.status === "due" || e.status === "pending") && e.nextDueAt && new Date(e.nextDueAt) <= new Date() && e.nextStep <= seq.steps.length && (
+                {canEdit && seq.status === "active" && (e.status === "due" || e.status === "pending") && e.nextDueAt && new Date(e.nextDueAt).getTime() <= new Date(now).getTime() && e.nextStep <= seq.steps.length && (
                   <Button className="ml-auto" size="sm" loading={pending} onClick={() => run(() => claimStepAction({ sequenceId: seq.id, enrolmentId: e.id, stepNo: e.nextStep, claimKey: keyFor(e.id, e.nextStep) }),
                     { success: (r) => (r.status === "simulated" ? `Step ${e.nextStep} simulated for ${e.customerName}. Nothing was sent.` : `Not sent: ${r.reason}`) })}>Approve step {e.nextStep} (simulate)</Button>
                 )}
