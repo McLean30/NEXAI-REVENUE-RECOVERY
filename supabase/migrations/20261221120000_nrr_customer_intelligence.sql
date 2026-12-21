@@ -595,7 +595,8 @@ language sql stable security definer set search_path = '' set jit = off as $$
     'last_reply_days', case when rep.last_reply is null then null else (now()::date - rep.last_reply::date) end,
     'has_upcoming_booking', appt.contact_id is not null,
     'opportunity_types', coalesce(to_jsonb(opp.types), '[]'), 'opportunity_score', opp.top, 'cross_sell_suitable', coalesce(opp.cross_sell, false),
-    'email_eligible', prot.email_ok, 'sms_eligible', prot.sms_ok, 'contact_blocked', prot.blocked,
+    -- "Allowed now": the channel passes AND nothing blocks contact altogether.
+    'email_eligible', prot.email_ok and not prot.blocked, 'sms_eligible', prot.sms_ok and not prot.blocked, 'contact_blocked', prot.blocked,
     'tags', coalesce(to_jsonb(intel.tags), '[]'),
     'campaigns_received', coalesce(camp.n, 0),
     'protection_codes', (select coalesce(jsonb_agg(r ->> 'code'), '[]') from jsonb_array_elements(prot.reasons) r),
@@ -641,7 +642,7 @@ create function nrr_private.opportunity_candidates(p_client uuid, p_contacts uui
 returns table (type text, identity_key text, contact_id uuid, service_id uuid, service_label text, quotation_id uuid, slot_id uuid, reply_id uuid,
                value_pence bigint, value_basis text, components jsonb, evidence_quality text, confidence text, missing text[], rationale text,
                window_from date, window_to date)
-language plpgsql volatile security definer set search_path = '' set jit = off as $$
+language plpgsql volatile security definer set search_path = '' set jit = off set client_min_messages = warning as $$
 declare s public.nrr_intel_settings; today date := nrr_private.london_today(); next_month int;
 begin
   s := nrr_private.intel_settings(p_client);
@@ -977,7 +978,7 @@ end;
 $$;
 
 create function nrr_private.scan_client(p_scan_id uuid, p_client uuid) returns jsonb
-language plpgsql volatile security definer set search_path = '' set jit = off as $$
+language plpgsql volatile security definer set search_path = '' set jit = off set client_min_messages = warning as $$
 declare
   v_scan public.nrr_opportunity_scans; s public.nrr_intel_settings; v_today date := nrr_private.london_today();
   v_contacts uuid[]; v_since timestamptz; v_kind text; n_analysed int; n_cand int; n_new int := 0; n_upd int := 0; n_exp int := 0;
@@ -1692,7 +1693,7 @@ $$;
 
 /** Live estimate: counts, channel eligibility, exclusion reasons and a sample with reasons. */
 create function public.nrr_dynamic_segment_preview(p_client_id uuid, p_rule jsonb, p_sample int default 10)
-returns jsonb language plpgsql volatile security definer set search_path = '' set jit = off as $$
+returns jsonb language plpgsql volatile security definer set search_path = '' set jit = off set client_min_messages = warning as $$
 declare v jsonb;
 begin
   if not nrr_private.can_view_client(p_client_id) then raise exception 'Not permitted for this client' using errcode = '42501'; end if;
@@ -1725,7 +1726,7 @@ begin
 end;
 $$;
 
-create function nrr_private.dynamic_segment_refresh(p_segment_id uuid) returns int language plpgsql volatile security definer set search_path = '' set jit = off as $$
+create function nrr_private.dynamic_segment_refresh(p_segment_id uuid) returns int language plpgsql volatile security definer set search_path = '' set jit = off set client_min_messages = warning as $$
 declare g public.nrr_segments; n int;
 begin
   select * into g from public.nrr_segments where id = p_segment_id and kind = 'dynamic' for update;
@@ -1803,7 +1804,7 @@ $$;
  * audience can't change underneath an approval. Nothing is sent.
  */
 create function public.nrr_dynamic_segment_create_draft(p_segment_id uuid, p_channel text, p_name text, p_email_subject text, p_email_body text, p_sms_body text)
-returns jsonb language plpgsql volatile security definer set search_path = '' set jit = off as $$
+returns jsonb language plpgsql volatile security definer set search_path = '' set jit = off set client_min_messages = warning as $$
 declare g public.nrr_segments; seg uuid; email_id uuid; sms_id uuid; n_ok int; n_excl int; reasons jsonb;
 begin
   select * into g from public.nrr_segments where id = p_segment_id and kind = 'dynamic' and archived_at is null;

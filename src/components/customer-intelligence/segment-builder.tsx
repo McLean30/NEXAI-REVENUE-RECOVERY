@@ -36,7 +36,7 @@ function ValueInput({ cond, onChange, id }: { cond: Condition; onChange: (v: Con
   if (f.type === "boolean") return <Select id={id} aria-label="Value" value={String(cond.value ?? true)} onChange={(e) => onChange(e.target.value === "true")} className="w-auto"><option value="true">Yes</option><option value="false">No</option></Select>;
   if (cond.cmp === "in") {
     const text = Array.isArray(cond.value) ? cond.value.map((v) => (f.unit === "pence" && typeof v === "number" ? v / 100 : v)).join(", ") : "";
-    return <Input id={id} aria-label="Values (comma-separated)" defaultValue={text} placeholder="Comma-separated" className="min-w-0 flex-[1_1_10rem]"
+    return <Input id={id} aria-label="Values (comma-separated)" defaultValue={text} placeholder="Comma-separated" className="w-40 min-w-0"
       onBlur={(e) => onChange(e.target.value.split(",").map((s) => s.trim()).filter(Boolean).map((s) => (f.type === "number" ? Math.round(Number(s) * (f.unit === "pence" ? 100 : 1)) : s)))} />;
   }
   if (f.type === "number") {
@@ -46,7 +46,7 @@ function ValueInput({ cond, onChange, id }: { cond: Condition; onChange: (v: Con
   }
   const options = f.key === "opportunity_types" ? Object.keys(TYPE_LABELS) : f.options;
   if (options) return <Select id={id} aria-label="Value" value={String(cond.value ?? "")} onChange={(e) => onChange(e.target.value)} className="w-auto"><option value="">Choose…</option>{options.map((o) => <option key={o} value={o}>{TYPE_LABELS[o as keyof typeof TYPE_LABELS] ?? o}</option>)}</Select>;
-  return <Input id={id} aria-label="Value" defaultValue={String(cond.value ?? "")} className="min-w-0 flex-[1_1_10rem]" onBlur={(e) => onChange(e.target.value)} />;
+  return <Input id={id} aria-label="Value" defaultValue={String(cond.value ?? "")} className="w-44 min-w-0" onBlur={(e) => onChange(e.target.value)} />;
 }
 
 function GroupEditor({ group, path, onChange, depth }: { group: Group; path: Path; onChange: (path: Path, fn: (r: Rule) => Rule | null) => void; depth: number }) {
@@ -66,7 +66,7 @@ function GroupEditor({ group, path, onChange, depth }: { group: Group; path: Pat
         const id = `cond-${p.join("-")}`;
         return (
           <div key={`${i}-${r.field}-${r.cmp}`} className="flex flex-wrap items-center gap-2">
-            <Select aria-label="Field" value={r.field} className="w-auto max-w-full" onChange={(e) => { const nf = FIELD_BY_KEY[e.target.value]; onChange(p, () => ({ field: nf.key, cmp: COMPARISONS_FOR[nf.type][0].value, value: nf.type === "boolean" ? true : undefined })); }}>
+            <Select aria-label="Field" value={r.field} className="w-auto max-w-[16rem]" onChange={(e) => { const nf = FIELD_BY_KEY[e.target.value]; onChange(p, () => ({ field: nf.key, cmp: COMPARISONS_FOR[nf.type][0].value, value: nf.type === "boolean" ? true : undefined })); }}>
               {SEGMENT_FIELDS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
             </Select>
             <Select aria-label="Comparison" value={r.cmp} className="w-auto" onChange={(e) => onChange(p, (c) => ({ ...(c as Condition), cmp: e.target.value as Comparison, value: e.target.value === "in" ? [] : (c as Condition).value }))}>

@@ -265,6 +265,7 @@ begin
   perform pg_temp.ck('draft is unsent', (select status = 'draft' and send_status is null from public.nrr_campaigns where id = (j ->> 'email_campaign_id')::uuid));
   perform pg_temp.ck('opportunity linked to draft', (select stage = 'draft_created' and campaign_id = (j ->> 'email_campaign_id')::uuid from public.nrr_opportunities where id = opp.id));
   -- Competing campaigns: k_over is now in a draft, so its other opportunities are blocked.
+  perform pg_temp.ck('blocked customers are never "allowed now" in facts', not exists (select 1 from nrr_private.contact_facts(c1) f where (f.facts ->> 'contact_blocked')::boolean and ((f.facts ->> 'email_eligible')::boolean or (f.facts ->> 'sms_eligible')::boolean)));
   perform pg_temp.ck('campaign conflict detected', exists (select 1 from nrr_private.contact_protections(c1, k_over) p, jsonb_array_elements(p.reasons) r where r ->> 'code' = 'campaign_conflict'));
 
   -- Snooze and dismissal are respected by later scans.
