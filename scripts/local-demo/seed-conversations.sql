@@ -69,7 +69,12 @@ begin
     brevo_verified_at = now() - interval '7 days', brevo_list_id = 44, sender_email = 'office@glasgowheating.test', reply_to = 'replies@glasgowheating.test',
     recipient_count = 6, audience_sha256 = repeat('a', 64), approved_at = now() - interval '7 days', approval_fingerprint = repeat('b', 64),
     send_status = 'sent', send_requested_at = now() - interval '6 days', sent_at = now() - interval '6 days' where id = camp;
-  select array_agg(id) into ids from (select id from public.nrr_contacts where client_id = heat and eligibility_status = 'verified_eligible' and id not in (k_shared_h) order by customer_reference nulls last limit 3) x;
+  -- Four genuine non-responders: allowed by every contact protection today, never replied, follow-ups not stopped.
+  select array_agg(contact_id) into ids from (
+    select p.contact_id from nrr_private.contact_protections(heat) p join public.nrr_contacts k on k.id = p.contact_id
+    where not p.blocked and p.email_ok and not k.followups_stopped and k.id not in (k_shared_h, k_price, k_email, k_gas)
+      and not exists (select 1 from public.nrr_replies r where r.contact_id = k.id)
+    order by k.customer_reference nulls last limit 4) x;
   ids := ids || array[k_price, k_email, k_gas];
   insert into public.nrr_contact_touches (client_id, contact_id, channel, source_kind, source_id, status, touched_at)
   select heat, x, 'email', 'email_campaign', camp, 'sent', now() - interval '6 days' from unnest(ids) x on conflict do nothing;
