@@ -27,6 +27,8 @@ if [ "${1:-}" = "stop" ]; then
   pkill -f "next dev -p 3200" 2>/dev/null || true
   pkill -f "next start -p 3200" 2>/dev/null || true
   pkill -f "next build" 2>/dev/null || true
+  # next start runs as a "next-server" process: free the demo port whatever its name.
+  fuser -k 3200/tcp 2>/dev/null || true
   echo "Local demo stopped."; exit 0
 fi
 
