@@ -23,4 +23,6 @@ SQL
 psql -q -v ON_ERROR_STOP=1 -d $DB -v owner_id="$OWNER_ID" -v owner_email="$OWNER_EMAIL" -f scripts/local-demo/seed-glasgow.sql >/dev/null
 # Customer Intelligence (Build 2) — the setting is per session, so pass the owner again.
 psql -q -v ON_ERROR_STOP=1 -d $DB -c "select set_config('demo.owner', '$OWNER_ID', false)" -f scripts/local-demo/seed-customer-intelligence.sql >/dev/null
+# Conversations, replies and follow-ups (Build 3).
+psql -q -v ON_ERROR_STOP=1 -d $DB -c "select set_config('demo.owner', '$OWNER_ID', false)" -f scripts/local-demo/seed-conversations.sql >/dev/null
 psql -qAt -d $DB -c "select nrr_private.new_login_throttle_secret()"
