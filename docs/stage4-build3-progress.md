@@ -30,3 +30,9 @@ Branch `claude/nrr-multichannel-foundations` (Preview only), continuing from `13
 - **B DB layer (committed before UI):** migrations `20261222140000_nrr_conversations` (46 checks), `20261222150000_nrr_assist_handover` (26), `20261222160000_nrr_followups_alerts` (30), each with a rehearsed rollback. Concurrency: duplicate "Simulate reply" clicks give one reply. Next: TypeScript libraries (assist, dates, qualification extraction), data layer, actions and pages.
 - **B UI + demo:** conversations, thread workspace, review queue, knowledge, follow-ups, alert settings, Needs attention. Fictional seed `scripts/local-demo/seed-conversations.sql`. Browser flows 39/39 on a production build (desktop + mobile); see `docs/stage4-build3-test-report.md`.
 - **B8:** pushed to `claude/nrr-multichannel-foundations` for Preview. Stop here: nothing applied to the shared database or Production.
+
+## Final live integration build (after Build 3)
+- [x] L1 Database layer: `20261223120000_nrr_live_integration` + rollback; suite `nrr-live-integration-test.sql` (55 checks).
+- [x] L2 Server-only adapters: NRR 13, NRR 07 single, NRR 09C, Brevo transactional, Atlas conversation_assist, NRR 04 detail, push/handover dispatch, follow-up worker, internal endpoints; 19 unit tests and 3 local integration tests.
+- [x] L3 UI: Send reply, Recheck phone, reconciliation, Atlas AI and handover delivery buttons, alert quiet hours, Integration Control Centre.
+- [x] L4 Docs: `docs/live-integration.md` (definitive), `docs/live-integration-test-report.md`; full verification; push for Preview.

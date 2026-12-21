@@ -1,5 +1,7 @@
 # Make integration contracts (SMS and Atlas)
 
+> **Superseded for live sending:** the definitive, current contracts (NRR 07 single recipient, NRR 09C pre-send 9339212, NRR 10 conversation_assist, NRR 13 Microsoft 365, NRR 04 detailed class) are in `docs/live-integration.md`. Differences from this document are listed there in §6.
+
 **Branch:** `claude/nrr-multichannel-foundations`
 
 **Status:** NRR's side is built and tested against mocked Make responses only.

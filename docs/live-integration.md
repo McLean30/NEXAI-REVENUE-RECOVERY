@@ -212,6 +212,7 @@ NRR 07 must return the existing response with one entry in `messages[]`, echoing
 
 1. Apply migrations `20261222120000` → `20261223120000` in order. Then run the SQL suites (`scripts/db/verify-migrations.sh` against a copy first).
 2. Set `nrr_private.integration_config.secret_sha256 = encode(sha256('<NRR_INTEGRATION_DB_SECRET>'),'hex')` (database owner).
+   Then open the secret-gated service functions to the adapters' API role: `scripts/db/live-integration-grant-service-functions.sql`. They are closed to every API role until this step, the same pattern as reply capture.
 3. Set the Textbee plan limits in the control centre, from the Textbee account. NRR assumes none.
 4. Set and verify each client's handover address in the control centre.
 5. Per channel, when ready:
