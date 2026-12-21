@@ -120,4 +120,28 @@ SKIPPED=$(cat /tmp/race9.out)
 AFTER=$(psql -qAt -d $DB -c "select nrr_private.run_job('prospect_cleanup', 'schedule') ->> 'status'")
 RUNS=$(psql -qAt -d $DB -c "select count(*) filter (where status = 'skipped') || '/' || count(*) filter (where status = 'succeeded') from public.nrr_job_runs where job = 'prospect_cleanup'")
 [ "$SKIPPED" = "skipped" ] && [ "$AFTER" = "succeeded" ] && [ "$RUNS" = "1/1" ] && echo "PASS overlapping job run: second caller skipped, then one run" || echo "FAIL overlap: during=$SKIPPED after=$AFTER runs=$RUNS"
+
+# 6. Duplicate clicks on "Simulate reply": two different keys at once -> one reply, one refusal.
+psql -q -v ON_ERROR_STOP=1 -d $DB >/dev/null <<SQL
+insert into auth.users (id, email, email_confirmed_at) values ('$U', 'race-owner@nexai.test', now()) on conflict do nothing;
+SQL
+RC=$(psql -qAt -d $DB -c "insert into public.nrr_clients (business_name, industry, contact_name, contact_email, commission_rate, status) values ('Reply Race', 'Heating', 'Race Contact', 'rr@race.test', 10, 'active') returning id" | head -1)
+RK=$(psql -qAt -d $DB -c "insert into public.nrr_contacts (client_id, email, first_name) values ('$RC', 'rr-customer@race.test', 'Race') returning id" | head -1)
+psql -qAt -d $DB -c "insert into public.nrr_replies (client_id, contact_id, campaign_name, reply_text, category, summary, recommended_action, received_at) values ('$RC', '$RK', 'Race', 'Please call me', 'interested', 'R', 'R', now())" >/dev/null
+RD=$(psql -qAt -d $DB <<SQL | tail -1
+select set_config('request.jwt.claim.sub', '$U', false);
+set role authenticated;
+select (public.nrr_reply_approve((public.nrr_reply_draft_save((select id from public.nrr_conversations where client_id = '$RC'), 0, 'email', 'Re: your enquiry', 'Thanks, we will call you today.', 'operator', false)).id, 1)).id;
+SQL
+)
+rsend() { psql -qAt -d $DB 2>&1 <<SQL
+select set_config('request.jwt.claim.sub', '$U', false);
+set role authenticated;
+select public.nrr_reply_send('$RD', 1, '$1', true) ->> 'status';
+SQL
+}
+rsend race-key-aaaa1 > /tmp/race10.out & rsend race-key-bbbb2 > /tmp/race11.out & wait
+SIMS=$(psql -qAt -d $DB -c "select count(*) from public.nrr_conversation_messages where source_kind = 'reply_draft' and source_id = '$RD'")
+OKS=$(cat /tmp/race10.out /tmp/race11.out | grep -c '^simulated$')
+[ "$SIMS" = "1" ] && [ "$OKS" = "1" ] && echo "PASS duplicate reply clicks: one simulated reply, one refused" || { echo "FAIL reply race: messages=$SIMS ok=$OKS"; cat /tmp/race10.out /tmp/race11.out; }
 psql -q -d postgres -c "drop database if exists $DB"
