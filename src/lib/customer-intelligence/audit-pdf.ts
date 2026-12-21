@@ -1,7 +1,7 @@
 import "server-only";
 import { formatMoney } from "@/lib/revenue/money";
 import { formatBusinessDate } from "@/lib/revenue/dates";
-import { AMBER, NAVY, SLATE, barChart, finishPdf, heading, newPage, para, startPdf, table, tiles } from "@/lib/revenue/pdf-kit";
+import { AMBER, NAVY, SLATE, barChart, ensure, finishPdf, heading, newPage, para, startPdf, table, tiles } from "@/lib/revenue/pdf-kit";
 import { TYPE_LABELS, type OpportunityType } from "./labels";
 
 /*
@@ -76,9 +76,9 @@ export async function renderAuditReportPdf(s: AuditSnapshot, opts: { version: nu
     `The database holds ${n(t)} customer records (${n(m.unique_identities)} unique customers).`,
     `${n(m.any_eligible)} customers (${pc(m.any_eligible, t)}) can currently be contacted for marketing on at least one channel.`,
     `${n(m.dormant)} customers have had no recorded activity for ${s.settings.emerging_dormant_months} months or more; ${n(m.high_value_dormant)} of them are high-value.`,
-    `${n(m.band_unknown)} customers have no purchase or service date recorded: they are reported as unknown, not inactive.`,
+    Number(m.band_unknown ?? 0) > 0 ? `${n(m.band_unknown)} customers have no purchase or service date recorded: they are reported as unknown, not inactive.` : null,
     s.opportunities.service_overdue + s.opportunities.service_due > 0 ? `${n(s.opportunities.service_overdue)} customers are overdue a service and ${n(s.opportunities.service_due)} are due soon.` : null,
-    s.quotations.outstanding > 0 ? `${n(s.quotations.outstanding)} quotations are outstanding (${formatMoney(s.quotations.value_pence, { whole: true, unknown: "values not recorded" })}).` : null,
+    s.quotations.outstanding > 0 ? `${n(s.quotations.outstanding)} quotations are outstanding, quoted at ${formatMoney(s.quotations.value_pence, { whole: true, unknown: "values not recorded" })} in total (quoted, not revenue).` : null,
   ].filter(Boolean) as string[];
   for (const line of summary) para(ctx, `•  ${line}`, { indent: 4 });
 
@@ -114,6 +114,7 @@ export async function renderAuditReportPdf(s: AuditSnapshot, opts: { version: nu
 
   const opps = Object.entries(s.opportunities.by_type ?? {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   if (opps.length) {
+    ensure(ctx, 18 * opps.length + 90);
     heading(ctx, "Opportunities found");
     barChart(ctx, "Open opportunities by type", opps.map(([k, v]) => ({ label: TYPE_LABELS[k as OpportunityType] ?? k, value: v, display: n(v) })));
     table(ctx, ["", "Amount"], [
@@ -125,6 +126,7 @@ export async function renderAuditReportPdf(s: AuditSnapshot, opts: { version: nu
   }
 
   if (s.geography.length) {
+    ensure(ctx, 18 * Math.min(10, s.geography.length) + 90);
     heading(ctx, "Where customers are");
     barChart(ctx, "Customers by postcode area", s.geography.slice(0, 10).map((g) => ({ label: g.area, value: g.customers, display: n(g.customers) })));
   }

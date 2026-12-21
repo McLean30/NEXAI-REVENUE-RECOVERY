@@ -86,3 +86,13 @@
 2. Deploy the app from this branch at the same time, so the legacy page switches to history mode with the migrations.
 3. Create commission agreements before calculating commission; don't import fictional data.
 4. Finish any legacy sales still pending, on the Revenue history page.
+
+## Stage 4 Build 2 additions
+
+Two more unapplied migrations follow Build 1, each with a rollback:
+- `20261221120000_nrr_customer_intelligence`
+- `20261221130000_nrr_prospect_audits`
+
+They re-declare the audit-entity list, and change `nrr_delete_client`, `guard_segment_member` and `nrr_generate_report`. Each of these text replacements first checks that its anchor is present and refuses if not.
+
+Apply them after the eleven migrations above, in order. Verification: `scripts/db/nrr-customer-intelligence-test.sql` (124 checks). See docs/customer-intelligence.md and docs/stage4-build2-progress.md.
