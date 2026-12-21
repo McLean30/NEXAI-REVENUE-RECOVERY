@@ -1258,21 +1258,16 @@ revoke all on function nrr_private.check_integration_secret(text), nrr_private.i
   nrr_private.provider_usage(text, timestamptz), nrr_private.sms_plan_limit_guard(), nrr_private.reply_unclaim(uuid, text), nrr_private.followups_on_suppression(),
   nrr_private.followups_on_booking(), nrr_private.alert_admins(text, text, text, text, text), nrr_private.alert_on_device_check(), nrr_private.alert_on_campaign_failure()
   from public, anon, authenticated;
--- Service functions: callable with the integration secret only (checked inside); not by browsers' anon role.
+-- Service functions: secret-gated AND closed to every API role until activation (the same pattern as reply capture).
+-- Activation grants EXECUTE to the role the server adapters use (see docs/live-integration.md §7):
+--   grant execute on function public.nrr_reply_dispatch_begin(text, uuid, uuid, text), ... to anon;
 revoke all on function public.nrr_inbound_set_provider_ids(text, uuid, text, text, text, text), public.nrr_inbound_set_detailed_classification(text, uuid, text, text),
   public.nrr_sms_record_presend(text, text, uuid, jsonb), public.nrr_reply_dispatch_begin(text, uuid, uuid, text),
   public.nrr_reply_dispatch_finish(text, uuid, text, text, text, text, text, text), public.nrr_reply_delivery_event(text, text, text, text),
   public.nrr_worker_begin(text, text, uuid, text, int), public.nrr_worker_end(text, text, uuid, uuid, text, jsonb, text), public.nrr_followup_service_due(text, int),
   public.nrr_followup_service_pending(text, int), public.nrr_followup_dispatch_begin(text, uuid, text), public.nrr_followup_dispatch_finish(text, uuid, text, text, text),
   public.nrr_atlas_assist_context(text, uuid, text), public.nrr_handover_delivery_finish(text, uuid, text, text, text), public.nrr_alert_push_batch(text, int),
-  public.nrr_alert_push_results(text, jsonb), public.nrr_alert_queue_daily_summary(text) from public;
-grant execute on function public.nrr_inbound_set_provider_ids(text, uuid, text, text, text, text), public.nrr_inbound_set_detailed_classification(text, uuid, text, text),
-  public.nrr_sms_record_presend(text, text, uuid, jsonb), public.nrr_reply_dispatch_begin(text, uuid, uuid, text),
-  public.nrr_reply_dispatch_finish(text, uuid, text, text, text, text, text, text), public.nrr_reply_delivery_event(text, text, text, text),
-  public.nrr_worker_begin(text, text, uuid, text, int), public.nrr_worker_end(text, text, uuid, uuid, text, jsonb, text), public.nrr_followup_service_due(text, int),
-  public.nrr_followup_service_pending(text, int), public.nrr_followup_dispatch_begin(text, uuid, text), public.nrr_followup_dispatch_finish(text, uuid, text, text, text),
-  public.nrr_atlas_assist_context(text, uuid, text), public.nrr_handover_delivery_finish(text, uuid, text, text, text), public.nrr_alert_push_batch(text, int),
-  public.nrr_alert_push_results(text, jsonb), public.nrr_alert_queue_daily_summary(text) to anon, authenticated;
+  public.nrr_alert_push_results(text, jsonb), public.nrr_alert_queue_daily_summary(text) from public, anon, authenticated;
 revoke all on function public.nrr_integration_set_pause(text, boolean, text), public.nrr_integration_record_check(text, boolean, text), public.nrr_sms_presend_state(text),
   public.nrr_provider_set_limits(text, int, int, int, boolean, text), public.nrr_provider_usage(text), public.nrr_reply_reconcile(uuid, text, text),
   public.nrr_atlas_assist_begin(uuid, uuid, jsonb, text, int), public.nrr_atlas_assist_update(uuid, text, text, jsonb), public.nrr_client_set_handover_destination(uuid, text, boolean),

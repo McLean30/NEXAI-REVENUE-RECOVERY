@@ -1,3 +1,9 @@
+do $limits$ begin
+  -- Live-integration migration present: live texts need configured plan limits (fictional values for this test).
+  if to_regclass('public.nrr_provider_limits') is not null then
+    update public.nrr_provider_limits set daily_limit = 100000, period_limit = 1000000, period_start_day = 1 where provider = 'textbee';
+  end if;
+end $limits$;
 -- =============================================================================
 -- SMS foundations: workflow, approval, audience, batches, delivery, inbound.
 -- One DO block that ALWAYS ends by raising NRR_RLS_REPORT so all fixtures roll
@@ -216,3 +222,9 @@ begin
   raise exception 'NRR_RLS_REPORT passed=% failed=% %', passed, failed, report;
 end;
 $test$;
+
+do $limits_reset$ begin
+  if to_regclass('public.nrr_provider_limits') is not null then
+    update public.nrr_provider_limits set daily_limit = null, period_limit = null, period_start_day = null where provider = 'textbee';
+  end if;
+end $limits_reset$;

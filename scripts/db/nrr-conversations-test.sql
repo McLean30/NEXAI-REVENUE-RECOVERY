@@ -179,6 +179,10 @@ begin
 
   -- 8. Real path (enabled only inside this test): acceptance is not delivery; events never go backwards.
   update nrr_private.reply_send_config set enabled = true;
+  -- With the live-integration layer, each channel has its own switch too.
+  if exists (select 1 from information_schema.columns where table_schema = 'nrr_private' and table_name = 'reply_send_config' and column_name = 'sms_enabled') then
+    execute 'update nrr_private.reply_send_config set sms_enabled = true, email_enabled = true';
+  end if;
   -- Move quiet hours away from the time this test happens to run.
   update public.nrr_sms_settings set quiet_start_hour = (extract(hour from now() at time zone 'Europe/London')::int + 2) % 24,
     quiet_end_hour = (extract(hour from now() at time zone 'Europe/London')::int + 3) % 24 where client_id = ca;

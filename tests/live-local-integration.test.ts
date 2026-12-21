@@ -23,12 +23,12 @@ const noSleep = async () => {};
 
 describe.skipIf(!RUN)("live adapters against the local database", () => {
   const db = RUN ? createClient(URL, readFileSync("/tmp/nrr-local-demo/anon.key", "utf8").trim(), { auth: { persistSession: false } }) : null;
-  const setup = () => sql(`
+  const setup = () => { execSync(`su postgres -c "psql -q -v ON_ERROR_STOP=1 -d nrr_local_demo -f ${process.cwd()}/scripts/db/live-integration-grant-service-functions.sql"`); return sql(`
     update nrr_private.integration_config set secret_sha256 = encode(sha256(convert_to('${SECRET}', 'UTF8')), 'hex');
     update nrr_private.reply_send_config set enabled = true, email_enabled = true, sms_enabled = true;
     update nrr_provider_limits set daily_limit = 50, period_limit = 300, period_start_day = 1, source_note = 'fictional test' where provider = 'textbee';
     update nrr_sms_settings set quiet_start_hour = 2, quiet_end_hour = 3 where client_id = (select id from nrr_clients where business_name = 'Glasgow Heating Solutions');
-    insert into nrr_sms_devices (device_ref, label, authorised) values ('demo-phone-01', 'Fictional demo phone', true) on conflict (device_ref) do nothing;`);
+    insert into nrr_sms_devices (device_ref, label, authorised) values ('demo-phone-01', 'Fictional demo phone', true) on conflict (device_ref) do nothing;`); };
   const draft = (email: string, channel: "email" | "sms", body: string) => {
     const conv = sql(`select c.id from nrr_conversations c join nrr_contacts k on k.id = c.contact_id where k.email = '${email}'`);
     sql(`update nrr_conversation_messages set provider_message_id = coalesce(provider_message_id, 'AAMk-local-' || left(id::text, 8)), email_message_id = coalesce(email_message_id, '<local-' || left(id::text, 8) || '@customer.test>')
