@@ -9,7 +9,7 @@ declare
   u_owner uuid := gen_random_uuid(); u_op uuid := gen_random_uuid();
   c1 uuid := gen_random_uuid(); c2 uuid := gen_random_uuid();
   camp uuid; camp2 uuid; ref text; ref2 text; mb public.nrr_reply_mailboxes;
-  h text := repeat('a', 64); fp text := repeat('b', 64); fp2 text := repeat('c', 64);
+  h text; seg1 uuid := gen_random_uuid(); seg2 uuid := gen_random_uuid(); fp text := repeat('b', 64); fp2 text := repeat('c', 64);
   reply_plain text; reply_direct text;
   res jsonb; ok boolean; n int; st text;
   passed int := 0; failed int := 0; report text := '';
@@ -21,6 +21,14 @@ begin
   insert into public.nrr_clients (id, business_name, industry, contact_name, contact_email, commission_rate, status) values
     (c1, 'CD Plumbing', 'Plumbing', 'Contact', 'contact@cd1.test', 10, 'active'), (c2, 'CD Digital', 'Digital', 'Contact', 'contact@cd2.test', 10, 'active');
   insert into public.nrr_client_access (client_id, user_id, access_level) values (c1, u_op, 'manage');
+  -- Each campaign targets a segment of three eligible (fictional) customers; the approved
+  -- snapshot is their real fingerprint, which the send boundary recomputes.
+  insert into public.nrr_segments (id, client_id, name, kind, rule) values (seg1, c1, 'CD1 all', 'membership', '{"source":"test"}'), (seg2, c2, 'CD2 all', 'membership', '{"source":"test"}');
+  insert into public.nrr_contacts (client_id, email, first_name)
+  select cl, e, 'Fictional' from unnest(array[c1, c2]) cl, unnest(array['a@cdt.test', 'b@cdt.test', 'c@cdt.test']) e;
+  update public.nrr_contacts set eligibility_status = 'verified_eligible', eligibility_reason = 'documented_consent' where client_id in (c1, c2);
+  insert into public.nrr_segment_members (segment_id, client_id, contact_id) select case client_id when c1 then seg1 else seg2 end, client_id, id from public.nrr_contacts where client_id in (c1, c2);
+  h := encode(sha256(convert_to(E'a@cdt.test\nb@cdt.test\nc@cdt.test', 'UTF8')), 'hex');
 
   perform set_config('request.jwt.claim.sub', u_owner::text, true);
   execute 'set local role authenticated';
@@ -33,6 +41,7 @@ begin
   sync := jsonb_build_object('brevo_sync', jsonb_build_object('list_id', 41, 'list_name', 'CD list', 'recipients', 3, 'recipients_sha256', h, 'sync_id', 'x', 'synced_at', now()));
   update public.nrr_campaigns set audience = sync where id = camp;   -- owner may record the synced list
   execute 'reset role';
+  update public.nrr_campaigns set segment_id = case client_id when c1 then seg1 else seg2 end where id in (camp, camp2);
 
   -- 1. Sender: owner/admin only, through the function; never by a direct update; one address per client.
   perform set_config('request.jwt.claim.sub', u_op::text, true);

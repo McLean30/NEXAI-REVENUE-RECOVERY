@@ -8,7 +8,7 @@ Branch `claude/nrr-multichannel-foundations` (Preview only), continuing from `13
 
 ### Part A: Build 2 corrections (committed separately)
 - [x] A1 Email send boundary: protections at final send, self-reservation excluded, exact recipient comparison (snapshot + provider list), shared cross-channel cap with concurrency control, touch ledger
-- [ ] A2 Native scheduling (disabled): job registry, run history, overlap protection, idempotency, manual runs, DST tests, activation/rollback scripts; expired prospect data inaccessible
+- [x] A2 Native scheduling (disabled): job registry, run history, overlap protection, idempotency, manual runs, DST tests, activation/rollback scripts; expired prospect data inaccessible
 - [x] A3 Dev-mode unresponsive controls: root cause found and fixed (`allowedDevOrigins`), verified on Build 1 (quotations board navigation) and Build 2 (segment starter + live estimate) pages
 
 ### Part B: Build 3
@@ -26,3 +26,4 @@ Branch `claude/nrr-multichannel-foundations` (Preview only), continuing from `13
 - **A3 dev demo:** pages opened at `http://127.0.0.1:3200` never hydrated in `next dev`. The server log showed `Blocked cross-origin request to Next.js dev resource /_next/hmr from "127.0.0.1"`; Next 16 only allows `localhost` by default. At `http://localhost:3200` the same page hydrated. Fix: `allowedDevOrigins: ["127.0.0.1"]` (development only).
 
 - **A1 send boundary:** migration `20261222120000_nrr_send_boundary` + rollback; the replaced function bodies are saved in `nrr_private.replaced_functions` so the rollback restores them exactly. Suite `nrr-send-boundary-test.sql` 20/20; concurrency rehearsal adds an email-vs-SMS race at cap 1 (one reserved, one refused); rollback rehearsal restores Build 2 (CI 124/124, delivery 16/16, SMS controls 30/30). App: provider list comparison + `audience_changed` handling, unit tests 32/32 in `campaign-delivery.test.ts`. Residual races are listed in `docs/customer-intelligence.md`.
+- **A2 scheduling:** migration `20261222130000_nrr_scheduled_jobs` + rollback. Suite `nrr-scheduled-jobs-test.sql` 38/38 (DST: clocks-forward and clocks-back days, summer/winter 08:00, London-date keys, repeated October hour). Overlap race passes. Fixed a gap: prospect scenarios stayed readable after their audit expired until cleanup ran; the policy now checks expiry and a trigger refuses writes. Owner/admin panel on Catalogue with run history and "Run now". Activation/deactivation SQL in `scripts/db/scheduling/` (not run).

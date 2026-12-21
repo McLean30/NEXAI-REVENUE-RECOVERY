@@ -93,6 +93,20 @@ export async function runScanAction(input: unknown): Promise<Result<ScanSummary>
   });
 }
 
+// ========================================================== scheduled jobs
+/** Owner/admin manual run of a scheduled job. Works while the schedule is off; one run at a time. */
+export async function runJobNowAction(input: unknown): Promise<Result<{ status: string; result: Record<string, unknown> }>> {
+  const p = z.object({ job: z.enum(["daily_opportunity_scan", "prospect_cleanup"]) }).strict().safeParse(input);
+  if (!p.success) return fail("invalid", "Choose a job.");
+  const auth = await authorise("admin");
+  if (!auth.ok) return auth;
+  const { data, error } = await (await db()).rpc("nrr_run_job_now", { p_job: p.data.job });
+  if (error) return dbFail(error, "The job couldn't run.");
+  refresh("/customer-intelligence/catalogue");
+  if (data?.status === "failed") return fail("error", "The job ran and failed. The error is in the run history.");
+  return ok({ status: String(data?.status ?? "unknown"), result: (data?.result ?? {}) as Record<string, unknown> });
+}
+
 // =========================================================== opportunities
 export async function moveOpportunitiesAction(input: unknown): Promise<Result<{ moved: number; refused: { id: string; reason: string }[] }>> {
   const auth = await authorise("edit");

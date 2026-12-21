@@ -6,7 +6,7 @@ DB=nrr_rollback_rehearsal
 psql -q -d postgres -c "drop database if exists $DB" -c "create database $DB" 2>/dev/null
 psql -q -v ON_ERROR_STOP=1 -d $DB -f scripts/db/supabase-auth-stub.sql >/dev/null
 for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "MIGRATION FAILED $f"; exit 1; }; done
-for r in 20261222120000_nrr_send_boundary; do
+for r in 20261222130000_nrr_scheduled_jobs 20261222120000_nrr_send_boundary; do
   out=$(psql -q -v ON_ERROR_STOP=1 -d $DB -f supabase/rollbacks/$r.rollback.sql 2>&1) && echo "OK   $r" || { echo "FAIL $r"; echo "$out" | grep -i error | head -3; }
 done
 # With the Build 3 send boundary rolled back, the Build 2 suites still pass on the restored functions.

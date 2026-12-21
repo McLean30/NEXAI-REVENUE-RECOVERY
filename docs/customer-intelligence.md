@@ -22,7 +22,7 @@ Related documents:
 | Predictive reactivation | Implemented |
 | Cross-selling rules and suggestions | Implemented |
 | Opportunity scanner, full and incremental, manual | Implemented |
-| Daily 08:00 Europe/London scan | Implemented, **disabled**: no pg_cron job is created |
+| Daily 08:00 Europe/London scan and hourly prospect cleanup | Implemented through the scheduled-jobs registry, **disabled**: no pg_cron job is created (see opportunity-scanner.md) |
 | Opportunity Centre (table, board, actions, drafts) | Implemented |
 | Contact protections, frequency limits, cooldowns | Implemented (see Enforcement below) |
 | Dynamic segments (nested AND/OR) | Implemented |

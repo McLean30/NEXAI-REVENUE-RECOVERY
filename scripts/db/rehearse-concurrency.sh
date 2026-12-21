@@ -110,4 +110,14 @@ email_send > /tmp/race7.out & sms_send > /tmp/race8.out & wait
 TOUCHES=$(psql -qAt -d $DB -c "select count(*) from public.nrr_contact_touches where contact_id = '$K9' and status in ('reserved','sent','uncertain')")
 SENT=$(grep -c '^sending$' /tmp/race7.out); TEXTED=$(grep -c '^texted$' /tmp/race8.out)
 [ "$TOUCHES" = "1" ] && [ $((SENT + TEXTED)) = "1" ] && echo "PASS shared email/SMS cap: one contact reserved, the other refused" || { echo "FAIL shared cap: touches=$TOUCHES email=$SENT sms=$TEXTED"; cat /tmp/race7.out /tmp/race8.out; }
+
+# 5. Overlapping job runs: while one session holds the job, a second tick records "skipped" and does nothing.
+psql -q -d $DB -c "update public.nrr_job_schedules set enabled = true where job = 'prospect_cleanup'" >/dev/null
+hold() { psql -qAt -d $DB -c "select pg_advisory_lock(hashtext('nrr_job'), hashtext('prospect_cleanup')), pg_sleep(2), pg_advisory_unlock(hashtext('nrr_job'), hashtext('prospect_cleanup'))" >/dev/null; }
+tick() { sleep 0.5; psql -qAt -d $DB -c "select nrr_private.run_job('prospect_cleanup', 'schedule') ->> 'status'"; }
+hold & tick > /tmp/race9.out; wait
+SKIPPED=$(cat /tmp/race9.out)
+AFTER=$(psql -qAt -d $DB -c "select nrr_private.run_job('prospect_cleanup', 'schedule') ->> 'status'")
+RUNS=$(psql -qAt -d $DB -c "select count(*) filter (where status = 'skipped') || '/' || count(*) filter (where status = 'succeeded') from public.nrr_job_runs where job = 'prospect_cleanup'")
+[ "$SKIPPED" = "skipped" ] && [ "$AFTER" = "succeeded" ] && [ "$RUNS" = "1/1" ] && echo "PASS overlapping job run: second caller skipped, then one run" || echo "FAIL overlap: during=$SKIPPED after=$AFTER runs=$RUNS"
 psql -q -d postgres -c "drop database if exists $DB"

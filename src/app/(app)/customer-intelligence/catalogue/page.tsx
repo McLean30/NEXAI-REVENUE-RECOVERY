@@ -9,7 +9,8 @@ import { CatalogueManager, RulesManager, SettingsForm } from "@/components/custo
 import { resolveClient } from "@/components/customer-intelligence/page-utils";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
-import { getIntelSettings, getScanSchedule, listCrossSellRules, listServices } from "@/lib/data/customer-intelligence";
+import { getIntelSettings, getScanSchedule, getScheduledJobs, listCrossSellRules, listServices } from "@/lib/data/customer-intelligence";
+import { JobsPanel } from "@/components/customer-intelligence/jobs-panel";
 
 export const metadata: Metadata = { title: "Service Catalogue" };
 
@@ -34,6 +35,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/customer-intel
   if (services === "not_ready" || rules === "not_ready" || settings === "not_ready") return (<><CiTabs active="/customer-intelligence/catalogue" /><RiNotReady what="Customer Intelligence" /></>);
   const canEdit = canEditClients(staff.role);
   const isAdmin = staff.role === "owner" || staff.role === "admin";
+  const jobs = isAdmin ? await getScheduledJobs() : null;
   return (
     <div className="space-y-6">
       <CiTabs active="/customer-intelligence/catalogue" clientId={client.id} />
@@ -49,6 +51,13 @@ async function Live({ searchParams }: { searchParams: PageProps<"/customer-intel
       <Section title="Thresholds, contact limits and scoring" description={`${settings.saved ? "Saved for this client." : "Using the defaults."} Daily scan for the whole system: ${schedule?.enabled ? `on at ${schedule.local_time.slice(0, 5)}` : "off"}.`}>
         <SettingsForm clientId={client.id} settings={settings} canEdit={canEdit} isAdmin={isAdmin} />
       </Section>
+      {jobs && jobs !== "not_ready" && (
+        <div id="scheduled-jobs">
+          <Section title="Scheduled jobs" description="Recurring work for the whole system. Both are off until an owner activates them; each run is recorded here.">
+            <JobsPanel jobs={jobs.jobs} runs={jobs.runs} isAdmin={isAdmin} />
+          </Section>
+        </div>
+      )}
     </div>
   );
 }

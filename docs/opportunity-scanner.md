@@ -113,6 +113,27 @@ Approval rechecks the contact protections. Every change is recorded in `nrr_oppo
 
 `nrr_scan_schedule` holds one row: `enabled = false`, `local_time = 08:00`, `timezone = Europe/London`. `nrr_private.run_scheduled_scans()` compares London local time, so daylight saving is handled by the time zone. It runs at most once per London date, and only for clients whose `daily_scan_enabled` is set (owner/admin only). Each client gets an incremental scan. **No pg_cron job or other scheduler is created.**
 
+### Scheduled jobs (Build 3 correction; disabled)
+
+Migration `20261222130000_nrr_scheduled_jobs` adds one registry (`nrr_job_schedules`) and run history (`nrr_job_runs`) for:
+
+| Job | When | What it does |
+| --- | --- | --- |
+| `daily_opportunity_scan` | 08:00 Europe/London (follows BST/GMT) | Incremental scan of each client whose `daily_scan_enabled` is on. One client failing doesn't stop the others; its scan row records the error and the run is `partial`. |
+| `prospect_cleanup` | Hourly (keyed by UTC hour) | Deletes expired prospect audits (see below). |
+
+Both are `enabled = false` and **no scheduler exists**. `nrr_private.run_due_jobs(now)` is the single entry point; activation creates one pg_cron entry that calls it every 15 minutes (`scripts/db/scheduling/activate-scheduled-jobs.sql`, not run). `nrr_private.run_scheduled_scans()` now delegates to the same runner, so there are never two competing schedulers. Emergency stop and rollback: `scripts/db/scheduling/deactivate-scheduled-jobs.sql`, then `supabase/rollbacks/20261222130000_nrr_scheduled_jobs.rollback.sql`.
+
+- **Idempotency:** each scheduled run has a key (London date for the scan, UTC hour for cleanup) and `(job, run_key)` is unique. However often the tick fires, a job runs once per key. The repeated 01:00 hour when the clocks go back gives two distinct UTC keys; the 08:00 scan exists on both change days.
+- **Overlap:** a transaction-level advisory lock per job. A second caller records a `skipped` run (`already_running`) and does nothing.
+- **Failures:** the body runs in a savepoint; its changes roll back, the run is recorded as `failed` with the error and is **not retried automatically** for the same key. Owners/admins see the last result and history in Customer Intelligence > Catalogue > Scheduled jobs.
+- **Manual runs:** `nrr_run_job_now(job)` (owner/admin) works while schedules are off, under the same lock. For a large database, prefer the per-client "Run scan" button, which uses one request per client.
+- **Tests:** `scripts/db/nrr-scheduled-jobs-test.sql` (38 checks, including both DST change days) and an overlap race in `rehearse-concurrency.sh`.
+
+**What prospect cleanup purges:** the `nrr_prospect_audits` row (label, authority statement, aggregate inputs, summary), all of its `nrr_prospect_rows` (hashes, outward postcodes, dates, values and any retained names, emails, mobiles and postcodes), and every `nrr_revenue_scenarios` row attached to that audit. **Kept:** `nrr_prospect_audit_log` entries (audit id, action, counts, actor and time; no contact details), and operational client records. A converted audit's customers were copied into the client's own `nrr_contacts` and are unaffected; the audit's `converted_client_id` link is deleted with it.
+
+**Expired data is inaccessible without cleanup:** row policies on audits, rows and (now) scenarios require `expires_at > now()`; analysis, conversion, logging and scenario saving refuse expired audits (a trigger blocks scenario writes). So expired data stops being readable at its expiry instant even if cleanup is off; cleanup only deletes it.
+
 ## Performance (local benchmark, 10,000 fictional customers)
 
 `scripts/db/benchmark-customer-intelligence.sql`; see the progress document for the exact numbers and environment.

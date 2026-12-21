@@ -306,7 +306,36 @@ export async function listScans(clientId: string | null, limit = 10): Promise<Sc
 export async function getScanSchedule(): Promise<{ enabled: boolean; local_time: string; last_run_on: string | null } | null> {
   const supabase = await db();
   const { data } = await supabase.from("nrr_scan_schedule").select("enabled, local_time, last_run_on").eq("id", 1).maybeSingle();
-  return data ?? null;
+  if (!data) return null;
+  // With the scheduled-jobs migration, the job registry decides whether the scan runs.
+  const { data: job, error } = await supabase.from("nrr_job_schedules").select("enabled, local_time").eq("job", "daily_opportunity_scan").maybeSingle();
+  if (error || !job) return data;
+  return { enabled: job.enabled, local_time: job.local_time ?? data.local_time, last_run_on: data.last_run_on };
+}
+
+// ---------------------------------------------------------- scheduled jobs
+export interface JobRun { id: string; job: string; trigger: "schedule" | "manual"; status: "running" | "succeeded" | "partial" | "failed" | "skipped"; result: Record<string, unknown>; error: string | null; startedAt: string; finishedAt: string | null; durationMs: number | null }
+export interface ScheduledJob { job: "daily_opportunity_scan" | "prospect_cleanup"; enabled: boolean; cadence: "daily" | "hourly"; localTime: string | null; description: string; lastRun: JobRun | null; lastSuccessAt: string | null }
+
+/** Owner/admin view of the job registry and recent runs (RLS returns nothing to anyone else). */
+export async function getScheduledJobs(): Promise<{ jobs: ScheduledJob[]; runs: JobRun[] } | NotReady> {
+  const supabase = await db();
+  const [{ data: jobs, error }, { data: runs, error: re }] = await Promise.all([
+    supabase.from("nrr_job_schedules").select("job, enabled, cadence, local_time, description").order("job"),
+    supabase.from("nrr_job_runs").select("id, job, trigger, status, result, error, started_at, finished_at, duration_ms").order("started_at", { ascending: false }).limit(20),
+  ]);
+  if (missing(error) || missing(re)) return "not_ready";
+  if (error) fail(error, "scheduled jobs");
+  if (re) fail(re, "job runs");
+  const mapped: JobRun[] = (runs ?? []).map((r: any) => ({ id: r.id, job: r.job, trigger: r.trigger, status: r.status, result: r.result ?? {}, error: r.error, startedAt: r.started_at, finishedAt: r.finished_at, durationMs: r.duration_ms }));
+  return {
+    runs: mapped,
+    jobs: (jobs ?? []).map((j: any) => ({
+      job: j.job, enabled: j.enabled, cadence: j.cadence, localTime: j.local_time, description: j.description,
+      lastRun: mapped.find((r) => r.job === j.job && r.status !== "skipped") ?? null,
+      lastSuccessAt: mapped.find((r) => r.job === j.job && r.status === "succeeded")?.finishedAt ?? null,
+    })),
+  };
 }
 
 // ---------------------------------------------------------------- segments
