@@ -12,14 +12,14 @@ Branch `claude/nrr-multichannel-foundations` (Preview only), continuing from `13
 - [x] A3 Dev-mode unresponsive controls: root cause found and fixed (`allowedDevOrigins`), verified on Build 1 (quotations board navigation) and Build 2 (segment starter + live estimate) pages
 
 ### Part B: Build 3
-- [ ] B1 Unified conversations (list, thread, lead details, notes, reminders, ambiguous review queue)
-- [ ] B2 Human-controlled replies (drafts, versions, approval, claims, simulate only; M365 + Textbee design)
-- [ ] B3 Atlas conversation assistance + client knowledge
-- [ ] B4 Qualification and handover
-- [ ] B5 Non-responder follow-up sequences
-- [ ] B6 Phone alerts and Needs attention counts
-- [ ] B7 Integration handoff docs
-- [ ] B8 Demo flows, screenshots, test report, push, Preview
+- [x] B1 Unified conversations (list, thread, lead details, notes, reminders, ambiguous review queue)
+- [x] B2 Human-controlled replies (drafts, versions, approval, claims, simulate only; M365 + Textbee design)
+- [x] B3 Atlas conversation assistance + client knowledge
+- [x] B4 Qualification and handover
+- [x] B5 Non-responder follow-up sequences
+- [x] B6 Phone alerts and Needs attention counts
+- [x] B7 Integration handoff docs
+- [x] B8 Demo flows, screenshots, test report, push, Preview
 
 ## Findings
 
@@ -28,3 +28,5 @@ Branch `claude/nrr-multichannel-foundations` (Preview only), continuing from `13
 - **A1 send boundary:** migration `20261222120000_nrr_send_boundary` + rollback; the replaced function bodies are saved in `nrr_private.replaced_functions` so the rollback restores them exactly. Suite `nrr-send-boundary-test.sql` 20/20; concurrency rehearsal adds an email-vs-SMS race at cap 1 (one reserved, one refused); rollback rehearsal restores Build 2 (CI 124/124, delivery 16/16, SMS controls 30/30). App: provider list comparison + `audience_changed` handling, unit tests 32/32 in `campaign-delivery.test.ts`. Residual races are listed in `docs/customer-intelligence.md`.
 - **A2 scheduling:** migration `20261222130000_nrr_scheduled_jobs` + rollback. Suite `nrr-scheduled-jobs-test.sql` 38/38 (DST: clocks-forward and clocks-back days, summer/winter 08:00, London-date keys, repeated October hour). Overlap race passes. Fixed a gap: prospect scenarios stayed readable after their audit expired until cleanup ran; the policy now checks expiry and a trigger refuses writes. Owner/admin panel on Catalogue with run history and "Run now". Activation/deactivation SQL in `scripts/db/scheduling/` (not run).
 - **B DB layer (committed before UI):** migrations `20261222140000_nrr_conversations` (46 checks), `20261222150000_nrr_assist_handover` (26), `20261222160000_nrr_followups_alerts` (30), each with a rehearsed rollback. Concurrency: duplicate "Simulate reply" clicks give one reply. Next: TypeScript libraries (assist, dates, qualification extraction), data layer, actions and pages.
+- **B UI + demo:** conversations, thread workspace, review queue, knowledge, follow-ups, alert settings, Needs attention. Fictional seed `scripts/local-demo/seed-conversations.sql`. Browser flows 39/39 on a production build (desktop + mobile); see `docs/stage4-build3-test-report.md`.
+- **B8:** pushed to `claude/nrr-multichannel-foundations` for Preview. Stop here: nothing applied to the shared database or Production.
