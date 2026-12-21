@@ -222,7 +222,7 @@ function HandoverPanel({ thread, canEdit }: { thread: Thread; canEdit: boolean }
             {overdue && <Badge tone="amber">Client update overdue</Badge>}</div>
           <p className="whitespace-pre-wrap rounded-xl bg-ice/60 p-3">{h.summary}</p>
           <p className="text-xs text-muted">Sent to (simulated): {h.destinationEmail} · confirmed {dt(h.confirmedAt)}{h.clientUpdateDueAt ? ` · client update due ${dt(h.clientUpdateDueAt)}` : ""}</p>
-          {h.jobId && <p className="text-sm">Job: <Link className="font-semibold text-brand underline" href={`/revenue-intelligence/jobs?job=${h.jobId}`}>open the job</Link> (revenue counts only once a payment is verified)</p>}
+          {h.jobId && <p className="text-sm">Job: <Link className="font-semibold text-brand underline" href={`/revenue-intelligence/jobs/${h.jobId}`}>open the job</Link> (revenue counts only once a payment is verified)</p>}
           {canEdit && (
             <div className="flex flex-wrap gap-2">
               {["dispatched"].includes(h.status) && <Button size="sm" variant="secondary" onClick={() => run(() => handoverEventAction({ handoverId: h.id, conversationId: thread.id, event: "acknowledged" }), { success: "Recorded" })}>Client acknowledged</Button>}
