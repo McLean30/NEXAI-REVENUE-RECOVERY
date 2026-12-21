@@ -68,4 +68,46 @@ psql -q -d $DB -c "insert into public.nrr_campaigns (id, client_id, name, target
 sync > /tmp/race5.out & sync > /tmp/race6.out & wait
 TOTAL=$(psql -qAt -d $DB -c "select coalesce(sum(amount_pence),0) from public.nrr_commission_entries where client_id = '$C'")
 [ "$TOTAL" = "5000" ] && echo "PASS simultaneous commission calculation: £50.00 once" || { echo "FAIL commission: total=$TOTAL"; cat /tmp/race5.out /tmp/race6.out; }
+
+# Shared contact cap (email + SMS): limit 1 contact in 30 days. An email send and a text to the
+# same customer start at the same moment; the per-client lock lets exactly one reserve the contact.
+C2=cccccccc-0000-4000-8000-000000000002; K9=eeeeeeee-0000-4000-8000-000000000009; SG=bbbbbbbb-0000-4000-8000-000000000009
+EC=aaaaaaaa-1111-4000-8000-000000000009; SC=aaaaaaaa-2222-4000-8000-000000000009; BT=aaaaaaaa-3333-4000-8000-000000000009
+FP=$(printf 'race-fp' | sha256sum | cut -d' ' -f1)
+psql -q -v ON_ERROR_STOP=1 -d $DB >/dev/null <<SQL
+insert into public.nrr_clients (id, business_name, industry, contact_name, contact_email, commission_rate, status) values ('$C2', 'Cap Race Ltd', 'Other', 'Contact', 'c@cap.test', 10, 'active');
+insert into public.nrr_contacts (id, client_id, email, mobile_e164, first_name) values ('$K9', '$C2', 'cap@race.test', '+447700900999', 'Cap');
+update public.nrr_contacts set eligibility_status = 'verified_eligible', eligibility_reason = 'documented_consent', sms_eligibility_status = 'verified_eligible', sms_consent_source = 'Fictional', sms_consent_date = current_date where id = '$K9';
+insert into public.nrr_intel_settings (client_id, max_contacts_30_days, email_cooldown_days, sms_cooldown_days, cross_channel_cooldown_days) values ('$C2', 1, 0, 0, 0);
+insert into public.nrr_segments (id, client_id, name, kind, rule) values ('$SG', '$C2', 'All', 'membership', '{"source":"race"}');
+insert into public.nrr_segment_members (segment_id, client_id, contact_id) values ('$SG', '$C2', '$K9');
+insert into public.nrr_campaigns (id, client_id, name, target_segment, subject, email_body, segment_id) values ('$EC', '$C2', 'Cap email', 'All', 'Hi', 'Hi', '$SG');
+update public.nrr_campaigns set live_draft = true, brevo_campaign_id = '909', brevo_campaign_status = 'draft', brevo_created_at = now(), brevo_verified_at = now(), brevo_list_id = 9,
+  sender_email = 's@cap.test', reply_to = 'r@cap.test', recipient_count = 1, audience_sha256 = encode(sha256(convert_to('cap@race.test', 'UTF8')), 'hex'), approved_at = now(), approval_fingerprint = '$FP' where id = '$EC';
+insert into public.nrr_sms_campaigns (id, client_id, name, body, segment_id) values ('$SC', '$C2', 'Cap text', 'Hi', '$SG');
+insert into public.nrr_sms_batches (id, client_id, sms_campaign_id, request_id, batch_no, recipient_count, simulation) values ('$BT', '$C2', '$SC', gen_random_uuid(), 1, 1, false);
+SQL
+email_send() {
+  psql -qAt -d $DB 2>&1 <<SQL
+begin;
+select set_config('request.jwt.claim.sub', '$U', true);
+set local role authenticated;
+select public.nrr_begin_campaign_send('$EC', '$FP') ->> 'status';
+select pg_sleep(1.5);
+commit;
+SQL
+}
+sms_send() {
+  psql -qAt -d $DB 2>&1 <<SQL
+begin;
+insert into public.nrr_sms_messages (client_id, sms_campaign_id, batch_id, contact_id, phone_e164, body, status) values ('$C2', '$SC', '$BT', '$K9', '+447700900999', 'Hi', 'queued');
+select 'texted';
+select pg_sleep(1.5);
+commit;
+SQL
+}
+email_send > /tmp/race7.out & sms_send > /tmp/race8.out & wait
+TOUCHES=$(psql -qAt -d $DB -c "select count(*) from public.nrr_contact_touches where contact_id = '$K9' and status in ('reserved','sent','uncertain')")
+SENT=$(grep -c '^sending$' /tmp/race7.out); TEXTED=$(grep -c '^texted$' /tmp/race8.out)
+[ "$TOUCHES" = "1" ] && [ $((SENT + TEXTED)) = "1" ] && echo "PASS shared email/SMS cap: one contact reserved, the other refused" || { echo "FAIL shared cap: touches=$TOUCHES email=$SENT sms=$TEXTED"; cat /tmp/race7.out /tmp/race8.out; }
 psql -q -d postgres -c "drop database if exists $DB"

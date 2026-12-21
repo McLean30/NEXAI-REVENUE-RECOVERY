@@ -77,6 +77,10 @@ function fakeDb(over: { row?: Row; client?: Row; mailboxes?: Row[]; exportRows?:
       case "nrr_begin_campaign_send":
         if (["sending", "sent", "uncertain"].includes(String(r.send_status))) return err("This campaign has already been sent or is being sent");
         if (!r.approved_at || r.approval_fingerprint !== a.p_approval_fingerprint) return err("The campaign hasn't been approved as it is now");
+        if ((state as { blockBegin?: boolean }).blockBegin) {
+          Object.assign(r, { approved_at: null, approval_fingerprint: null });
+          return { data: { status: "blocked", reason: "audience_changed", eligible_now: 2, approved: 3, blocked_by_protections: 1 }, error: null };
+        }
         Object.assign(r, { send_status: "sending", send_requested_at: "2026-12-10T12:10:00Z" });
         return { data: { status: "sending" }, error: null };
       case "nrr_finish_campaign_send":
@@ -116,7 +120,7 @@ function fakeDb(over: { row?: Row; client?: Row; mailboxes?: Row[]; exportRows?:
 }
 
 // ---------------------------------------------------------------- fake Make + Brevo
-function fakeServices(opts: { make?: unknown; makeStatus?: number; senders?: Row[]; campaignOverride?: Row; listSubscribers?: number; sendStatus?: number; sendThrows?: boolean } = {}) {
+function fakeServices(opts: { listEmails?: string[]; make?: unknown; makeStatus?: number; senders?: Row[]; campaignOverride?: Row; listSubscribers?: number; sendStatus?: number; sendThrows?: boolean } = {}) {
   const calls: { url: string; method: string; body: unknown }[] = [];
   let brevoCampaign: Row | null = null;
   const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -137,6 +141,10 @@ function fakeServices(opts: { make?: unknown; makeStatus?: number; senders?: Row
       return new Response(s === 204 ? null : JSON.stringify({ message: "Campaign is not ready to be sent" }), { status: s });
     }
     if (url.includes("/emailCampaigns/")) return brevoCampaign ? Response.json({ ...brevoCampaign, statistics: { globalStats: { sent: 3, delivered: 3, uniqueViews: 1 } } }) : new Response("{}", { status: 404 });
+    if (/\/contacts\/lists\/\d+\/contacts/.test(url)) {
+      const emails = opts.listEmails ?? ["ann@customer.test", "bob@customer.test", "cat@customer.test"];
+      return Response.json({ count: emails.length, contacts: emails.map((email) => ({ email, emailBlacklisted: false })) });
+    }
     if (url.includes("/contacts/lists/")) return Response.json({ id: LIST, name: "NRR list", totalSubscribers: opts.listSubscribers ?? 3, totalBlacklisted: 0 });
     return new Response("not found", { status: 404 });
   });
@@ -325,6 +333,33 @@ describe("final approval and sending", () => {
     expect([a, b].find((x) => !x.ok)).toMatchObject({ code: "duplicate" });
     expect(await sendApproved(db, CAMPAIGN, { fingerprint: fp, confirmRecipients: 3 }, deps(svc))).toMatchObject({ ok: false, code: "duplicate" });
     expect(sends(svc)).toHaveLength(1);
+  });
+  it("the Brevo list must hold exactly the checked recipients: an extra or missing contact blocks the send", async () => {
+    for (const listEmails of [["ann@customer.test", "bob@customer.test", "cat@customer.test", "stranger@customer.test"], ["ann@customer.test", "bob@customer.test"],
+      ["ann@customer.test", "bob@customer.test", "dan@customer.test"]]) {
+      const { db, svc, fp, state } = await readyToSend({ listEmails });
+      await approveSend(db, CAMPAIGN, fp, ENV);
+      const r = await sendApproved(db, CAMPAIGN, { fingerprint: fp, confirmRecipients: 3 }, deps(svc));
+      expect(r).toMatchObject({ ok: false, code: "provider_list_mismatch" });
+      expect(sends(svc)).toHaveLength(0);
+      expect(state.rpcCalls).not.toContain("nrr_begin_campaign_send");
+      expect(state.row.approved_at).toBeNull();
+    }
+  });
+  it("Brevo list addresses are compared case-insensitively", async () => {
+    const { db, svc, fp } = await readyToSend({ listEmails: ["ANN@customer.test", "Bob@Customer.test", "cat@customer.test"] });
+    await approveSend(db, CAMPAIGN, fp, ENV);
+    expect(await sendApproved(db, CAMPAIGN, { fingerprint: fp, confirmRecipients: 3 }, deps(svc))).toMatchObject({ ok: true });
+  });
+  it("a contact protection changed since approval: the database claim blocks, nothing is sent, the list is never shrunk", async () => {
+    const { db, svc, fp, state } = await readyToSend();
+    await approveSend(db, CAMPAIGN, fp, ENV);
+    (state as { blockBegin?: boolean }).blockBegin = true;
+    const r = await sendApproved(db, CAMPAIGN, { fingerprint: fp, confirmRecipients: 3 }, deps(svc));
+    expect(r).toMatchObject({ ok: false, code: "audience_changed" });
+    expect(sends(svc)).toHaveLength(0);
+    expect(state.rpcCalls).not.toContain("nrr_finish_campaign_send");
+    expect(state.row.approved_at).toBeNull();
   });
   it("Brevo refuses the send (4xx): recorded as failed, nothing sent, approval withdrawn", async () => {
     const { db, svc, fp, state } = await readyToSend({ sendStatus: 400 });

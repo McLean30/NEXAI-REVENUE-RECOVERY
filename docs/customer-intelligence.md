@@ -78,7 +78,21 @@ Every read goes through Row Level Security or a SECURITY DEFINER function that c
 - in segment previews and estimates;
 - at the SMS send boundary: the `nrr_sms_messages_protection` trigger enforces the client's frequency limits on non-simulated batches.
 
-The existing email send path already rechecks eligibility and suppression when the audience is exported. **Limitation:** the new cooldowns and frequency limits are not yet rechecked inside the Brevo email send function. They are applied when the draft is created. Adding them to the email send boundary is listed under future work.
+- at the **email send boundary** (Build 3 correction, migration `20261222120000_nrr_send_boundary`). Every marketing email goes through Brevo `sendNow` from `sendApproved`, including older campaigns and follow-up campaigns. Inside the same transaction as the send claim, `nrr_begin_campaign_send`:
+  1. takes the client's contact-limit lock (`nrr_private.cap_lock`), which the SMS trigger also takes, so a concurrent email and text can't both use the last allowance;
+  2. recomputes the exact final recipients (`campaign_final_recipients`): eligibility, suppression, skip campaigns, and every block-level protection above. The campaign's own reservation is excluded (`p_exclude_campaign`), so its own draft, segment and opportunities don't count as conflicts;
+  3. compares the count and sha256 with the approved snapshot. Any difference returns `blocked / audience_changed`, withdraws approval and writes a `campaign_send_blocked` audit entry. The list is never silently shrunk or grown; the operator re-syncs and approves again;
+  4. otherwise records a `reserved` touch per recipient in `nrr_contact_touches`. These become `sent`, `released` (failed) or `uncertain` with the send outcome. Uncertain touches keep counting against limits until Brevo is checked.
+
+  Before the claim, the app reads the **whole Brevo list** (`listContactEmails`) and requires exactly the checked recipients to be on it (case-insensitive; blacklisted Brevo contacts are ignored because Brevo never emails them). Any extra or missing address fails with `provider_list_mismatch`, withdraws the Brevo verification and sends nothing. If the list can't be read in full, nothing is sent.
+
+  The audience export also drops blocked customers, so a fresh sync can't include them.
+
+**Residual provider races (documented, not closable from NRR):**
+- A contact can be added to or removed from the Brevo list, or unsubscribe in Brevo, between the list check and `sendNow`. The window is the length of one request. NRR's lists are owned by NRR and named per campaign, which makes outside edits unlikely.
+- Brevo sends asynchronously after accepting `sendNow`. A complaint or opt-out arriving during that processing can't recall the email. NRR records it immediately for every later send.
+- If `sendNow` times out, the send is `uncertain`; its touches keep counting until Brevo's status is checked.
+- Texts sent outside NRR (for example from the Textbee dashboard) aren't in the ledger and aren't counted.
 
 | Reason | Level | Rule |
 | --- | --- | --- |

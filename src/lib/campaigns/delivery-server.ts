@@ -17,7 +17,7 @@ import { campaignFromRow, type CampaignRow } from "@/lib/data/workflow-mappers";
 import { contentFingerprint } from "@/lib/campaigns/preparation";
 import { NRR_FIRSTNAME_MARKER } from "@/lib/campaigns/personalisation";
 import { readAudienceState, uniqueRecipients, type AudienceRow } from "@/lib/segmentation/audience";
-import { brevoApiKey, getCampaign, getList, listSenders, sendCampaignNow, type BrevoOptions, type BrevoCampaign } from "@/lib/brevo/api";
+import { brevoApiKey, getCampaign, getList, listContactEmails, listSenders, sendCampaignNow, type BrevoOptions, type BrevoCampaign } from "@/lib/brevo/api";
 import { callMakeWebhook, getMakeWebhookUrl, MAKE_TIMEOUT_MS } from "@/lib/integrations/make-webhook";
 import { readDraft } from "@/lib/integrations/nrr03-handler";
 import { buildNrr03LiveDraftBody, classifyLiveDraftBody, classifyLiveDraftClientError, type LiveDraftOutcome } from "@/lib/integrations/nrr03-live";
@@ -317,11 +317,31 @@ export async function sendApproved(db: Db, campaignId: string, input: { fingerpr
       v.reason === "mismatch" ? "The draft in Brevo doesn't match what was approved. Nothing was sent; the approval was withdrawn." : "Brevo couldn't be checked. Nothing was sent.", v.problems);
   }
 
-  // Claim the one send atomically; a second click, tab or retry is refused here.
+  // The exact people Brevo would send to must be today's checked recipients: never an
+  // unverified provider audience, and never a list that silently grew or shrank.
+  const listed = await listContactEmails(f.listId, b, f.recipients + 1000);
+  if (!listed.ok) return fail(502, "brevo_unavailable", "The Brevo list's recipients couldn't be checked in full. Nothing was sent.", [listed.message]);
+  const providerSet = new Set(listed.data.filter((c) => !c.blacklisted).map((c) => c.email));
+  const ourSet = new Set((ctx.recipients ?? []).map((x) => x.email.trim().toLowerCase()));
+  const extra = [...providerSet].filter((e) => !ourSet.has(e)).length;
+  const missing = [...ourSet].filter((e) => !providerSet.has(e)).length;
+  if (extra || missing || ourSet.size !== f.recipients) {
+    await db.rpc("nrr_record_campaign_brevo_check", { p_campaign_id: r.id, p_brevo_status: r.brevo_campaign_status ?? "draft", p_verified: false, p_stats: null,
+      p_error: { code: "provider_list_mismatch", message: `Brevo list differs: ${extra} extra, ${missing} missing.`, at: new Date().toISOString() }, p_sent_at: null });
+    return fail(409, "provider_list_mismatch", "The Brevo list doesn't contain exactly the checked recipients. Nothing was sent; sync the audience and approve again.",
+      [`${extra} on the Brevo list but not allowed now`, `${missing} allowed now but missing from the Brevo list`]);
+  }
+
+  // Claim the one send atomically; a second click, tab or retry is refused here. The database
+  // rechecks every contact protection and the shared contact limits under a per-client lock.
   const claim = await db.rpc("nrr_begin_campaign_send", { p_campaign_id: r.id, p_approval_fingerprint: now });
   if (claim.error) {
     const dup = /already/.test(claim.error.message ?? "");
     return fail(dup ? 409 : claim.error.code === "42501" ? 403 : 409, dup ? "duplicate" : claim.error.code === "42501" ? "forbidden" : "refused", claim.error.message ?? "The send couldn't start. Nothing was sent.");
+  }
+  if (claim.data?.status === "blocked") {
+    return fail(409, "audience_changed", "Contact protections or eligibility changed since approval. Nothing was sent and the approval was withdrawn: sync the audience and approve again.",
+      [`${claim.data.eligible_now} recipients pass every check now; ${claim.data.approved} were approved`]);
   }
   const sent = await sendCampaignNow(f.brevoCampaignId, b);
   const at = new Date().toISOString();

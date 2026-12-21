@@ -128,6 +128,35 @@ export function getList(listId: number, opts: BrevoOptions = {}): Promise<BrevoR
   });
 }
 
+/**
+ * Every contact on a list, as Brevo would send to it: lower-cased emails, with
+ * blacklisted contacts marked (Brevo never emails them). Paged; refuses lists
+ * larger than maxContacts rather than checking only part of them.
+ */
+export async function listContactEmails(listId: number, opts: BrevoOptions = {}, maxContacts = 50_000): Promise<BrevoResult<{ email: string; blacklisted: boolean }[]>> {
+  if (!Number.isSafeInteger(listId) || listId <= 0) return { ok: false, code: "rejected", status: null, message: "Invalid Brevo list id." };
+  const out: { email: string; blacklisted: boolean }[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const page = await call("GET", `/contacts/lists/${listId}/contacts?limit=500&offset=${offset}`, opts, (j) => {
+      const o = obj(j);
+      if (!o || !Array.isArray(o.contacts)) return null;
+      return {
+        count: num(o.count),
+        contacts: o.contacts.flatMap((c) => {
+          const x = obj(c);
+          const email = str(x?.email)?.trim().toLowerCase();
+          return x && email ? [{ email, blacklisted: x.emailBlacklisted === true }] : [];
+        }),
+      };
+    });
+    if (!page.ok) return page;
+    out.push(...page.data.contacts);
+    if (out.length > maxContacts) return { ok: false, code: "rejected", status: null, message: `The Brevo list has more than ${maxContacts} contacts; it can't be checked in full.` };
+    if (page.data.contacts.length < 500 || (page.data.count !== null && out.length >= page.data.count)) break;
+  }
+  return { ok: true, status: 200, data: out };
+}
+
 /** THE send. Brevo answers 204 when it has accepted the campaign for sending. */
 export function sendCampaignNow(campaignId: string, opts: BrevoOptions = {}): Promise<BrevoResult<true>> {
   if (!/^\d{1,12}$/.test(campaignId)) return Promise.resolve({ ok: false, code: "rejected", status: null, message: "Invalid Brevo campaign id." });
