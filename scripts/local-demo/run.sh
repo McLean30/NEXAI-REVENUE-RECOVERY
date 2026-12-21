@@ -60,6 +60,8 @@ ANON=$(DEMO_JWT_SECRET=$JWT_SECRET node -e '
 const { createHmac } = require("node:crypto"); const b = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const h = b({ alg: "HS256", typ: "JWT" }), p = b({ role: "anon", iss: "nrr-local-demo", iat: 1700000000, exp: 4102444800 });
 console.log(`${h}.${p}.${createHmac("sha256", process.env.DEMO_JWT_SECRET).update(`${h}.${p}`).digest("base64url")}`);')
+# For the local integration tests (fictional, per-run, local only).
+printf '%s\n' "$ANON" > "$STATE/anon.key"; chmod 600 "$STATE/anon.key"
 
 # A clean worktree of this branch, without .env.local; dependencies hard-linked from the main checkout.
 if [ ! -d "$WT" ]; then
