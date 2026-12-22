@@ -275,3 +275,28 @@ describe("import: completed-service history", () => {
     expect(v.rows[1].issues.map((i) => i.field)).toContain("last_service_date");
   });
 });
+
+describe("Make scenario registry states", async () => {
+  const { SCENARIOS, scenarioState } = await import("@/lib/live/scenario-registry");
+  const nrr13 = SCENARIOS.find((s) => s.code === "NRR 13")!;
+  const nrr06 = SCENARIOS.find((s) => s.code === "NRR 06")!;
+  const nrr12 = SCENARIOS.find((s) => s.code === "NRR 12")!;
+  const base = { now: NOW, paused: () => false, checks: () => ({ lastOk: null, lastFail: null }) };
+  const full = { MAKE_API_ZONE: "eu1.make.com", MAKE_API_TOKEN: "t", NRR_INTEGRATION_DB_SECRET: "s", NRR_M365_MAILBOX: "m@x.test" };
+  it("all 21 scenarios are listed with their ids", () => {
+    expect(SCENARIOS).toHaveLength(21);
+    expect(new Set(SCENARIOS.map((s) => s.id)).size).toBe(21);
+  });
+  it("an id alone is never healthy; each state has a reason", () => {
+    expect(scenarioState(nrr13, { ...base, env: {} }).state).toBe("not_configured");
+    expect(scenarioState(nrr13, { ...base, env: full }).state).toBe("configured_disabled");
+    expect(scenarioState(nrr13, { ...base, env: { ...full, NRR_M365_REPLIES_ENABLED: "true" } }).state).toBe("awaiting_provider_verification");
+    expect(scenarioState(nrr13, { ...base, env: full, paused: (k) => k === "email_replies" }).state).toBe("paused");
+    expect(scenarioState(nrr12, { ...base, env: full }).state).toBe("simulation_only");
+    const env06 = { NRR_INBOUND_DB_SECRET: "a", NRR_INBOUND_SIGNING_SECRET: "b", NRR_INBOUND_REPLIES_ENABLED: "true" };
+    expect(scenarioState(nrr06, { ...base, env: env06 }).state).toBe("ready_for_testing");
+    expect(scenarioState(nrr06, { ...base, env: env06, checks: () => ({ lastOk: "2026-12-22T09:00:00Z", lastFail: null }) }).state).toBe("live_healthy");
+    expect(scenarioState(nrr06, { ...base, env: env06, checks: () => ({ lastOk: "2026-12-20T09:00:00Z", lastFail: null }) }).state).toBe("ready_for_testing");
+    expect(scenarioState(nrr06, { ...base, env: env06, checks: () => ({ lastOk: "2026-12-22T09:00:00Z", lastFail: "2026-12-22T10:00:00Z" }) }).state).toBe("failed");
+  });
+});

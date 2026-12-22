@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 import { ArrowLeft, SearchX } from "lucide-react";
 import { ButtonLink } from "@/components/ui/button";
@@ -32,6 +33,8 @@ async function Detail({ params }: { params: PageProps<"/campaign-studio/sms/[id]
         breadcrumbs={[{ label: "Campaign Studio", href: "/campaign-studio" }, { label: "SMS", href: "/campaign-studio/sms" }, { label: c.clientName }]}
         description={`SMS campaign for ${c.clientName}.`}
       />
+      <p className="-mt-2 mb-4 text-sm"><Link href={`/campaign-studio/personalisation?kind=sms_campaign&id=${id}`} className="font-semibold text-brand underline" data-testid="pz-link">
+        Preview personalised texts and exclusions</Link></p>
       <SmsCampaignWorkspace campaign={c} switches={smsSwitches()} />
     </>
   );

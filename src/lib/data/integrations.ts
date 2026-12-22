@@ -14,6 +14,8 @@ import { getVapidConfig } from "@/lib/push/config";
 import { brevoApiKey } from "@/lib/brevo/api";
 import { readSmsConfig } from "@/lib/sms/config";
 
+import { SCENARIOS, scenarioState, type ScenarioRow } from "@/lib/live/scenario-registry";
+
 export type CardStatus = "ready" | "simulation" | "off" | "not_configured" | "paused" | "not_ready";
 export interface IntegrationCard {
   key: string; title: string; status: CardStatus; mode: string; detail: string; outstanding: string[]; pauseKey: string | null; paused: boolean;
@@ -28,6 +30,7 @@ export interface IntegrationCentre {
   atlasRuns: { status: string; createdAt: string; kind: string }[];
   dispatches: Record<string, number>;
   destinations: { id: string; name: string; email: string | null; verified: boolean }[];
+  scenarios: ScenarioRow[];
 }
 
 const has = (k: string) => !!process.env[k]?.trim();
@@ -67,7 +70,7 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
     return { ...c, paused: p, status: !migrationApplied && c.key !== "supabase" ? "not_ready" : p ? "paused" : c.status, ...chk(c.checkKeys ?? [c.key]) };
   };
   const makeMissing = need(["MAKE_API_ZONE", "MAKE_API_TOKEN"]);
-  const emailMissing = [...makeMissing, ...need(["NRR_INTEGRATION_DB_SECRET", "NRR13_SCENARIO_ID", "NRR_M365_MAILBOX"]), ...(cfg.email.enabled ? [] : ["NRR_M365_REPLIES_ENABLED=true"]),
+  const emailMissing = [...makeMissing, ...need(["NRR_INTEGRATION_DB_SECRET", "NRR_M365_MAILBOX"]), ...(cfg.email.enabled ? [] : ["NRR_M365_REPLIES_ENABLED=true"]),
     ...(s?.replies?.enabled && s?.replies?.email ? [] : ["Database: reply_send_config.enabled and email_enabled"])];
   const smsMissing = [...need(["NRR_INTEGRATION_DB_SECRET", "NRR_MAKE_SMS_SEND_WEBHOOK_URL", "NRR_SMS_DEVICE_ID"]), ...(sms.sendEnabled ? [] : ["NRR_SMS_ENABLED, NRR_SMS_MAKE_ENABLED, NRR_SMS_SEND_ENABLED = true"]),
     ...(cfg.sms.enabled ? [] : ["NRR_SMS_REPLIES_ENABLED=true"]), ...(limits.data?.daily_limit ? [] : ["Textbee plan limits (below)"]), ...(s?.replies?.sms ? [] : ["Database: reply_send_config.sms_enabled"])];
@@ -119,6 +122,11 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
     atlasRuns: [...((aRuns.data ?? []) as any[]).map((r) => ({ status: r.status, createdAt: r.created_at, kind: "conversation_assist" })),
       ...((aConv.data ?? []) as any[]).map((r) => ({ status: r.status, createdAt: r.created_at, kind: "chat" }))].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 12),
     dispatches: counts,
+    scenarios: SCENARIOS.map((d) => scenarioState(d, {
+      env: process.env, now: new Date(),
+      paused: (k) => !!k && (paused.get(k) === true || (allPaused && !["email_capture", "sms_capture"].includes(k))),
+      checks: (keys) => { const c = chk(keys); return { lastOk: c.lastOk?.at ?? null, lastFail: c.lastFail?.at ?? null }; },
+    })),
     destinations: ((clients.data ?? []) as any[]).map((c) => ({ id: c.id, name: c.business_name, email: c.handover_email ?? null, verified: !!c.handover_email_verified_at })),
   };
 }

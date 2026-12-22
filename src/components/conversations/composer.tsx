@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Send, Trash2 } from "lucide-react";
+import { CheckCircle2, Send, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
-import { approveReplyAction, discardDraftAction, recheckPhoneAction, saveDraftAction, sendReplyLiveAction, simulateReplyAction, type DraftState } from "@/lib/actions/conversations";
+import { approveReplyAction, discardDraftAction, personalisedDraftAction, recheckPhoneAction, saveDraftAction, sendReplyLiveAction, simulateReplyAction, type DraftState } from "@/lib/actions/conversations";
 import type { LiveState, ReplyDraft, Thread } from "@/lib/data/conversations";
 import { analyseSms } from "@/lib/sms/segments";
 import { useRouter } from "next/navigation";
@@ -54,6 +54,16 @@ export function Composer({ thread, canEdit, inject, live }: { thread: Thread; ca
     if (!r.ok) { setSaving("error"); setError(r.message); return null; }
     dirty.current = false; setDraft(r.data); setSaving("saved"); sendKey.current = null;
     return r.data;
+  }
+  /** Greeting, verified first name and sign-off around the person's own words (checked; never sent until approved). */
+  async function personalise() {
+    setBusy(true); setError(null);
+    const r = await personalisedDraftAction({ conversationId: thread.id, channel, core: body });
+    setBusy(false);
+    if (!r.ok) { setError(r.message); return; }
+    if (r.data.status !== "draft_for_review") { setError(`Not personalised: ${r.data.reason ?? "needs review"}`); return; }
+    setBody(r.data.draft); dirty.current = true; setSaving("idle"); schedule();
+    toast({ tone: "success", title: r.data.provider === "nrr14" ? "Personalised with NRR 14: check every word" : "Personalised from the customer's verified record" });
   }
   function schedule() {
     if (timer.current) clearTimeout(timer.current);
@@ -162,6 +172,7 @@ export function Composer({ thread, canEdit, inject, live }: { thread: Thread; ca
       {error && <p role="alert" className="text-sm text-[#b42318]">{error}</p>}
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={() => void save()} disabled={busy}>Save draft</Button>
+        <Button variant="secondary" icon={<Sparkles className="size-4" />} disabled={busy || !body.trim()} onClick={personalise} data-testid="personalise">Personalise</Button>
         <Button variant="secondary" icon={<CheckCircle2 className="size-4" />} loading={busy && !approved} disabled={busy || !body.trim() || approved} onClick={approve}>Approve this version</Button>
         {live?.[channel].available && <Button icon={<Send className="size-4" />} loading={busy && approved} disabled={busy || !approved || !perm.ok || (channel === "sms" && !phone?.ok)} onClick={sendLive}>Send reply</Button>}
         <Button variant={live?.[channel].available ? "secondary" : "primary"} icon={<Send className="size-4" />} loading={busy && approved} disabled={busy || !approved || !perm.ok} onClick={simulate}>Simulate reply</Button>

@@ -76,6 +76,8 @@ export function CampaignAudiencePanel({ draft }: { draft: DemoCampaignDraft }) {
     <Card data-testid="campaign-audience">
       <CardHeader title="Audience for this campaign" description="Only this campaign's segment. The whole database is never used." icon={<Users className="size-[18px]" />} />
       <CardBody className="space-y-4">
+        <p className="text-sm"><Link href={`/campaign-studio/personalisation?kind=email_campaign&id=${draft.id}`} className="font-semibold text-brand underline" data-testid="pz-link">
+          Preview personalised messages and exclusions</Link></p>
         {error ? (
           <p className="text-sm text-[#a3261d]">{error}</p>
         ) : !audience ? (

@@ -28,7 +28,8 @@ async function Live({ params }: { params: PageProps<"/campaign-studio/follow-ups
   return (
     <>
       <PageHeader title={seq.name} description={`Follows up ${seq.originName}. Simulated: nothing is sent.`} />
-      <p className="-mt-2 mb-4 text-sm"><Link href={`/campaign-studio/follow-ups?client=${seq.clientId}`} className="font-semibold text-brand underline">All follow-ups</Link></p>
+      <p className="-mt-2 mb-4 text-sm"><Link href={`/campaign-studio/follow-ups?client=${seq.clientId}`} className="font-semibold text-brand underline">All follow-ups</Link>
+        {" · "}<Link href={`/campaign-studio/personalisation?kind=followup_sequence&id=${seq.id}`} className="font-semibold text-brand underline" data-testid="pz-link">Preview personalised messages and exclusions</Link></p>
       <SequenceDetail seq={seq} canEdit={canEdit} now={new Date().toISOString()} />
       {origins.length > 0 && (
         <details className="mt-6"><summary className="cursor-pointer text-sm font-semibold text-navy">Edit steps and limits (withdraws approval)</summary>

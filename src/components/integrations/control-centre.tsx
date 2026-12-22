@@ -9,6 +9,12 @@ import { useAction } from "@/components/revenue-intelligence/use-action";
 import { recheckPhoneAction } from "@/lib/actions/conversations";
 import { runConnectionTestAction, setHandoverDestinationAction, setPauseAction, setProviderLimitsAction } from "@/lib/actions/integrations";
 import type { IntegrationCard, IntegrationCentre } from "@/lib/data/integrations";
+import { SCENARIO_STATE_LABELS, type ScenarioRow, type ScenarioState } from "@/lib/live/scenario-registry";
+
+const STATE_TONE: Record<ScenarioState, Tone> = {
+  not_configured: "rose", configured_disabled: "slate", simulation_only: "violet", ready_for_testing: "sky", live_healthy: "teal", paused: "amber", failed: "rose", awaiting_provider_verification: "amber",
+};
+const countStates = (rows: ScenarioRow[]) => rows.reduce<Record<string, number>>((a, r) => ({ ...a, [r.state]: (a[r.state] ?? 0) + 1 }), {});
 
 const STATUS: Record<IntegrationCard["status"], { label: string; tone: Tone }> = {
   ready: { label: "Ready", tone: "teal" }, simulation: { label: "Simulation", tone: "amber" }, off: { label: "Off", tone: "slate" },
@@ -85,6 +91,18 @@ export function ControlCentre({ data }: { data: IntegrationCentre }) {
         <h2 id="cards-h" className="mb-3 text-[15px] font-semibold text-navy">Connections</h2>
         <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{data.cards.map((c) => <Card key={c.key} c={c} />)}</ul>
         <p className="mt-2 flex items-center gap-1 text-xs text-muted"><CircleDashed className="size-3" aria-hidden />A configured variable alone never shows as connected: only a successful check or live operation does. Secret values are never shown.</p>
+      </section>
+
+      <section aria-labelledby="scen-h" className="rounded-2xl border border-line bg-surface p-4 shadow-card" data-testid="scenario-registry">
+        <h2 id="scen-h" className="text-[15px] font-semibold text-navy">Make scenarios</h2>
+        <p className="text-sm text-muted">What this server can tell about each scenario. A scenario id alone never counts as healthy; NRR can&apos;t inspect Make itself, so &quot;Make changes outstanding&quot; comes from the alignment document.</p>
+        <ul className="mt-3 flex flex-wrap gap-2 text-xs">{Object.entries(countStates(data.scenarios)).map(([k, n]) => <li key={k}><Badge tone={STATE_TONE[k as ScenarioState]}>{SCENARIO_STATE_LABELS[k as ScenarioState]}: {n}</Badge></li>)}</ul>
+        <ul className="mt-3 divide-y divide-line">{data.scenarios.map((r) => (
+          <li key={r.def.id} className="grid gap-1 py-2 sm:grid-cols-[7rem_1fr_auto] sm:items-start sm:gap-3">
+            <span className="text-sm font-semibold text-navy">{r.def.code}<span className="block text-xs font-normal text-muted">{r.def.id}</span></span>
+            <span className="min-w-0 text-sm"><span className="font-medium text-ink">{r.def.name}</span><span className="block text-xs text-muted">{r.def.purpose} {r.why}</span></span>
+            <Badge tone={STATE_TONE[r.state]}>{SCENARIO_STATE_LABELS[r.state]}</Badge>
+          </li>))}</ul>
       </section>
 
       <section aria-labelledby="limits-h" className="rounded-2xl border border-line bg-surface p-4 shadow-card">
