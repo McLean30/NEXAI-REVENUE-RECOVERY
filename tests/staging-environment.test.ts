@@ -24,8 +24,14 @@ describe("staging can't reach Production's database", () => {
     expect(stagingDatabaseProblem(STAGING)).toBeNull();
     expect(stagingDatabaseProblem({ ...STAGING, NEXT_PUBLIC_SUPABASE_URL: `https://${PRODUCTION_SUPABASE_REF}.supabase.co` })).toMatch(/Production project/);
     expect(stagingDatabaseProblem({ ...STAGING, NRR_STAGING_SUPABASE_REF: PRODUCTION_SUPABASE_REF, NEXT_PUBLIC_SUPABASE_URL: `https://${PRODUCTION_SUPABASE_REF}.supabase.co` })).toMatch(/Production/);
-    expect(stagingDatabaseProblem({ ...STAGING, NRR_STAGING_SUPABASE_REF: "" })).toMatch(/isn't set/);
+    expect(stagingDatabaseProblem({ ...STAGING, NRR_STAGING_SUPABASE_REF: "" })).toMatch(/isn.t set/);
     expect(stagingDatabaseProblem({ ...STAGING, NEXT_PUBLIC_SUPABASE_URL: "https://zzzzzzzzzzzzzzzzzzzz.supabase.co" })).toMatch(/isn't the declared staging project/);
+  });
+  it("the public names (enforced in the browser bundle too) work the same way", () => {
+    const pub = { NEXT_PUBLIC_NRR_ENVIRONMENT: "staging", NEXT_PUBLIC_NRR_STAGING_SUPABASE_REF: REF };
+    expect(stagingDatabaseProblem(pub, `https://${REF}.supabase.co`)).toBeNull();
+    expect(stagingDatabaseProblem(pub, `https://${PRODUCTION_SUPABASE_REF}.supabase.co`)).toMatch(/Production project/);
+    expect(getMakeWebhookUrl("MAKE_NRR03_WEBHOOK_URL", { ...LIVE_SECRETS, ...pub })).toBeNull();
   });
   it("does nothing outside staging (Production unchanged)", () => {
     expect(stagingDatabaseProblem({ NEXT_PUBLIC_SUPABASE_URL: `https://${PRODUCTION_SUPABASE_REF}.supabase.co` })).toBeNull();

@@ -16,7 +16,7 @@
  * browser); client components receive it as a prop.
  */
 
-import { isStaging, stagingDatabaseProblem } from "./environment";
+import { isStaging, publicStagingEnv, stagingDatabaseProblem } from "./environment";
 
 export type DataMode = "demo" | "live";
 
@@ -25,8 +25,8 @@ export type DataMode = "demo" | "live";
  * declared Supabase project gets NO database settings at all, so it can never
  * reach Production's records (see lib/environment.ts).
  */
-export const STAGING_DATABASE_PROBLEM = stagingDatabaseProblem(process.env, process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
-export const IS_STAGING = isStaging();
+export const STAGING_DATABASE_PROBLEM = stagingDatabaseProblem(publicStagingEnv(), process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
+export const IS_STAGING = isStaging(publicStagingEnv());
 export const SUPABASE_URL = STAGING_DATABASE_PROBLEM ? "" : (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
 /** Publishable (public) key. Safe for the browser: access is enforced by RLS. */
 export const SUPABASE_PUBLISHABLE_KEY = STAGING_DATABASE_PROBLEM ? "" :
