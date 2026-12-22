@@ -2,12 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Archive, Bot, Loader2, MessageSquarePlus, Send, Sparkles } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardBody, CardHeader } from "@/components/ui/card";
-import { Field, Select, Textarea } from "@/components/ui/form-controls";
-import { EmptyState } from "@/components/ui/misc";
 import { useToast } from "@/components/ui/toast";
 import { archiveAtlasConversationAction, askAtlasAction, checkAtlasRunAction, startAtlasConversationAction } from "@/lib/actions/atlas";
 import { QUICK_ACTIONS, type AtlasRequestType } from "@/lib/atlas/contract";
@@ -15,6 +11,20 @@ import type { AtlasConversationSummary, AtlasMessageView } from "@/lib/data/atla
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AtlasAnswer } from "./atlas-answer";
+import { useAtlasVisual } from "./visual/atlas-visual-context";
+import styles from "./visual/atlas.module.css";
+
+/** Event timestamps for the visual state (only ever called from handlers and effects). */
+const stamp = () => Date.now();
+
+function AButton({ primary, loading, icon, children, className, disabled, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean; loading?: boolean; icon?: ReactNode }) {
+  return (
+    <button type="button" {...rest} disabled={disabled || loading} aria-busy={loading || undefined} className={cn(primary ? styles.buttonPrimary : styles.button, className)}>
+      {loading ? <Loader2 className="size-4 animate-spin" aria-hidden /> : icon}
+      {children}
+    </button>
+  );
+}
 
 export function AtlasWorkspace({
   clients, conversations, activeId, messages, isAdmin, providerLabel, suggested = null, focus = null,
@@ -42,9 +52,38 @@ export function AtlasWorkspace({
   const active = conversations.find((c) => c.id === activeId) ?? null;
   const clientName = (cid: string | null) => (cid === null ? "All clients" : clients.find((c) => c.id === cid)?.businessName ?? "Client");
 
+  // --- Visual state: mirrors real application state only --------------------
+  const visual = useAtlasVisual();
+  const [typingAt, setTypingAt] = useState(0);
+  const [focused, setFocused] = useState(false);
+  const [failedAt, setFailedAt] = useState(0);
+  const [answeredAt, setAnsweredAt] = useState(0);
+  const [now, setNow] = useState(0);
+  const answerCount = messages.filter((m) => m.role !== "operator").length;
+  const seen = useRef({ conv: activeId, count: answerCount });
+  useEffect(() => {
+    // A new Atlas answer arrived in the conversation on screen.
+    if (seen.current.conv === activeId && answerCount > seen.current.count) setAnsweredAt(Date.now());
+    seen.current = { conv: activeId, count: answerCount };
+  }, [activeId, answerCount]);
+  const recentTyping = focused && text.trim() !== "" && now - typingAt < 1400;
+  const visualState = pending !== null || slowRun !== null ? "thinking"
+    : failedAt > 0 && now - failedAt < 7000 ? "error"
+    : answeredAt > 0 && now - answeredAt < 2200 ? "responding"
+    : recentTyping ? "typing" : "idle";
+  useEffect(() => {
+    // Re-evaluate the time-bounded states (typing pause, answer wave, error tint).
+    const t = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(t);
+  }, []);
+  useEffect(() => { visual.setVisualState(visualState); }, [visual, visualState]);
+  const conversationOnScreen = messages.length > 0 || pending !== null || active !== null;
+  useEffect(() => { visual.setCompact(conversationOnScreen); }, [visual, conversationOnScreen]);
+  useEffect(() => () => { visual.setVisualState("idle"); }, [visual]);
+
   async function newConversation(): Promise<string | null> {
     const r = await startAtlasConversationAction(scope === "all" ? null : scope);
-    if (!r.ok) { toast({ tone: "error", title: "Couldn't start", description: r.message }); return null; }
+    if (!r.ok) { setFailedAt(stamp()); toast({ tone: "error", title: "Couldn't start", description: r.message }); return null; }
     router.push(`/atlas?c=${r.data.id}`);
     return r.data.id;
   }
@@ -54,9 +93,10 @@ export function AtlasWorkspace({
     if (!convId) convId = await newConversation();
     if (!convId) return;
     setPending(message);
+    setFailedAt(0);
     const r = await askAtlasAction({ conversationId: convId, message, requestType });
     setPending(null);
-    if (!r.ok) { toast({ tone: "error", title: "Atlas couldn't answer", description: r.message }); return; }
+    if (!r.ok) { setFailedAt(stamp()); toast({ tone: "error", title: "Atlas couldn't answer", description: r.message }); return; }
     setText("");
     if (r.data.status === "pending") setSlowRun(r.data.requestId);
     startTransition(() => router.refresh());
@@ -80,97 +120,101 @@ export function AtlasWorkspace({
   return (
     <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
       <aside className="min-w-0 space-y-4">
-        <Card>
-          <CardBody className="space-y-3">
-            <Field id={`${id}-s`} label="Client" required>
-              <Select id={`${id}-s`} value={scope} onChange={(e) => setScope(e.target.value)}>
-                {isAdmin && <option value="all">All clients</option>}
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.businessName}</option>)}
-              </Select>
-            </Field>
-            <Button className="w-full" variant="secondary" icon={<MessageSquarePlus className="size-4" aria-hidden />} onClick={newConversation} disabled={!scope}>New conversation</Button>
-          </CardBody>
-        </Card>
-        <Card>
-          <CardHeader title="History" />
-          {conversations.length === 0 ? <p className="px-5 pb-5 text-sm text-muted">No conversations yet.</p> : (
-            <ul className="max-h-[28rem] divide-y divide-line overflow-auto border-t border-line">
+        <div className={cn(styles.panel, "space-y-3 p-4")}>
+          <div>
+            <label htmlFor={`${id}-s`} className={styles.label}>Client <span aria-hidden className="text-[#ff9db0]">*</span></label>
+            <select id={`${id}-s`} required value={scope} onChange={(e) => setScope(e.target.value)} className={styles.select}>
+              {isAdmin && <option value="all">All clients</option>}
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.businessName}</option>)}
+            </select>
+          </div>
+          <AButton className="w-full" icon={<MessageSquarePlus className="size-4" aria-hidden />} onClick={newConversation} disabled={!scope}>New conversation</AButton>
+        </div>
+        <div className={styles.panel}>
+          <h2 className={cn(styles.panelTitle, "px-4 py-3")}>History</h2>
+          {conversations.length === 0 ? <p className={cn(styles.muted, "px-4 pb-4 text-sm")}>No conversations yet.</p> : (
+            <ul className={styles.history}>
               {conversations.map((c) => (
                 <li key={c.id}>
-                  <Link href={`/atlas?c=${c.id}`} aria-current={c.id === activeId ? "page" : undefined}
-                    className={cn("block px-4 py-2.5 text-sm hover:bg-canvas", c.id === activeId && "bg-ice/60")}>
-                    <span className="block truncate font-medium text-navy">{c.title}</span>
-                    <span className="block text-xs text-muted">{clientName(c.clientId)} · {formatDateTime(c.updatedAt)}</span>
+                  <Link href={`/atlas?c=${c.id}`} aria-current={c.id === activeId ? "page" : undefined} className={styles.historyItem}>
+                    <span className="block truncate font-medium text-[#f1f7ff]">{c.title}</span>
+                    <span className={cn(styles.muted, "block text-xs")}>{clientName(c.clientId)} · {formatDateTime(c.updatedAt)}</span>
                   </Link>
                 </li>
               ))}
             </ul>
           )}
-        </Card>
+        </div>
       </aside>
 
       <section className="min-w-0 space-y-4" aria-label="Conversation">
-        <Card>
-          <CardHeader
-            title={active ? active.title : "Ask Atlas"}
-            description={active ? `${clientName(active.clientId)} · ${providerLabel}` : `Your AI revenue manager. ${providerLabel}`}
-            icon={<Bot className="size-[18px]" />}
-            action={active ? <Button size="sm" variant="ghost" icon={<Archive className="size-4" aria-hidden />} onClick={async () => { await archiveAtlasConversationAction(active.id); router.push("/atlas"); }}>Archive</Button> : undefined}
-          />
-          <CardBody className="space-y-3">
-            <p className="text-xs font-semibold tracking-wide text-muted uppercase">Quick actions</p>
-            <div className="flex flex-wrap gap-2">
-              {focus && (
-                <button type="button" disabled={pending !== null || !scope} onClick={() => ask(focus.prompt, focus.type)}
-                  className="rounded-full border border-brand bg-brand px-3 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-brand-600 disabled:opacity-50">
-                  {focus.label}
-                </button>
-              )}
-              {[...QUICK_ACTIONS].sort((a, b) => Number(b.type === suggested) - Number(a.type === suggested)).map((q) => (
-                <button key={q.type} type="button" disabled={pending !== null || !scope}
-                  onClick={() => ask(q.prompt, q.type)}
-                  className={q.type === suggested
-                    ? "rounded-full border border-brand bg-brand px-3 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-brand-600 disabled:opacity-50"
-                    : "rounded-full border border-line bg-white px-3 py-1.5 text-sm font-medium text-navy transition-colors hover:border-brand/50 hover:bg-brand-50 disabled:opacity-50"}>
-                  {q.label}
-                </button>
-              ))}
+        <div className={cn(styles.panel, "p-4 sm:p-5")}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-[#00d9ff]/30 bg-[#00d9ff]/10 text-[#9af5ff]" aria-hidden><Bot className="size-[18px]" /></span>
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-[#f1f7ff] [overflow-wrap:anywhere]">{active ? active.title : "Ask Atlas"}</h2>
+                <p className={cn(styles.muted, "mt-0.5 text-sm")}>{active ? `${clientName(active.clientId)} · ${providerLabel}` : `Your AI revenue manager. ${providerLabel}`}</p>
+              </div>
             </div>
-          </CardBody>
-        </Card>
+            {active && <AButton icon={<Archive className="size-4" aria-hidden />} onClick={async () => { await archiveAtlasConversationAction(active.id); router.push("/atlas"); }}>Archive</AButton>}
+          </div>
+          <p className={cn(styles.label, "mt-4")}>Quick actions</p>
+          <div className="flex flex-wrap gap-2">
+            {focus && (
+              <button type="button" disabled={pending !== null || !scope} onClick={() => ask(focus.prompt, focus.type)} className={cn(styles.chip, styles.chipStrong)}>
+                {focus.label}
+              </button>
+            )}
+            {[...QUICK_ACTIONS].sort((a, b) => Number(b.type === suggested) - Number(a.type === suggested)).map((q) => (
+              <button key={q.type} type="button" disabled={pending !== null || !scope} onClick={() => ask(q.prompt, q.type)}
+                className={cn(styles.chip, q.type === suggested && styles.chipStrong)}>
+                {q.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {messages.length === 0 && !pending ? (
-          <Card><EmptyState icon={<Sparkles className="size-6" />} title="Start with a quick action" description="Atlas reads the client's customers, quotations, replies, campaigns, revenue and SMS health, and suggests what to do. It never acts on its own." /></Card>
+          <div className={cn(styles.panel, "flex flex-col items-center px-6 py-8 text-center")}>
+            <span className="grid size-11 place-items-center rounded-2xl border border-[#00d9ff]/30 bg-[#00d9ff]/10 text-[#9af5ff]" aria-hidden><Sparkles className="size-5" /></span>
+            <h3 className="mt-3 text-base font-semibold text-[#f1f7ff]">Start with a quick action</h3>
+            <p className={cn(styles.muted, "mt-1 max-w-md text-sm leading-relaxed")}>Atlas reads the client&apos;s customers, quotations, replies, campaigns, revenue and SMS health, and suggests what to do. It never acts on its own.</p>
+          </div>
         ) : (
           <ol className="space-y-4">
             {messages.map((m) => (
               <li key={m.id} className={m.role === "operator" ? "flex justify-end" : ""}>
                 {m.role === "operator" ? (
-                  <p className="max-w-[85%] rounded-2xl rounded-br-md bg-brand px-4 py-2 text-sm text-white [overflow-wrap:anywhere]">{m.content}</p>
-                ) : m.response ? <AtlasAnswer r={m.response} provider={m.provider} /> : <p className="text-sm text-muted">{m.content}</p>}
+                  <p className={styles.bubble}>{m.content}</p>
+                ) : m.response ? <AtlasAnswer r={m.response} provider={m.provider} /> : <p className={cn(styles.muted, "text-sm")}>{m.content}</p>}
               </li>
             ))}
             {slowRun && !pending && (
-              <li className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-white p-3 text-sm" aria-live="polite">
-                <Loader2 className="size-4 animate-spin text-brand" aria-hidden />
+              <li className={cn(styles.panel, styles.status)} aria-live="polite">
+                <span className={styles.pulseDot} aria-hidden />
                 <span className="flex-1">Atlas is taking longer than usual. Your question won&apos;t be sent twice.</span>
-                <Button size="sm" variant="secondary" loading={checking} onClick={checkSlow}>Check for answer</Button>
+                <AButton loading={checking} onClick={checkSlow}>Check for answer</AButton>
               </li>
             )}
             {pending && (
               <>
-                <li className="flex justify-end"><p className="max-w-[85%] rounded-2xl rounded-br-md bg-brand px-4 py-2 text-sm text-white">{pending}</p></li>
-                <li className="flex items-center gap-2 text-sm text-muted" aria-live="polite"><Loader2 className="size-4 animate-spin" aria-hidden />Atlas is thinking…</li>
+                <li className="flex justify-end"><p className={styles.bubble}>{pending}</p></li>
+                <li className={cn(styles.status, "px-1")} aria-live="polite"><span className={styles.pulseDot} aria-hidden />Atlas is thinking…</li>
               </>
             )}
           </ol>
         )}
 
-        <form className="sticky bottom-20 rounded-2xl border border-line bg-white p-3 shadow-[var(--shadow-pop)] lg:bottom-4" onSubmit={(e) => { e.preventDefault(); if (text.trim()) ask(text.trim(), "chat"); }}>
+        <form className={styles.composer} onSubmit={(e) => { e.preventDefault(); if (text.trim()) ask(text.trim(), "chat"); }}>
           <label htmlFor={`${id}-q`} className="sr-only">Ask Atlas</label>
           <div className="flex items-end gap-2">
-            <Textarea id={`${id}-q`} rows={2} value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} placeholder="Ask about customers, leads, campaigns or revenue…" className="min-h-0 flex-1" />
-            <Button type="submit" loading={pending !== null} disabled={!text.trim() || !scope} icon={<Send className="size-4" aria-hidden />}>Ask</Button>
+            <textarea id={`${id}-q`} rows={2} value={text} maxLength={2000} placeholder="Ask about customers, leads, campaigns or revenue…"
+              onChange={(e) => { setText(e.target.value); const t = stamp(); setTypingAt(t); setNow(t); }}
+              onFocus={(e) => { setFocused(true); const el = e.currentTarget; window.setTimeout(() => el.scrollIntoView({ block: "nearest" }), 300); }}
+              onBlur={() => setFocused(false)}
+              className={cn(styles.textarea, "min-h-0 flex-1")} />
+            <AButton type="submit" primary loading={pending !== null} disabled={!text.trim() || !scope} icon={<Send className="size-4" aria-hidden />}>Ask</AButton>
           </div>
         </form>
       </section>

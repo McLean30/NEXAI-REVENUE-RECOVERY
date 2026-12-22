@@ -3,8 +3,9 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Bot } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import { EmptyState, PageHeader, Skeleton } from "@/components/ui/misc";
+import { EmptyState } from "@/components/ui/misc";
 import { AtlasWorkspace } from "@/components/atlas/atlas-workspace";
+import { AtlasEnvironment, AtlasWorkspaceSkeleton } from "@/components/atlas/atlas-environment";
 import { SmsNotReady } from "@/components/sms/not-ready";
 import { requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
@@ -16,14 +17,13 @@ export const metadata: Metadata = { title: "Atlas" };
 
 export default function AtlasPage({ searchParams }: PageProps<"/atlas">) {
   return (
-    <>
-      <PageHeader title="Atlas — AI Revenue Manager" description="Ask where revenue is being lost, which leads matter most and what to do next. Atlas advises; you decide and act." actions={<a href="/atlas/knowledge" className="rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold text-navy shadow-card hover:bg-brand-50">Client knowledge</a>} />
-      <Suspense fallback={<Skeleton className="h-[32rem] rounded-2xl" />}>
+    <AtlasEnvironment title="Atlas — AI Revenue Manager" description="Ask where revenue is being lost, which leads matter most and what to do next. Atlas advises; you decide and act.">
+      <Suspense fallback={<AtlasWorkspaceSkeleton />}>
         {IS_DEMO_MODE ? (
           <Card><EmptyState icon={<Bot className="size-6" />} title="Atlas needs live data" description="Atlas answers from a client's real customers, replies, campaigns and revenue, so it isn't available in demo mode." /></Card>
         ) : <Live searchParams={searchParams} />}
       </Suspense>
-    </>
+    </AtlasEnvironment>
   );
 }
 

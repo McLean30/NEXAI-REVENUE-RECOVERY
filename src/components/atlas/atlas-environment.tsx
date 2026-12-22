@@ -1,0 +1,66 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { BookOpen } from "lucide-react";
+import { AtlasCore } from "./visual/atlas-core";
+import { AtlasVisualContext, consumeBoot, noteAtlasUnmounted } from "./visual/atlas-visual-context";
+import type { AtlasVisualState } from "./visual/core-engine";
+import styles from "./visual/atlas.module.css";
+
+/**
+ * Atlas's own visual environment inside the normal NRR shell: a deep navy
+ * atmosphere (fixed behind this page only), the intelligence-core stage and the
+ * page header. The children (the existing workspace) render unchanged in
+ * behaviour; the stage only reflects their real state.
+ */
+export function AtlasEnvironment({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  // Decided during the first render (server: a fresh load always boots), so the
+  // panels' entrance is in the first paint and never flickers.
+  const [boot] = useState(() => (typeof window === "undefined" ? true : consumeBoot()));
+  const [state, setVisualState] = useState<AtlasVisualState>("idle");
+  const [compact, setCompact] = useState(false);
+  const controls = useMemo(() => ({ setVisualState, setCompact }), []);
+
+  useEffect(() => () => noteAtlasUnmounted(), []);
+
+  return (
+    <AtlasVisualContext value={controls}>
+      <div className={styles.env} data-boot={boot ? "1" : "0"} data-state={state}>
+        <div className={styles.atmosphere} aria-hidden>
+          <div className={styles.grid} />
+          <div className={styles.vignette} />
+        </div>
+
+        <header className={`${styles.header} ${styles.enter}`} style={{ ["--d" as string]: "0.15s" }}>
+          <div className="min-w-0">
+            <p className={styles.eyebrow}>Nexai intelligence</p>
+            <h1 className={styles.title}><span className="sr-only">{title}</span><span aria-hidden>Atlas <span className={styles.titleSub}>AI Revenue Manager</span></span></h1>
+            <p className={styles.description}>{description}</p>
+          </div>
+          <Link href="/atlas/knowledge" className={styles.ghostButton}><BookOpen className="size-4" aria-hidden />Client knowledge</Link>
+        </header>
+
+        <section className={styles.stage} data-compact={compact ? "1" : "0"} aria-label="Atlas intelligence core">
+          <AtlasCore state={state} compact={compact} boot={boot} />
+          <div className={styles.wordmark} aria-hidden>
+            <span className={styles.wordmarkText}>ATLAS</span>
+            <span className={styles.wordmarkSub}>Revenue intelligence</span>
+          </div>
+        </section>
+
+        <div className={`${styles.content} ${styles.enter}`} style={{ ["--d" as string]: "0.45s" }}>{children}</div>
+      </div>
+    </AtlasVisualContext>
+  );
+}
+
+/** Dark placeholder while the workspace loads (keeps the environment, never blocks the core). */
+export function AtlasWorkspaceSkeleton() {
+  return (
+    <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]" aria-busy="true" aria-label="Loading Atlas">
+      <div className={`${styles.skeleton} h-64`} />
+      <div className="space-y-4"><div className={`${styles.skeleton} h-36`} /><div className={`${styles.skeleton} h-24`} /></div>
+    </div>
+  );
+}
