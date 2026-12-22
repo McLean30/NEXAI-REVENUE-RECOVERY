@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getOwnerEmail } from "@/lib/config";
 import type { NrrStaffRole } from "@/lib/types/database";
@@ -16,6 +17,8 @@ export type { StaffAccess, StaffMember };
  * so revoking access takes effect on the next request.
  */
 export const getStaffAccess = cache(async (): Promise<StaffAccess> => {
+  // Always request-time: the session checks read the clock (session age, token expiry).
+  await connection();
   const supabase = await createSupabaseServerClient();
   // Narrow structural type (keeps the check unit-testable with a fake client).
   return resolveStaffAccess(supabase as unknown as StaffLookupClient, { ownerEmail: getOwnerEmail(), enforceSessionLimits: true });

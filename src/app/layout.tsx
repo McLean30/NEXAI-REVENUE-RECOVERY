@@ -33,7 +33,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en-GB" className={`${inter.variable} ${jakarta.variable} ${montserrat.variable}`}>
+    <html lang="en-GB" data-scroll-behavior="smooth" className={`${inter.variable} ${jakarta.variable} ${montserrat.variable}`}>
       <body>
         <ToastProvider>{children}</ToastProvider>
         <ServiceWorkerRegistration />
