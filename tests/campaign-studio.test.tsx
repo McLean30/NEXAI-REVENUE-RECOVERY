@@ -158,7 +158,8 @@ describe("Brevo Campaign Preparation (NRR 03, test mode)", () => {
     expect(statuses).toContain("Not approved for sending");
     expect(section.textContent).toContain("0 of 100 verified eligible");
     expect(section.textContent).toContain("94 unverified, 6 suppressed/ineligible");
-    expect(section.textContent).toContain("Not connected · awaiting Brevo setup");
+    expect(section.textContent).toContain("Demo mode · no Brevo connection");
+    expect(section.textContent).not.toContain("never calls Brevo");
     expect(within(section).queryByRole("button", { name: /send|schedule|approve|import|activate/i })).toBeNull();
   });
 

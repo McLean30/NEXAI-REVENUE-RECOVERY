@@ -27,4 +27,6 @@ psql -q -v ON_ERROR_STOP=1 -d $DB -c "select set_config('demo.owner', '$OWNER_ID
 psql -q -v ON_ERROR_STOP=1 -d $DB -c "select set_config('demo.owner', '$OWNER_ID', false)" -f scripts/local-demo/seed-conversations.sql >/dev/null
 # Mandatory personalisation (quotation follow-up email, service-reminder SMS, mixed audience).
 psql -q -v ON_ERROR_STOP=1 -d $DB -c "select set_config('demo.owner', '$OWNER_ID', false)" -f scripts/local-demo/seed-personalisation.sql >/dev/null
+# Clean fictional campaign examples (completed service, open quotation, missing facts, opted out).
+psql -q -v ON_ERROR_STOP=1 -d $DB -f scripts/local-demo/seed-campaign-examples.sql >/dev/null
 psql -qAt -d $DB -c "select nrr_private.new_login_throttle_secret()"

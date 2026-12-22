@@ -1,12 +1,9 @@
 import { QUICK_ACTIONS } from "@/lib/atlas/contract";
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { Bot } from "lucide-react";
-import { Card } from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/misc";
+import { Bot, Database } from "lucide-react";
 import { AtlasWorkspace } from "@/components/atlas/atlas-workspace";
-import { AtlasEnvironment, AtlasWorkspaceSkeleton } from "@/components/atlas/atlas-environment";
-import { SmsNotReady } from "@/components/sms/not-ready";
+import { AtlasEnvironment, AtlasNotice, AtlasWorkspaceSkeleton } from "@/components/atlas/atlas-environment";
 import { requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
 import { listClientOptions } from "@/lib/data/contacts";
@@ -20,7 +17,9 @@ export default function AtlasPage({ searchParams }: PageProps<"/atlas">) {
     <AtlasEnvironment title="Atlas — AI Revenue Manager" description="Ask where revenue is being lost, which leads matter most and what to do next. Atlas advises; you decide and act.">
       <Suspense fallback={<AtlasWorkspaceSkeleton />}>
         {IS_DEMO_MODE ? (
-          <Card><EmptyState icon={<Bot className="size-6" />} title="Atlas needs live data" description="Atlas answers from a client's real customers, replies, campaigns and revenue, so it isn't available in demo mode." /></Card>
+          <AtlasNotice icon={<Bot className="size-5" />} title="Atlas needs live data">
+            <p>Atlas answers from a client&apos;s real customers, replies, campaigns and revenue, so it isn&apos;t available in demo mode.</p>
+          </AtlasNotice>
         ) : <Live searchParams={searchParams} />}
       </Suspense>
     </AtlasEnvironment>
@@ -31,7 +30,14 @@ async function Live({ searchParams }: { searchParams: PageProps<"/atlas">["searc
   const staff = await requireStaff();
   const params = await searchParams;
   const [conversations, clients] = await Promise.all([listAtlasConversations(), listClientOptions()]);
-  if (conversations === "not_ready") return <SmsNotReady what="Atlas" />;
+  if (conversations === "not_ready") {
+    return (
+      <AtlasNotice icon={<Database className="size-5" />} title="Atlas isn't set up in this database yet">
+        <p>Atlas&apos;s database changes are prepared but haven&apos;t been applied to this database, so Atlas can&apos;t answer questions here yet.</p>
+        <p className="mt-1">Nothing is lost, and the rest of the dashboard works as before.</p>
+      </AtlasNotice>
+    );
+  }
   const requested = typeof params.c === "string" ? params.c : null;
   const activeId = requested && conversations.some((c) => c.id === requested) ? requested : null;
   const messages = activeId ? await getAtlasMessages(activeId) : [];

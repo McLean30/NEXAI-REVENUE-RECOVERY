@@ -65,3 +65,21 @@ export function AtlasWorkspaceSkeleton() {
     </div>
   );
 }
+
+/**
+ * A notice inside the Atlas environment (for example, Atlas's database changes
+ * not applied here yet). States the situation plainly: Atlas can't answer
+ * until the cause is fixed. Atlas-only styling; the shared light notice used
+ * elsewhere is unchanged.
+ */
+export function AtlasNotice({ title, children, icon }: { title: string; children: ReactNode; icon: ReactNode }) {
+  return (
+    <div className={styles.notice} role="status">
+      <span className={styles.noticeIcon} aria-hidden>{icon}</span>
+      <div className="min-w-0">
+        <h2 className={styles.noticeTitle}>{title}</h2>
+        <div className={styles.noticeText}>{children}</div>
+      </div>
+    </div>
+  );
+}

@@ -37,14 +37,19 @@ export interface ScenarioStatus {
   tone: Tone;
   /** What the verified test proved, and its limits. */
   detail?: string;
+  /** Whether this server has the scenario's setting (read from settings, not a connection test). */
+  server?: string;
 }
+
+/** This server's Brevo routes, read from its settings (no Brevo call). */
+export interface BrevoRoutes { apiKey: boolean; bulkSending: boolean; individual: boolean }
 
 export const DRAFT_STATUS_LABEL = "DEMO DRAFT — NOT APPROVED FOR SENDING";
 export const LIVE_DRAFT_STATUS_LABEL = "DRAFT — NOT APPROVED FOR SENDING";
 
 /** Campaign Studio. Storage comes from the backend: browser (demo) or the Supabase database (live). */
-export function DemoCampaignStudio({ scenarios, segments = [], database = { total: 0, verifiedEligible: 0, unverified: 0, ineligible: 0 }, backend: given }: {
-  scenarios: ScenarioStatus[]; segments?: SegmentFacts[]; database?: DatabaseFacts; backend?: CampaignBackend;
+export function DemoCampaignStudio({ scenarios, segments = [], database = { total: 0, verifiedEligible: 0, unverified: 0, ineligible: 0 }, backend: given, brevoRoutes }: {
+  scenarios: ScenarioStatus[]; segments?: SegmentFacts[]; database?: DatabaseFacts; backend?: CampaignBackend; brevoRoutes?: BrevoRoutes;
 }) {
   const fallback = useCampaignBackend(segments, database);
   const backend = given ?? fallback;
@@ -151,6 +156,7 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
 
         {selected ? (
           <DraftEditor
+            brevoRoutes={brevoRoutes}
             key={selected.id}
             draft={selected}
             backend={backend}
@@ -185,13 +191,14 @@ export function DemoCampaignStudio({ scenarios, segments = [], database = { tota
       </div>
 
       <Card>
-        <CardHeader title="Make.com scenarios" description="Last verified test results. Live connectivity isn't monitored here: a scenario switched off in Make.com still shows its last result." icon={<Workflow className="size-[18px]" />} />
+        <CardHeader title="Make.com scenarios" description={live ? "Dated results are past test runs, not live checks. \u201cOn this server\u201d only says whether its setting is present. For a recent connection check, use Settings \u2192 Integrations." : "Past test results only. Demo mode never contacts Make.com."} icon={<Workflow className="size-[18px]" />} />
         <ul className="grid divide-y divide-line sm:grid-cols-2 sm:divide-y-0 xl:grid-cols-4" data-testid="scenario-status">
           {scenarios.map((s) => (
             <li key={s.id} className="border-line p-5 sm:border-t xl:border-t-0 xl:border-l xl:first:border-l-0">
               <Badge tone={s.tone} className="max-w-full whitespace-normal">{s.label}</Badge>
               <p className="mt-2 text-sm font-semibold text-navy">{s.name}</p>
               {s.detail && <p className="mt-1 text-xs leading-relaxed text-muted">{s.detail}</p>}
+              {live && s.server && <p className="mt-1.5 text-xs font-medium text-navy" data-testid="scenario-server">{s.server}</p>}
             </li>
           ))}
         </ul>
@@ -214,7 +221,7 @@ const pickWorking = (d: DemoCampaignDraft): Working => ({
 
 interface DraftNav { prev: DemoCampaignDraft | null; next: DemoCampaignDraft | null; position: number; count: number }
 
-function DraftEditor({ draft, backend, onDiscarded, nav }: { draft: DemoCampaignDraft; backend: CampaignBackend; onDiscarded: () => void; nav?: DraftNav }) {
+function DraftEditor({ draft, backend, onDiscarded, nav, brevoRoutes }: { draft: DemoCampaignDraft; backend: CampaignBackend; onDiscarded: () => void; nav?: DraftNav; brevoRoutes?: BrevoRoutes }) {
   const { toast } = useToast();
   const live = backend.mode === "live";
   const { segments, database } = backend.facts(draft);
@@ -427,6 +434,7 @@ function DraftEditor({ draft, backend, onDiscarded, nav }: { draft: DemoCampaign
         flagCount={issues}
         segments={segments}
         database={database}
+        brevoRoutes={brevoRoutes}
         onBackToEditing={() => {
           setEditing(true);
           document.getElementById("draft-top")?.scrollIntoView?.({ behavior: "smooth", block: "start" });

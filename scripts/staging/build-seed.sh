@@ -33,7 +33,7 @@ $guard$;
 select set_config('demo.owner', (select user_id::text from public.nrr_staff where role = 'owner' and is_active limit 1), false);
 
 HEAD
-for f in seed-glasgow seed-customer-intelligence seed-conversations seed-personalisation; do
+for f in seed-glasgow seed-customer-intelligence seed-conversations seed-personalisation seed-campaign-examples; do
   echo "-- ---------------------------------------------------------------- $f"
   grep -v -e '^\\set ON_ERROR_STOP' -e "^insert into auth.users (id, email, email_confirmed_at) values (:'owner_id'" \
           -e "^select nrr_private.grant_staff(:'owner_email'" -e "^select set_config('demo.owner', :'owner_id', false);" scripts/local-demo/$f.sql
@@ -50,7 +50,8 @@ select 'campaigns', count(*) from public.nrr_campaigns union all
 select 'replies', count(*) from public.nrr_replies union all
 select 'conversations', count(*) from public.nrr_conversations union all
 select 'payments', count(*) from public.nrr_payments union all
-select 'commission agreements', count(*) from public.nrr_commission_agreements;
+select 'commission agreements', count(*) from public.nrr_commission_agreements union all
+select 'fictional campaign examples', count(*) from public.nrr_campaigns where name like 'FICTIONAL EXAMPLE:%';
 TAIL
 } > "$OUT"
 grep -nE ":'[a-z_]+'" "$OUT" && { echo "psql variables left in $OUT"; exit 1; } || true

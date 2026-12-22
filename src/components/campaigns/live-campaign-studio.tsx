@@ -4,7 +4,7 @@ import { useState } from "react";
 import { createLiveCampaignBackend } from "@/lib/data/campaign-backend";
 import type { DemoCampaignDraft } from "@/lib/data/demo-campaign-store";
 import type { DatabaseFacts } from "@/lib/campaigns/preparation";
-import { DemoCampaignStudio, type ScenarioStatus } from "./demo-campaign-studio";
+import { DemoCampaignStudio, type BrevoRoutes, type ScenarioStatus } from "./demo-campaign-studio";
 
 /**
  * Campaign Studio backed by the database. The backend is created in the browser
@@ -16,8 +16,8 @@ import { DemoCampaignStudio, type ScenarioStatus } from "./demo-campaign-studio"
  * from Customer Databases) arrive as new props on the next visit or refresh;
  * without syncing, the studio would keep showing the list from its first visit.
  */
-export function LiveCampaignStudio({ scenarios, drafts, factsByClient }: {
-  scenarios: ScenarioStatus[]; drafts: DemoCampaignDraft[]; factsByClient: Record<string, DatabaseFacts>;
+export function LiveCampaignStudio({ scenarios, drafts, factsByClient, brevoRoutes }: {
+  scenarios: ScenarioStatus[]; drafts: DemoCampaignDraft[]; factsByClient: Record<string, DatabaseFacts>; brevoRoutes?: BrevoRoutes;
 }) {
   const [backend] = useState(() => createLiveCampaignBackend(drafts, factsByClient));
   // React's "adjust state when a prop changes" pattern: the studio below reads the
@@ -27,5 +27,5 @@ export function LiveCampaignStudio({ scenarios, drafts, factsByClient }: {
     setSeen({ drafts, factsByClient });
     backend.sync(drafts, factsByClient, { notify: false });
   }
-  return <DemoCampaignStudio scenarios={scenarios} backend={backend} />;
+  return <DemoCampaignStudio scenarios={scenarios} backend={backend} brevoRoutes={brevoRoutes} />;
 }

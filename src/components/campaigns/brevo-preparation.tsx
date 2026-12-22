@@ -14,6 +14,7 @@ import { matchSegmentIn } from "@/lib/demo/segment-match";
 import type { PrepareResponse } from "@/lib/integrations/nrr03-handler";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { EmailText } from "./email-text";
+import type { BrevoRoutes } from "./demo-campaign-studio";
 
 const CLIENT_TIMEOUT_MS = 65_000;
 
@@ -31,8 +32,9 @@ const statusTone: Record<keyof typeof PREPARATION_STATUSES, Tone> = {
 };
 
 export function BrevoPreparation({
-  draft, editing, dirty, flagCount, segments, database, onBackToEditing,
+  draft, editing, dirty, flagCount, segments, database, onBackToEditing, brevoRoutes,
 }: {
+  brevoRoutes?: BrevoRoutes;
   draft: DemoCampaignDraft;
   editing: boolean;
   dirty: boolean;
@@ -166,11 +168,11 @@ export function BrevoPreparation({
               {formatNumber(database.unverified)} unverified, {formatNumber(database.ineligible)} suppressed/ineligible. Eligibility can&rsquo;t be changed here.
             </span>
           </Row>
-          <Row label="Brevo connection status">
-            {live ? "Unsent drafts only, through NRR 03 · sending not set up" : "Not connected · awaiting Brevo setup"}
+          <Row label="Brevo on this server">
+            {live ? bulkLine(brevoRoutes) : "Demo mode · no Brevo connection"}
             <span className="block text-xs text-muted">{live
-              ? "The dashboard never calls Brevo directly or sends email. Sending needs a configured domain, approval and webhook authentication first."
-              : "The sending domain isn\u2019t configured. No Brevo API calls are made."}</span>
+              ? `Bulk campaign: NRR 03 creates an unsent draft; sending happens only after owner approval (Live campaign, below). Individually personalised emails are a separate route, ${brevoRoutes?.individual ? "switched on" : "switched off"} on this server. This reflects the server's settings, not a live check.`
+              : "Nothing is sent and no Brevo calls are made in demo mode."}</span>
           </Row>
         </dl>
         <details className="rounded-xl border border-line bg-canvas/50">
@@ -315,4 +317,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <dd className="mt-0.5 text-ink [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
+}
+
+/** One line for the bulk Brevo route, from this server's settings (never a live check). */
+function bulkLine(r: BrevoRoutes | undefined): string {
+  if (!r || !r.apiKey) return "Brevo isn\u2019t set up on this server · bulk drafts can\u2019t be checked or sent";
+  if (!r.bulkSending) return "Set up · bulk sending switched off on this server (drafts and checks only)";
+  return "Set up · bulk sending available after owner approval";
 }

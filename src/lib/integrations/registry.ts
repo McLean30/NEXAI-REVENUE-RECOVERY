@@ -2,12 +2,13 @@
  * Integration statuses shown in the dashboard. DESCRIPTIVE ONLY: nothing here
  * calls Make.com or Brevo, and no status is checked in real time.
  *
- * A status records verified test EVIDENCE, kept separate from:
- *  - live dashboard operation (the app runs on real saved data);
- *  - integration test mode (every NRR call is sent with test_mode: true);
- *  - real-time connectivity (not monitored: a scenario switched off in Make.com
- *    still shows its last test result here);
- *  - features not built yet (e.g. automatic capture of email replies).
+ * Three different things are kept apart:
+ *  - the HISTORICAL test result recorded here (a dated run from the live
+ *    dashboard; it doesn't say the scenario is on today);
+ *  - whether this server is SET UP for the scenario (its setting is present),
+ *    read from the environment by the page, without contacting anything;
+ *  - a RECENT connection check, which lives in the Integration Control Centre
+ *    (Settings → Integrations), never here.
  * Update a status only after a real run proves it, and record what was proven.
  */
 
@@ -32,6 +33,8 @@ export interface PlannedIntegration {
   verifiedOn?: string;
   /** Exactly what the test proved, and its limits. */
   evidence?: string;
+  /** Server setting that must be present for this scenario to be usable here (never its value). */
+  setting?: string;
   notes?: string;
 }
 
@@ -45,6 +48,7 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     status: "live_tested",
     verifiedOn: "2026-12-02",
     evidence: "Analysed a client database from the live dashboard (aggregate counts only, test mode) and saved the result.",
+    setting: "MAKE_NRR01_WEBHOOK_URL",
   },
   {
     id: "nrr-02",
@@ -54,17 +58,19 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     milestone: 4,
     status: "live_tested",
     verifiedOn: "2026-12-02",
-    evidence: "Created and saved a campaign draft from the live dashboard (test mode). Drafts are never approved for sending.",
+    evidence: "Created and saved a campaign draft from the live dashboard (test mode). Drafts still need review and owner approval before any sending.",
+    setting: "MAKE_NRR02_WEBHOOK_URL",
   },
   {
     id: "nrr-03",
     name: "NRR 03 – Brevo Campaign Manager",
     provider: "Make.com",
-    purpose: "Checks campaigns in test mode and creates unsent, recipient-free Brevo drafts.",
+    purpose: "Creates the unsent Brevo draft for a bulk campaign. NRR 03 itself never sends or schedules.",
     milestone: 4,
     status: "live_tested",
     verifiedOn: "2026-12-02",
-    evidence: "Returned the expected safety block, then created one unsent Brevo draft with no recipients. It cannot send or schedule.",
+    evidence: "Test run: returned the expected safety block, then created one unsent Brevo draft with no recipients.",
+    setting: "MAKE_NRR03_WEBHOOK_URL",
   },
   {
     id: "nrr-04",
@@ -74,7 +80,8 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     milestone: 6,
     status: "live_tested",
     verifiedOn: "2026-12-02",
-    evidence: "Analysed a reply pasted into the live dashboard. Automatic capture of email replies isn't built yet; it never replies to customers.",
+    evidence: "Test run: classified a reply pasted into the live dashboard. It also classifies captured replies when reply capture (NRR 06) is on. It never replies to customers.",
+    setting: "MAKE_NRR04_WEBHOOK_URL",
   },
   {
     id: "nrr-05",
@@ -82,8 +89,10 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     provider: "Make.com",
     purpose: "Puts a reviewed segment campaign's verified eligible recipients into that campaign's own Brevo list. Never sends or schedules.",
     milestone: "Phase 6",
-    status: "not_connected",
-    notes: "The dashboard side is built. The Make.com scenario is still to be created; until then the CSV export is the fallback.",
+    status: "live_tested",
+    verifiedOn: "2026-12-06",
+    evidence: "Test run: put the reviewed recipients of 3 campaigns into their own Brevo lists from the live dashboard. Without it, the CSV export is the fallback.",
+    setting: "MAKE_NRR05_WEBHOOK_URL",
   },
   {
     id: "nrr-06",
@@ -91,8 +100,10 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     provider: "Make.com",
     purpose: "Receives the copy of each campaign reply forwarded from a client's registered mailbox and stores it in NRR; NRR 04 then classifies it.",
     milestone: "Reply tracking",
-    status: "not_connected",
-    notes: "The dashboard side is built (signed /api/inbound endpoints, mailbox routing). The Make.com scenario is still to be created, and capture needs owner activation.",
+    status: "live_tested",
+    verifiedOn: "2026-12-10",
+    evidence: "Test run: 3 forwarded replies were captured into the live dashboard. Capture only works while it is switched on for the server.",
+    setting: "NRR_INBOUND_REPLIES_ENABLED",
   },
   {
     id: "nrr-07",
@@ -101,15 +112,16 @@ export const MAKE_SCENARIOS: PlannedIntegration[] = [
     purpose: "Optional: after a client is deleted, removes the Brevo lists and unsent drafts NRR created for it. Never deletes contacts.",
     milestone: "Client deletion",
     status: "not_connected",
-    notes: "Not built in Make.com. Until it is, deleted clients' Brevo items are listed for manual removal.",
+    evidence: "No test recorded. Until it is set up, deleted clients' Brevo items are listed for manual removal.",
+    setting: "MAKE_BREVO_CLEANUP_WEBHOOK_URL",
   },
 ];
 
 export const PLATFORM_INTEGRATIONS: PlannedIntegration[] = [
   { id: "supabase", name: "Supabase database & auth", provider: "Supabase", purpose: "Database, owner sign-in and Row Level Security.", milestone: "2A", status: "live" },
-  { id: "brevo", name: "Brevo", provider: "Brevo", purpose: "Unsent campaign drafts (through NRR 03). The dashboard never calls Brevo directly or sends email.", milestone: 4, status: "not_connected" },
+  { id: "brevo", name: "Brevo", provider: "Brevo", purpose: "Bulk campaigns: unsent drafts through NRR 03, then an owner-approved send from the dashboard. Individually personalised emails: sent one by one through Brevo. Each route is off unless switched on for the server.", milestone: 4, status: "not_connected" },
   { id: "openai", name: "OpenAI", provider: "OpenAI", purpose: "Used inside the Make.com scenarios; not called by the dashboard.", milestone: 3, status: "not_connected" },
-  { id: "inbox", name: "Reply inbox", provider: "Email inbox", purpose: "Automatic capture of campaign replies for NRR 04. Prepared but not activated: no mailbox is connected, and activation needs owner approval.", milestone: 5, status: "not_built" },
+  { id: "inbox", name: "Reply inbox", provider: "Email inbox", purpose: "Automatic capture of campaign replies (NRR 06), then classification (NRR 04). Works only while capture is switched on for the server.", milestone: 5, status: "not_connected" },
 ];
 
 /** "2 Dec 2026" for a YYYY-MM-DD verification date. */
