@@ -47,7 +47,7 @@ export function AtlasEnvironment({ title, description, children }: { title: stri
 
         <section ref={stageRef} className={styles.stage} data-compact={compact ? "1" : "0"} aria-label="Atlas intelligence core">
           <AtlasCore state={state} compact={compact} onShown={sound.onShown} />
-          <AtlasSoundToggle status={sound.status} onToggle={() => void sound.toggle()} />
+          <AtlasSoundToggle status={sound.status} onToggle={sound.toggle} volume={sound.volume} onVolume={sound.setVolume} />
           <div className={styles.wordmark} aria-hidden>
             <span className={styles.wordmarkText}>ATLAS</span>
             <span className={styles.wordmarkSub}>Revenue intelligence</span>
