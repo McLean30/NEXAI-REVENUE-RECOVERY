@@ -1,5 +1,7 @@
 # NRR: dashboard ↔ Make.com alignment
 
+> **Updated by `docs/pilot-corrections.md` (pre-pilot build):** NRR 13 late confirmation and `duplicate_request` = uncertain, NRR 07 50-message batches and campaign personalisation fields, NRR 12 flat outputs, individually personalised campaign emails, migration 8 (`20261225120000_nrr_pilot_corrections`).
+
 Updated 22 December 2026, branch `claude/nrr-multichannel-foundations`.
 
 ## How to read this document
