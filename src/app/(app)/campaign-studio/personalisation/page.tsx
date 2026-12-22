@@ -91,7 +91,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/campaign-studi
       </Card>
 
       <Card className="mt-6">
-        <CardHeader title="Excluded customers" description="Held for human review because a required fact is missing or unusable. Fix the record (or choose a different requirement) to include them." />
+        <CardHeader title="Excluded customers" description="Not sent: either they can't receive marketing (opted out or not eligible), or a required fact is missing or unusable. Opt-outs stay excluded; for missing facts, fix the record or choose a different requirement." />
         <CardBody>
           {Object.keys(p.missingCounts).length > 0 && (
             <ul className="mb-4 flex flex-wrap gap-2">{Object.entries(p.missingCounts).map(([k, n]) => <li key={k}><Badge tone="amber">{MISSING_LABELS[k] ?? k}: {n}</Badge></li>)}</ul>
