@@ -229,6 +229,22 @@ begin
   set local session_replication_role = origin;
   perform pg_temp.ck('finished run: token no longer works', pg_temp.raises(format('select public.nrr_atlas_tool_facts(%L, %L, %L)', tools, arun, tok), 'expired'));
 
+  -- Emergency stop coverage: bulk Brevo campaigns, live SMS batches, scheduled jobs.
+  perform pg_temp.as_su();
+  update public.nrr_integration_controls set paused = true, reason = 'test' where key = 'campaign_email';
+  perform pg_temp.as_user(u_owner);
+  perform pg_temp.ck('campaign email stop blocks bulk Brevo sends', pg_temp.raises(format('select public.nrr_begin_campaign_send(%L, ''x'')', camp), 'emergency stop'));
+  perform pg_temp.as_su();
+  update public.nrr_integration_controls set paused = false, reason = null where key = 'campaign_email';
+  update public.nrr_integration_controls set paused = true, reason = 'test' where key = 'all';
+  perform pg_temp.as_user(u_owner);
+  perform pg_temp.ck('"All" stop blocks live SMS batches', pg_temp.raises(format('select public.nrr_sms_prepare_batch(%L, gen_random_uuid(), ''f'', ''{}''::jsonb, 10, 100, ''dev'', false)', msg), 'emergency stop'));
+  perform pg_temp.ck('"All" stop also blocks bulk Brevo sends', pg_temp.raises(format('select public.nrr_begin_campaign_send(%L, ''x'')', camp), 'emergency stop'));
+  perform pg_temp.as_su();
+  perform pg_temp.ck('"All" stop skips scheduled jobs', nrr_private.run_due_jobs(now()) ->> 'skipped' = 'paused');
+  update public.nrr_integration_controls set paused = false, reason = null where key = 'all';
+  perform pg_temp.ck('scheduled jobs run again once resumed', not (nrr_private.run_due_jobs(now()) ? 'skipped'));
+
   select count(*) filter (where t.ok), count(*) filter (where not t.ok), coalesce(string_agg(' FAIL[' || t.name || coalesce(' ' || t.detail, '') || ']', '') filter (where not t.ok), '')
     into passed, failed, report from t_results t;
   raise exception 'NRR_RLS_REPORT passed=% failed=% %', passed, failed, report;

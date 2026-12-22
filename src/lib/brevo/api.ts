@@ -90,7 +90,12 @@ export interface BrevoCampaign {
   id: string; name: string; subject: string; status: BrevoCampaignStatus;
   senderEmail: string | null; senderName: string | null; replyTo: string | null;
   listIds: number[]; exclusionListIds: number[]; sentDate: string | null; scheduledAt: string | null; stats: BrevoStats | null;
+  /** Does the draft's HTML carry Brevo's unsubscribe tag? null = Brevo returned no HTML to check. */
+  hasUnsubscribeTag?: boolean | null;
 }
+
+/** Brevo's campaign unsubscribe placeholders (new and legacy template syntax). */
+export const BREVO_UNSUBSCRIBE_TAG = /\{\{\s*unsubscribe\s*\}\}|\[UNSUBSCRIBE\]/i;
 
 export function parseBrevoCampaign(j: unknown): BrevoCampaign | null {
   const o = obj(j);
@@ -107,6 +112,7 @@ export function parseBrevoCampaign(j: unknown): BrevoCampaign | null {
     id: String(id), name: str(o.name) ?? "", subject: str(o.subject) ?? "", status: status as BrevoCampaignStatus,
     senderEmail: str(sender?.email)?.trim().toLowerCase() ?? null, senderName: str(sender?.name), replyTo: str(o.replyTo)?.trim().toLowerCase() ?? null,
     listIds: ids(rec?.lists), exclusionListIds: ids(rec?.exclusionLists), sentDate: str(o.sentDate), scheduledAt: str(o.scheduledAt),
+    hasUnsubscribeTag: typeof o.htmlContent === "string" ? BREVO_UNSUBSCRIBE_TAG.test(o.htmlContent) : null,
     stats: g ? { sent: n("sent"), delivered: n("delivered"), uniqueViews: n("uniqueViews"), uniqueClicks: n("uniqueClicks"), hardBounces: n("hardBounces"),
       softBounces: n("softBounces"), unsubscriptions: n("unsubscriptions"), complaints: n("complaints") } : null,
   };

@@ -465,3 +465,150 @@ begin
 end;
 $$;
 
+-- -----------------------------------------------------------------------------
+-- 6. Emergency stop coverage (pre-pilot correction): the Integration Control
+--    Centre's stops now also block bulk Brevo campaign sends (campaign_email),
+--    live SMS campaign batches (sms_campaigns) and scheduled jobs. "All" covers
+--    each of them. The old definitions are saved and restored by the rollback.
+-- -----------------------------------------------------------------------------
+insert into nrr_private.replaced_functions (migration, signature, definition)
+select '20261225120000', p.oid::regprocedure::text, pg_get_functiondef(p.oid)
+from pg_proc p where p.oid in ('public.nrr_begin_campaign_send(uuid, text)'::regprocedure,
+  'public.nrr_sms_prepare_batch(uuid, uuid, text, jsonb, integer, integer, text, boolean, uuid)'::regprocedure,
+  'nrr_private.run_due_jobs(timestamptz)'::regprocedure)
+on conflict (migration, signature) do nothing;
+create or replace function public.nrr_begin_campaign_send(p_campaign_id uuid, p_approval_fingerprint text)
+returns jsonb language plpgsql volatile security definer set search_path = '' set jit = off as $$
+declare c public.nrr_campaigns; v_n int; v_sha text; v_blocked int;
+begin
+  perform nrr_private.require_admin();
+  -- (Pre-pilot correction) The emergency stop covers bulk Brevo campaigns too.
+  if nrr_private.integration_paused('campaign_email') then raise exception 'Campaign email is paused (emergency stop)' using errcode = 'P0001', detail = 'paused'; end if;
+  select * into c from public.nrr_campaigns where id = p_campaign_id for update;
+  if c.id is null or c.status <> 'draft' then raise exception 'Campaign not found or not a draft' using errcode = 'P0002'; end if;
+  if c.send_status in ('sending', 'sent', 'uncertain') then raise exception 'This campaign has already been sent or is being sent' using errcode = 'P0001', detail = 'duplicate'; end if;
+  if not c.live_draft or c.brevo_campaign_status <> 'draft' or c.brevo_verified_at is null then
+    raise exception 'The live Brevo draft isn''t ready' using errcode = 'P0001', detail = 'not_ready';
+  end if;
+  if c.approved_at is null or c.approval_fingerprint is distinct from p_approval_fingerprint then
+    raise exception 'The campaign hasn''t been approved as it is now' using errcode = 'P0001', detail = 'not_approved';
+  end if;
+  -- One check-and-reserve at a time per client, shared with SMS: limits can't be exceeded by a race.
+  perform nrr_private.cap_lock(c.client_id);
+  select count(*) into v_blocked from nrr_private.campaign_protection_blocks(c.id);
+  create temporary table if not exists nrr_send_recipients (contact_id uuid primary key, email text) on commit drop;
+  truncate pg_temp.nrr_send_recipients;
+  insert into pg_temp.nrr_send_recipients select * from nrr_private.campaign_final_recipients(c.id);
+  select count(*), encode(sha256(convert_to(coalesce(string_agg(email, E'\n' order by email), ''), 'UTF8')), 'hex') into v_n, v_sha from pg_temp.nrr_send_recipients;
+  -- The exact recipients must be the approved snapshot: never shrink or grow silently.
+  if v_n is distinct from c.recipient_count or v_sha is distinct from c.audience_sha256 then
+    update public.nrr_campaigns set approved_at = null, approved_by = null, approval_fingerprint = null where id = c.id;
+    perform nrr_private.audit(c.client_id, 'campaign', c.id::text, 'campaign_send_blocked',
+      format('Send of "%s" blocked: %s recipients pass every check now, %s were approved (%s blocked by contact protections). Sync the audience and approve again.', c.name, v_n, c.recipient_count, v_blocked));
+    return jsonb_build_object('status', 'blocked', 'reason', 'audience_changed', 'eligible_now', v_n, 'approved', c.recipient_count, 'blocked_by_protections', v_blocked);
+  end if;
+  update public.nrr_campaigns set send_status = 'sending', send_requested_at = now(), send_requested_by = auth.uid(), brevo_error = null where id = c.id;
+  insert into public.nrr_contact_touches (client_id, contact_id, channel, source_kind, source_id, status)
+  select c.client_id, r.contact_id, 'email', 'email_campaign', c.id, 'reserved' from pg_temp.nrr_send_recipients r
+  on conflict (source_kind, source_id, contact_id) do update set status = 'reserved', touched_at = now(), updated_at = now();
+  perform nrr_private.audit(c.client_id, 'campaign', c.id::text, 'campaign_send_started',
+    format('Send of "%s" (Brevo %s) to %s recipients requested; contact limits reserved.', c.name, c.brevo_campaign_id, c.recipient_count));
+  return jsonb_build_object('status', 'sending', 'brevo_campaign_id', c.brevo_campaign_id, 'recipients', v_n);
+end;
+$$;
+
+create or replace function public.nrr_sms_prepare_batch(p_sms_campaign_id uuid, p_request_id uuid, p_fingerprint text, p_bodies jsonb,
+  p_batch_size int, p_daily_limit int, p_device_ref text, p_simulation boolean, p_schedule_id uuid default null)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  c public.nrr_sms_campaigns; s public.nrr_sms_settings; b public.nrr_sms_batches; dev public.nrr_sms_devices; ctl public.nrr_sms_controls;
+  v_client_room int; v_device_room int; v_size int; v_no int; v_count int;
+begin
+  select * into b from public.nrr_sms_batches where request_id = p_request_id;
+  if b.id is not null then
+    if b.sms_campaign_id <> p_sms_campaign_id then raise exception 'Request id already used' using errcode = 'P0001'; end if;
+    return jsonb_build_object('batch_id', b.id, 'repeat', true, 'status', b.status, 'messages',
+      (select coalesce(jsonb_agg(jsonb_build_object('customer_id', m.contact_id, 'phone_number', m.phone_e164, 'message', m.body) order by m.created_at), '[]')
+       from public.nrr_sms_messages m where m.batch_id = b.id));
+  end if;
+  select * into ctl from public.nrr_sms_controls where id = 1;
+  if ctl.emergency_shutdown then raise exception 'SMS emergency shutdown is on: %', ctl.shutdown_reason using errcode = 'P0001'; end if;
+  if not p_simulation and ctl.sending_paused then raise exception 'SMS sending is paused: %', ctl.paused_reason using errcode = 'P0001'; end if;
+  -- (Pre-pilot correction) The Integration Control Centre's emergency stop (SMS campaigns, or All) blocks live batches.
+  if not p_simulation and nrr_private.integration_paused('sms_campaigns') then raise exception 'SMS campaigns are paused (emergency stop)' using errcode = 'P0001'; end if;
+
+  -- Lock order: device, then client settings, then campaign.
+  select * into dev from public.nrr_sms_devices where device_ref = p_device_ref;
+  if not p_simulation then
+    if dev.id is null or not dev.authorised or dev.paused then raise exception 'The SMS device is not authorised or is paused' using errcode = 'P0001'; end if;
+    perform 1 from public.nrr_sms_devices where id = dev.id for update;
+    if not nrr_private.sms_device_available(dev.id) then
+      raise exception 'No fresh availability check from the SMS phone (online, sending available, within 10 minutes). Run an availability check first.' using errcode = 'P0001';
+    end if;
+  end if;
+  select * into c from public.nrr_sms_campaigns where id = p_sms_campaign_id;
+  if c.id is null then raise exception 'SMS campaign not found' using errcode = 'P0002'; end if;
+  if not nrr_private.can_manage_client(c.client_id) then raise exception 'Not permitted for this client' using errcode = '42501'; end if;
+  insert into public.nrr_sms_settings (client_id) values (c.client_id) on conflict (client_id) do nothing;
+  select * into s from public.nrr_sms_settings where client_id = c.client_id for update;
+  select * into c from public.nrr_sms_campaigns where id = p_sms_campaign_id for update;
+  if c.approved_fingerprint is null or c.approved_fingerprint <> p_fingerprint then
+    raise exception 'The campaign is not approved in its current form' using errcode = 'P0001';
+  end if;
+  if c.state not in ('approval', 'preparing', 'queued', 'sending') then raise exception 'The campaign is %', c.state using errcode = 'P0001'; end if;
+  if exists (select 1 from public.nrr_sms_batches x where x.sms_campaign_id = c.id and x.status in ('uncertain', 'prepared', 'submitted')) then
+    raise exception 'An earlier batch has not been resolved. Reconcile it before preparing another.' using errcode = 'P0001';
+  end if;
+  if not p_simulation then
+    if not s.sms_enabled then raise exception 'SMS is not enabled for this client' using errcode = 'P0001'; end if;
+    if nrr_private.in_quiet_hours(s.quiet_start_hour, s.quiet_end_hour) then
+      raise exception 'No texts are sent between %:00 and %:00 (UK time)', s.quiet_start_hour, s.quiet_end_hour using errcode = 'P0001';
+    end if;
+  end if;
+  v_client_room := case when p_simulation then 100 else least(s.daily_limit, p_daily_limit) - nrr_private.sms_used_today_client(c.client_id) end;
+  v_device_room := case when p_simulation then 100 else dev.daily_limit - nrr_private.sms_used_today_device(dev.id) end;
+  if v_client_room <= 0 then raise exception 'The daily SMS limit for this client has been reached' using errcode = 'P0001'; end if;
+  if v_device_room <= 0 then raise exception 'The daily SMS limit for this phone has been reached' using errcode = 'P0001'; end if;
+  v_size := least(p_batch_size, c.batch_size, s.batch_size, v_client_room, v_device_room, 100);
+  select coalesce(max(batch_no), 0) + 1 into v_no from public.nrr_sms_batches where sms_campaign_id = c.id;
+
+  insert into public.nrr_sms_batches (client_id, sms_campaign_id, request_id, batch_no, device_id, simulation, recipient_count, prepared_by, schedule_id)
+  values (c.client_id, c.id, p_request_id, v_no, dev.id, p_simulation, v_size, auth.uid(), p_schedule_id) returning * into b;
+
+  insert into public.nrr_sms_messages (client_id, sms_campaign_id, batch_id, contact_id, phone_e164, body)
+  select c.client_id, c.id, b.id, a.contact_id, a.phone_e164, p_bodies ->> a.contact_id::text
+  from public.nrr_sms_audience(c.id) a
+  where a.reason = 'eligible' and (p_bodies ? a.contact_id::text)
+    and not exists (select 1 from public.nrr_sms_messages m where m.sms_campaign_id = c.id and (m.contact_id = a.contact_id or m.phone_e164 = a.phone_e164))
+    and (not c.test_mode or a.phone_e164 = any(c.test_numbers))
+  order by a.contact_id
+  limit v_size;
+  get diagnostics v_count = row_count;
+  if v_count = 0 then
+    delete from public.nrr_sms_batches where id = b.id;
+    update public.nrr_sms_campaigns set state = 'completed' where id = c.id and state in ('queued', 'sending');
+    return jsonb_build_object('batch_id', null, 'done', true);
+  end if;
+  update public.nrr_sms_batches set recipient_count = v_count where id = b.id;
+  update public.nrr_sms_campaigns set state = 'queued' where id = c.id and state in ('approval', 'preparing');
+  return jsonb_build_object('batch_id', b.id, 'batch_no', v_no, 'repeat', false, 'status', 'prepared', 'messages',
+    (select jsonb_agg(jsonb_build_object('customer_id', m.contact_id, 'phone_number', m.phone_e164, 'message', m.body) order by m.created_at)
+     from public.nrr_sms_messages m where m.batch_id = b.id));
+end;
+$$;
+
+create or replace function nrr_private.run_due_jobs(p_now timestamptz default now()) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare s public.nrr_job_schedules; out jsonb := '[]';
+begin
+  -- (Pre-pilot correction) The emergency stop for scheduled jobs (or All) skips every scheduled run.
+  if nrr_private.integration_paused('scheduled_jobs') then return jsonb_build_object('at', p_now, 'runs', '[]'::jsonb, 'skipped', 'paused'); end if;
+  for s in select * from public.nrr_job_schedules order by job loop
+    if nrr_private.job_is_due(s, p_now) then
+      out := out || jsonb_build_array(nrr_private.run_job(s.job, 'schedule', p_now));
+    end if;
+  end loop;
+  return jsonb_build_object('at', p_now, 'runs', out);
+end;
+$$;
+

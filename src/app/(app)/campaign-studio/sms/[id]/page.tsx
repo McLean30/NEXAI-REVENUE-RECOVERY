@@ -10,6 +10,9 @@ import { IS_DEMO_MODE } from "@/lib/config";
 import { getSmsCampaign, smsSwitches } from "@/lib/data/sms";
 import { SmsNotReady } from "@/components/sms/not-ready";
 
+/** NRR 07 (SMS) can take up to 55 s to answer now that it looks up each Textbee message id. */
+export const maxDuration = 90;
+
 export const metadata: Metadata = { title: "SMS campaign" };
 
 export default function SmsCampaignPage({ params }: PageProps<"/campaign-studio/sms/[id]">) {

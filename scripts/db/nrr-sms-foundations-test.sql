@@ -117,7 +117,9 @@ begin
   if ok then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[unresolved blocks]'; end if;
 
   -- 7. Accepted (not delivered) → next batch excludes recipients already messaged.
-  perform public.nrr_sms_record_submission(bid, 'accepted', null, 1);
+  -- (Each accepted text carries its own Textbee message id: NRR 07's per-recipient lookup.)
+  perform public.nrr_sms_record_submission(bid, 'accepted', null, 1, (select jsonb_agg(jsonb_build_object('customer_id', m.contact_id, 'phone_number', m.phone_e164,
+    'status', 'accepted', 'provider_message_id', 'tb-' || m.id)) from public.nrr_sms_messages m where m.batch_id = bid));
   select count(*) into n from public.nrr_sms_messages where batch_id = bid and status = 'accepted';
   if n = 1 then passed := passed + 1; else failed := failed + 1; report := report || ' FAIL[accepted not delivered]'; end if;
   j := public.nrr_sms_prepare_batch(sc, req2, fp2, jsonb_build_object(k_ok::text, 'again STOP', k_ok2::text, 'Hi Ok Two STOP'), 5, 100, 'textbee-test-01', false);

@@ -15,6 +15,9 @@ import { getLiveState, getThread, listConversations, type ThreadMessage } from "
 import { ReconcilePanel } from "@/components/conversations/reconcile-panel";
 import { cn } from "@/lib/utils";
 
+/** NRR 07 (SMS) can take up to 55 s to answer now that it looks up each Textbee message id. */
+export const maxDuration = 90;
+
 export const metadata: Metadata = { title: "Conversation" };
 
 export default function ConversationPage({ params }: PageProps<"/replies-leads/conversations/[id]">) {

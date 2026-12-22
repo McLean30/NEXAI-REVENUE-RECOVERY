@@ -35,6 +35,9 @@ export class SimulationProvider implements SmsProvider {
   }
 }
 
+/** How long NRR waits for NRR 07 (pages calling it allow 90 s: export const maxDuration = 90). */
+export const NRR07_TIMEOUT_MS = 55_000;
+
 export class MakeTextbeeProvider implements SmsProvider {
   readonly name = "make_textbee" as const;
   constructor(private readonly url: URL, private readonly env: Record<string, string | undefined>, private readonly fetchImpl?: typeof fetch) {}
@@ -45,7 +48,8 @@ export class MakeTextbeeProvider implements SmsProvider {
       url: this.url,
       env: this.env,
       fetchImpl: this.fetchImpl,
-      timeoutMs: 30_000,
+      // NRR 07 now looks up each Textbee message id before answering; a late answer is recorded as uncertain (never resent).
+      timeoutMs: NRR07_TIMEOUT_MS,
       parse: (text) => {
         parsed = parseNrr07Response(text, { requestId: request.request_id, simulation: request.simulation });
         return { ok: true, value: parsed };

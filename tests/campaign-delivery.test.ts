@@ -129,7 +129,7 @@ function fakeServices(opts: { listEmails?: string[]; make?: unknown; makeStatus?
     calls.push({ url, method: init?.method ?? "GET", body });
     if (url.startsWith(MAKE_URL)) {
       const make = opts.make ?? { ok: true, campaign_id: 5, campaign_status: "draft", brevo_list_id: body.brevo_list_id, test_mode: false, sent: false, scheduled: false };
-      brevoCampaign = { id: 5, name: body.campaign_name, subject: body.subject_line, status: "draft", sender: { name: "Example Plumbing", email: body.sender_email },
+      brevoCampaign = { id: 5, name: body.campaign_name, subject: body.subject_line, status: "draft", htmlContent: '<p>Hi</p><a href="{{ unsubscribe }}">Unsubscribe</a>', sender: { name: "Example Plumbing", email: body.sender_email },
         replyTo: body.reply_to, recipients: { lists: [body.brevo_list_id], exclusionLists: [] }, ...opts.campaignOverride };
       return new Response(JSON.stringify(make), { status: opts.makeStatus ?? 200 });
     }
@@ -195,8 +195,12 @@ describe("reply routing, fingerprints and contracts", () => {
     expect(classifyLiveDraftBody("", { brevoListId: 41 })).toMatchObject({ ok: false });
   });
   it("compares Brevo's draft with what was reviewed", () => {
-    const b = parseBrevoCampaign({ id: 5, name: "n", subject: "S", status: "draft", sender: { email: "hello@x.test" }, replyTo: REPLY_TO, recipients: { lists: [41] } })!;
+    const b = parseBrevoCampaign({ id: 5, name: "n", subject: "S", status: "draft", htmlContent: '<a href="{{unsubscribe}}">Unsubscribe</a>', sender: { email: "hello@x.test" }, replyTo: REPLY_TO, recipients: { lists: [41] } })!;
     expect(brevoDraftProblems(b, { listId: 41, senderEmail: "hello@x.test", replyTo: REPLY_TO, subject: "S" })).toEqual([]);
+    const noLink = parseBrevoCampaign({ id: 5, name: "n", subject: "S", status: "draft", htmlContent: "<p>No link</p>", sender: { email: "hello@x.test" }, replyTo: REPLY_TO, recipients: { lists: [41] } })!;
+    expect(brevoDraftProblems(noLink, { listId: 41, senderEmail: "hello@x.test", replyTo: REPLY_TO, subject: "S" })).toEqual([expect.stringMatching(/no unsubscribe link/)]);
+    const noHtml = parseBrevoCampaign({ id: 5, name: "n", subject: "S", status: "draft", sender: { email: "hello@x.test" }, replyTo: REPLY_TO, recipients: { lists: [41] } })!;
+    expect(brevoDraftProblems(noHtml, { listId: 41, senderEmail: "hello@x.test", replyTo: REPLY_TO, subject: "S" })).toEqual([expect.stringMatching(/couldn't be confirmed/)]);
     expect(brevoDraftProblems({ ...b, listIds: [41, 9] }, { listId: 41, senderEmail: "hello@x.test", replyTo: REPLY_TO, subject: "S" })[0]).toMatch(/not only list 41/);
     expect(brevoDraftProblems({ ...b, status: "sent" }, { listId: 41, senderEmail: "hello@x.test", replyTo: REPLY_TO, subject: "S" })[0]).toMatch(/not draft/);
   });

@@ -22,7 +22,6 @@ const pick = (a) => a[Math.floor(rnd() * a.length)];
 const FIRST = ["Ava", "Ben", "Chloe", "Dev", "Ella", "Finn", "Grace", "Harry", "Isla", "Jack", "Katie", "Leo", "Maya", "Noah", "Olivia", "Priya", "Quinn", "Ruby", "Sam", "Tom", "Uma", "Vik", "Will", "Zara"];
 const LAST = ["Ahmed", "Brown", "Clarke", "Davies", "Evans", "Fraser", "Green", "Hughes", "Iqbal", "Jones", "Khan", "Lewis", "Morgan", "Nolan", "O'Brien", "Patel", "Quigley", "Roberts", "Smith", "Taylor", "Walsh", "Young"];
 const SERVICES = ["Boiler service", "Boiler installation", "Bathroom repair", "Power flush", "Radiator repair", "Emergency call-out"];
-const CATEGORY = { "Boiler service": "Servicing", "Boiler installation": "Installation", "Bathroom repair": "Repairs", "Power flush": "Servicing", "Radiator repair": "Repairs", "Emergency call-out": "Emergency" };
 const pad = (n) => String(n).padStart(2, "0");
 const ukDate = (d) => `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
 const isoDate = (d) => d.toISOString().slice(0, 10);

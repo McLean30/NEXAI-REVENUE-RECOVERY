@@ -72,6 +72,9 @@ export function brevoDraftProblems(b: BrevoCampaign, expected: { listId: number;
   if (b.senderEmail !== expected.senderEmail.toLowerCase()) p.push("Brevo sender differs from the client's registered sender");
   if (b.replyTo !== expected.replyTo.toLowerCase()) p.push("Brevo Reply-To differs from the campaign's tagged reply address");
   if (b.subject.trim() !== expected.subject.trim()) p.push("Brevo subject differs from the approved subject");
+  // Promotional email must carry a working unsubscribe link (Brevo's {{ unsubscribe }} tag, added by NRR 03).
+  if (b.hasUnsubscribeTag === false) p.push("The Brevo draft has no unsubscribe link ({{ unsubscribe }}); NRR 03 must add one");
+  else if (b.hasUnsubscribeTag === null) p.push("Brevo returned no email HTML, so the unsubscribe link couldn't be confirmed");
   return p;
 }
 
