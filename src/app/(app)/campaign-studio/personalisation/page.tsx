@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -30,6 +31,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/campaign-studi
   const id = typeof sp.id === "string" && /^[0-9a-f-]{36}$/i.test(sp.id) ? sp.id : null;
   const staff = await requireStaff();
   if (!kind || !id) return (<><PageHeader title="Personalised message preview" /><p className="text-sm text-muted">Open this page from a campaign or follow-up.</p></>);
+  await connection(); // the rendered dates ("last March") depend on today
   const p = await getPersonalisationPreview(kind, id, new Date());
   if (p === "not_ready") return (<><PageHeader title="Personalised message preview" /><RiNotReady what="Personalisation" /></>);
   if (!p) return (<><PageHeader title="Personalised message preview" /><p className="text-sm text-muted">Not found.</p></>);

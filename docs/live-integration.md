@@ -1,5 +1,7 @@
 # NRR live integration: the definitive reference
 
+> **22 December 2026: see `docs/make-dashboard-alignment.md`** for the per-scenario alignment with the Make scenarios as they now exist (NRR 13 = 9340458, NRR 14 = 9340655, NRR 11B = 9340728), mandatory personalisation (migration `20261224120000`) and the exact Make changes. Where the two documents differ, the alignment document wins.
+
 **Status (21 December 2026).** The integration layer is built and tested locally with fictional data. Nothing live is switched on.
 - Migration `20261223120000_nrr_live_integration` and the five Build 3 migrations before it are **not applied** to the shared database.
 - Make is unchanged. No scheduler entry exists. No real email, text, push or handover has been sent.
@@ -21,7 +23,10 @@ All decisions are made by the NRR database: eligibility, permission, limits, dup
 | `NRR_INTERNAL_API_SECRET` | server | Bearer for `/api/internal/*`. | unset = the endpoints return 404 |
 | `MAKE_API_ZONE`, `MAKE_API_TOKEN` | server | Make scenario-run API. Scopes: `scenarios:run`, `scenarios:read`. | unset |
 | `NRR_M365_REPLIES_ENABLED` | server | Real one-to-one email replies through NRR 13. | off |
-| `NRR13_SCENARIO_ID` | server | "NRR 13 — Microsoft 365 Customer Reply". **Not created yet.** | unset |
+| `NRR13_SCENARIO_ID` | server | "NRR 13 — Microsoft 365 Customer Reply" (exists in Make, inactive). | `9340458` |
+| `NRR_M365_REPLY_TO` | server | Optional Reply-To for customer replies. | mailbox |
+| `NRR14_DRAFTS_ENABLED`, `NRR14_SCENARIO_ID` | server | Personalised drafts through NRR 14 (default: deterministic, no Make credits). | off, `9340655` |
+| `NRR11B_REVIEW_ENABLED`, `NRR11B_SCENARIO_ID` | server | Advisory follow-up drafts from NRR 11B (never dispatch). | off, `9340728` |
 | `NRR_M365_MAILBOX` | server | The existing Nexai Microsoft 365 mailbox that sends replies and handovers. | unset |
 | `NRR_SMS_ENABLED`, `NRR_SMS_MAKE_ENABLED`, `NRR_SMS_SEND_ENABLED` | server | Existing SMS switches; all three are needed for any live text. | off |
 | `NRR_MAKE_SMS_SEND_WEBHOOK_URL` | server | NRR 07 webhook (`https://*.make.com`). | unset |

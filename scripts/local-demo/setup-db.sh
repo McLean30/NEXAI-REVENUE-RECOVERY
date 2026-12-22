@@ -25,4 +25,6 @@ psql -q -v ON_ERROR_STOP=1 -d $DB -v owner_id="$OWNER_ID" -v owner_email="$OWNER
 psql -q -v ON_ERROR_STOP=1 -d $DB -c "select set_config('demo.owner', '$OWNER_ID', false)" -f scripts/local-demo/seed-customer-intelligence.sql >/dev/null
 # Conversations, replies and follow-ups (Build 3).
 psql -q -v ON_ERROR_STOP=1 -d $DB -c "select set_config('demo.owner', '$OWNER_ID', false)" -f scripts/local-demo/seed-conversations.sql >/dev/null
+# Mandatory personalisation (quotation follow-up email, service-reminder SMS, mixed audience).
+psql -q -v ON_ERROR_STOP=1 -d $DB -c "select set_config('demo.owner', '$OWNER_ID', false)" -f scripts/local-demo/seed-personalisation.sql >/dev/null
 psql -qAt -d $DB -c "select nrr_private.new_login_throttle_secret()"

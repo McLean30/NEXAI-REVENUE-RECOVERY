@@ -14,6 +14,7 @@ import { getVapidConfig } from "@/lib/push/config";
 import { brevoApiKey } from "@/lib/brevo/api";
 import { readSmsConfig } from "@/lib/sms/config";
 
+import { connection } from "next/server";
 import { SCENARIOS, scenarioState, type ScenarioRow } from "@/lib/live/scenario-registry";
 
 export type CardStatus = "ready" | "simulation" | "off" | "not_configured" | "paused" | "not_ready";
@@ -39,6 +40,7 @@ const need = (names: string[]) => names.filter((n) => !has(n));
 export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbidden"> {
   const staff = await requireStaff();
   if (staff.role !== "owner" && staff.role !== "admin") return "forbidden";
+  await connection(); // request time: the figures below depend on "now"
   const supabase = (await createSupabaseServerClient()) as any;
   const cfg = liveConfig();
   const sms = readSmsConfig();

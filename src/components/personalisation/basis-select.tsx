@@ -27,7 +27,7 @@ export function BasisSelect({ kind, id, basis }: { kind: "email_campaign" | "sms
         if (r.ok) router.refresh();
       });
     }}>
-      <Field id="pz-basis" label="Every recipient must have" className="sm:min-w-80">
+      <Field id="pz-basis" label="Every recipient must have" required className="sm:min-w-80">
         <Select id="pz-basis" value={value} onChange={(e) => setValue(e.target.value as keyof typeof BASIS_LABELS)}>
           {Object.entries(BASIS_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </Select>
