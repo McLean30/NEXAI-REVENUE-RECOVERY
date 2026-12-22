@@ -36,6 +36,8 @@ export type ParseOutcome<T> =
   | { ok: true; value: T }
   | { ok: false; code: "empty_response" | "no_ai_response" | "invalid_json" | "missing_fields" | "invalid_personalisation" | "unsafe_response"; missing?: string[] };
 
+import { stagingAllowsWebhook } from "@/lib/environment";
+
 export function getMakeWebhookUrl(name: string, env: Record<string, string | undefined> = process.env): URL | null {
   const raw = env[name]?.trim();
   if (!raw) return null;
@@ -46,7 +48,8 @@ export function getMakeWebhookUrl(name: string, env: Record<string, string | und
     return null;
   }
   const host = url.hostname.toLowerCase();
-  if (url.protocol === "https:" && (host === "make.com" || host.endsWith(".make.com")) && !url.username && !url.password) return url;
+  // Staging: only exact allow-listed test-scenario webhooks (lib/environment.ts).
+  if (url.protocol === "https:" && (host === "make.com" || host.endsWith(".make.com")) && !url.username && !url.password) return stagingAllowsWebhook(url, env) ? url : null;
   if (env.NRR_TEST_ALLOW_LOCAL_WEBHOOK === "1" && url.protocol === "http:" && (host === "127.0.0.1" || host === "localhost")) return url;
   return null;
 }

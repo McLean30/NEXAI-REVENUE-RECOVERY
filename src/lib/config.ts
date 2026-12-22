@@ -16,12 +16,21 @@
  * browser); client components receive it as a prop.
  */
 
+import { isStaging, stagingDatabaseProblem } from "./environment";
+
 export type DataMode = "demo" | "live";
 
-export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+/**
+ * A staging deployment (NRR_ENVIRONMENT=staging) that isn't pointed at its own
+ * declared Supabase project gets NO database settings at all, so it can never
+ * reach Production's records (see lib/environment.ts).
+ */
+export const STAGING_DATABASE_PROBLEM = stagingDatabaseProblem(process.env, process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
+export const IS_STAGING = isStaging();
+export const SUPABASE_URL = STAGING_DATABASE_PROBLEM ? "" : (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
 /** Publishable (public) key. Safe for the browser: access is enforced by RLS. */
-export const SUPABASE_PUBLISHABLE_KEY =
-  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+export const SUPABASE_PUBLISHABLE_KEY = STAGING_DATABASE_PROBLEM ? "" :
+  (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "");
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);

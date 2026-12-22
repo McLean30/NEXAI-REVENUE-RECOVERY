@@ -53,7 +53,7 @@ export async function approveIndividualAction(input: unknown): Promise<Result<{ 
   done(); return { ok: true, data: { count: (data as { count: number }).count } };
 }
 
-export interface IndividualBatchReport { claimed: number; accepted: number; failed: number; uncertain: number; withdrawn: number; reasons: string[] }
+export interface IndividualBatchReport { claimed: number; accepted: number; failed: number; uncertain: number; withdrawn: number; released: number; reasons: string[] }
 
 /**
  * Send the next batch (at most 10). Each recipient was re-checked by the
@@ -69,7 +69,7 @@ export async function sendIndividualBatchAction(input: unknown): Promise<Result<
   if (process.env.NRR_PERSONALISED_CAMPAIGN_EMAIL_ENABLED !== "true") {
     return fail("disabled", "Individually personalised emails are switched off on this server (NRR_PERSONALISED_CAMPAIGN_EMAIL_ENABLED). Nothing was sent.");
   }
-  const { brevoApiKey } = await import("@/lib/brevo/api");
+  const { brevoApiKey, getMarketingOptOut, listTransactionalBlocked } = await import("@/lib/brevo/api");
   if (!brevoApiKey()) return fail("disabled", "BREVO_API_KEY isn't configured. Nothing was sent.");
   const { unsubscribeConfig, unsubscribeUrls, listUnsubscribeHeaders } = await import("@/lib/campaigns/unsubscribe");
   const unsub = unsubscribeConfig();
@@ -80,10 +80,14 @@ export async function sendIndividualBatchAction(input: unknown): Promise<Result<
   if (!c.sender_email || !c.reply_to) return fail("invalid", "The campaign has no verified sender and reply-to address yet.");
   const { individualFingerprint, renderIndividualEmail, INDIVIDUAL_BATCH } = await import("@/lib/campaigns/individual-email");
   const fp = individualFingerprint({ id: c.id, subject: c.subject ?? "", template: c.email_body ?? "", basis: c.personalisation_basis });
+  // Existing opt-outs held in Brevo are honoured too (NRR's own suppressions are enforced by the claim):
+  // the transactional blocklist is read before anything is claimed; if Brevo can't be checked, nothing is sent.
+  const blocked = await listTransactionalBlocked();
+  if (!blocked.ok) return fail("unavailable", `Couldn't check Brevo's transactional blocklist (${blocked.message}). Nothing was sent.`);
   const { data: claim, error } = await supabase.rpc("nrr_personal_email_claim", { p_campaign_id: c.id, p_fingerprint: fp, p_limit: INDIVIDUAL_BATCH });
   if (error) return dbFail(error, "Couldn't start the batch.");
   const rows = (claim?.claimed ?? []) as { send_id: string; request_id: string; contact_id: string; email: string }[];
-  const rep: IndividualBatchReport = { claimed: rows.length, accepted: 0, failed: 0, uncertain: 0, withdrawn: 0, reasons: [] };
+  const rep: IndividualBatchReport = { claimed: rows.length, accepted: 0, failed: 0, uncertain: 0, withdrawn: 0, released: 0, reasons: [] };
   if (!rows.length) { done(); return { ok: true, data: rep }; }
   const { parseContext } = await import("@/lib/personalisation/render");
   const { data: ctxRows } = await supabase.rpc("nrr_personalisation_contexts", { p_client_id: c.client_id, p_contact_ids: rows.map((r) => r.contact_id), p_basis: c.personalisation_basis });
@@ -91,7 +95,23 @@ export async function sendIndividualBatchAction(input: unknown): Promise<Result<
   for (const x of (ctxRows ?? []) as unknown[]) { const v = parseContext(x); if (v) contexts.set(v.customer_id, v); }
   const { sendTransactional } = await import("@/lib/live/brevo-transactional");
   const now = new Date();
+  const finish = (r: { send_id: string }, outcome: "withdrawn" | "released", error: string) =>
+    supabase.rpc("nrr_personal_email_finish", { p_send_id: r.send_id, p_outcome: outcome, p_provider_message_id: null, p_rendered_sha256: null, p_source_id: null, p_error: error });
   for (const r of rows) {
+    // Brevo-held opt-outs: transactional blocklist, then the account-wide marketing unsubscribe flag.
+    if (blocked.data.has(r.email.toLowerCase())) {
+      await finish(r, "withdrawn", "Not sent: on Brevo's transactional blocklist (an existing opt-out, bounce or complaint).");
+      rep.withdrawn++; rep.reasons.push("On Brevo's transactional blocklist"); continue;
+    }
+    const mk = await getMarketingOptOut(r.email);
+    if (!mk.ok) {
+      await finish(r, "released", `Brevo opt-out check unavailable (${mk.message}); returned to the queue, not sent.`);
+      rep.released++; rep.reasons.push("Brevo opt-out check unavailable: returned to the queue"); continue;
+    }
+    if (mk.data.blacklisted) {
+      await finish(r, "withdrawn", "Not sent: unsubscribed from Nexai's Brevo marketing (account-wide opt-out).");
+      rep.withdrawn++; rep.reasons.push("Unsubscribed in Brevo"); continue;
+    }
     const links = unsubscribeUrls(unsub, "campaign", r.send_id);
     const out = renderIndividualEmail({ subject: c.subject ?? "", template: c.email_body ?? "", ctx: contexts.get(r.contact_id.toLowerCase()) ?? null, clientId: c.client_id, contactId: r.contact_id, now, unsubscribeUrl: links.page });
     if (!out.ok) {

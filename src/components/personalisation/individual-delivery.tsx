@@ -60,7 +60,7 @@ export function IndividualDelivery({ campaignId, mode, summary, fingerprint, can
           )}
           {blockers.length > 0
             ? <ul className="list-disc rounded-xl bg-canvas p-3 pl-7 text-xs text-muted" data-testid="individual-blockers">{blockers.map((b) => <li key={b}>{b}</li>)}</ul>
-            : canManage && <Button loading={pending} onClick={() => run(() => sendIndividualBatchAction({ campaignId }), { success: (r) => `Batch: ${r.accepted} accepted, ${r.uncertain} uncertain, ${r.failed} failed, ${r.withdrawn} withdrawn` })}>Send next batch (10)</Button>}
+            : canManage && <Button loading={pending} onClick={() => run(() => sendIndividualBatchAction({ campaignId }), { success: (r) => `Batch: ${r.accepted} accepted, ${r.uncertain} uncertain, ${r.failed} failed, ${r.withdrawn} withdrawn${r.released ? `, ${r.released} returned to the queue` : ""}` })}>Send next batch (10)</Button>}
         </>
       )}
     </div>

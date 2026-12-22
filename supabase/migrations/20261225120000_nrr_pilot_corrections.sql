@@ -290,10 +290,15 @@ language plpgsql volatile security definer set search_path = '' as $$
 declare s public.nrr_campaign_recipient_sends;
 begin
   perform nrr_private.require_admin();
-  if p_outcome not in ('accepted', 'failed', 'uncertain', 'withdrawn') then raise exception 'Unknown outcome' using errcode = '22023'; end if;
+  if p_outcome not in ('accepted', 'failed', 'uncertain', 'withdrawn', 'released') then raise exception 'Unknown outcome' using errcode = '22023'; end if;
   select * into s from public.nrr_campaign_recipient_sends where id = p_send_id for update;
   if s.id is null then raise exception 'Unknown send' using errcode = 'P0002'; end if;
   if s.status <> 'claimed' then return jsonb_build_object('status', 'unchanged', 'send_status', s.status); end if;
+  -- Released: nothing was sent (a pre-send check couldn't run); back to the queue for the next batch.
+  if p_outcome = 'released' then
+    update public.nrr_campaign_recipient_sends set status = 'approved', claimed_at = null, error = left(p_error, 500) where id = s.id;
+    return jsonb_build_object('status', 'released');
+  end if;
   if p_outcome = 'accepted' and coalesce(btrim(p_provider_message_id), '') = '' then p_outcome := 'uncertain'; p_error := coalesce(p_error, 'Brevo returned no messageId'); end if;
   update public.nrr_campaign_recipient_sends set status = p_outcome, provider_message_id = left(nullif(btrim(p_provider_message_id), ''), 300),
     rendered_sha256 = case when p_rendered_sha256 ~ '^[0-9a-f]{64}$' then p_rendered_sha256 end, source_id = left(p_source_id, 120), error = left(p_error, 500), finished_at = now()

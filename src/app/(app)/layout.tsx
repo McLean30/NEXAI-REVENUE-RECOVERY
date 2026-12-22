@@ -2,7 +2,8 @@ import { Suspense, type ReactNode } from "react";
 import { AppShell } from "@/components/layout/app-shell";
 import { AccountSkeleton, LiveAccount } from "@/components/layout/live-account";
 import { Skeleton } from "@/components/ui/misc";
-import { IS_LIVE_MODE, LIVE_CONFIGURATION_MISSING } from "@/lib/config";
+import { IS_LIVE_MODE, IS_STAGING, LIVE_CONFIGURATION_MISSING, STAGING_DATABASE_PROBLEM } from "@/lib/config";
+import { StagingBanner } from "@/components/layout/staging-banner";
 import { ConfigurationRequired } from "@/components/layout/configuration-required";
 import { getStaffAccess, requireStaff } from "@/lib/auth/staff";
 import { DemoClientDataProvider } from "@/lib/data/client-data";
@@ -29,7 +30,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       </AppShell>
     );
   }
-  if (LIVE_CONFIGURATION_MISSING) return <ConfigurationRequired />;
+  if (LIVE_CONFIGURATION_MISSING) return <ConfigurationRequired problem={STAGING_DATABASE_PROBLEM} />;
   return (
     <AppShell
       mode="live"
@@ -40,7 +41,10 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       }
     >
       <Suspense fallback={<PageSkeleton />}>
-        <StaffGate>{children}</StaffGate>
+        <StaffGate>
+          {IS_STAGING ? <StagingBanner /> : null}
+          {children}
+        </StaffGate>
       </Suspense>
     </AppShell>
   );

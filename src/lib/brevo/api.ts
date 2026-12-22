@@ -10,6 +10,8 @@ import "server-only";
  * but api.brevo.com. Nothing here retries a send.
  */
 
+import { stagingAllowsBrevo, stagingBlocksAlways } from "@/lib/environment";
+
 export const BREVO_API_BASE = "https://api.brevo.com/v3";
 export const BREVO_TIMEOUT_MS = 20_000;
 
@@ -21,6 +23,7 @@ export type BrevoResult<T> =
 export interface BrevoOptions { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; timeoutMs?: number }
 
 export function brevoApiKey(env: Record<string, string | undefined> = process.env): string | null {
+  if (!stagingAllowsBrevo(env)) return null; // staging: Brevo only with internal test recipients listed
   const k = env.BREVO_API_KEY?.trim();
   return k && k.length >= 20 ? k : null;
 }
@@ -166,5 +169,43 @@ export async function listContactEmails(listId: number, opts: BrevoOptions = {},
 /** THE send. Brevo answers 204 when it has accepted the campaign for sending. */
 export function sendCampaignNow(campaignId: string, opts: BrevoOptions = {}): Promise<BrevoResult<true>> {
   if (!/^\d{1,12}$/.test(campaignId)) return Promise.resolve({ ok: false, code: "rejected", status: null, message: "Invalid Brevo campaign id." });
+  if (stagingBlocksAlways(opts.env)) return Promise.resolve({ ok: false, code: "not_configured", status: null, message: "Staging: bulk Brevo sends are never made from staging." });
   return call("POST", `/emailCampaigns/${campaignId}/sendNow`, opts, () => true);
+}
+
+// --- Existing marketing opt-outs held in Brevo (read only) ---------------------
+
+/**
+ * Has this address unsubscribed from Nexai's Brevo marketing (contact
+ * "emailBlacklisted")? Brevo's marketing blocklist is account-wide, so it is
+ * honoured for every client. 404 = not a Brevo contact = no Brevo opt-out.
+ */
+export async function getMarketingOptOut(email: string, opts: BrevoOptions = {}): Promise<BrevoResult<{ found: boolean; blacklisted: boolean }>> {
+  const r = await call("GET", `/contacts/${encodeURIComponent(email.trim().toLowerCase())}`, opts, (j) => {
+    const o = obj(j);
+    return o && typeof o.emailBlacklisted === "boolean" ? { found: true, blacklisted: o.emailBlacklisted } : null;
+  });
+  if (!r.ok && r.code === "not_found") return { ok: true, status: 404, data: { found: false, blacklisted: false } };
+  return r;
+}
+
+/**
+ * Addresses on Brevo's transactional blocklist (unsubscribed from, bounced or
+ * complained about transactional email). Paged; refuses to answer if the list
+ * is larger than maxContacts, so a partial list is never treated as complete.
+ */
+export async function listTransactionalBlocked(opts: BrevoOptions = {}, maxContacts = 20_000): Promise<BrevoResult<Set<string>>> {
+  const out = new Set<string>();
+  for (let offset = 0; ; offset += 100) {
+    const page = await call("GET", `/smtp/blockedContacts?limit=100&offset=${offset}`, opts, (j) => {
+      const o = obj(j);
+      if (!o || !Array.isArray(o.contacts)) return null;
+      return { count: num(o.count), emails: o.contacts.flatMap((c) => { const e = str(obj(c)?.email)?.trim().toLowerCase(); return e ? [e] : []; }) };
+    });
+    if (!page.ok) return page;
+    for (const e of page.data.emails) out.add(e);
+    if (out.size > maxContacts) return { ok: false, code: "rejected", status: null, message: `Brevo's transactional blocklist has more than ${maxContacts} entries; it can't be checked in full.` };
+    if (page.data.emails.length < 100 || (page.data.count !== null && offset + 100 >= page.data.count)) break;
+  }
+  return { ok: true, status: 200, data: out };
 }

@@ -19,11 +19,14 @@ export interface TransactionalEmail {
   /** HTML body; defaults to the escaped text. */
   html?: string;
 }
+import { stagingAllowsEmailTo } from "@/lib/environment";
+
 export type TransactionalOutcome = { outcome: "accepted"; messageId: string } | { outcome: "failed" | "uncertain"; errorCode: string; error: string };
 
 export async function sendTransactional(m: TransactionalEmail, opts: { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; timeoutMs?: number } = {}): Promise<TransactionalOutcome> {
   const key = brevoApiKey(opts.env);
   if (!key) return { outcome: "failed", errorCode: "not_configured", error: "BREVO_API_KEY isn't configured." };
+  if (!stagingAllowsEmailTo(m.to, opts.env)) return { outcome: "failed", errorCode: "staging_blocked", error: "Staging: this address isn't an allow-listed internal test address. Not sent." };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.to) || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.senderEmail)) return { outcome: "failed", errorCode: "invalid_address", error: "Invalid address." };
   if (!m.subject.trim() || /[\r\n]/.test(m.subject)) return { outcome: "failed", errorCode: "invalid_subject", error: "Invalid subject." };
   let res: Response;

@@ -38,7 +38,10 @@ export interface MakeApiConfig {
 }
 
 /** Null unless both a valid zone and a plausible token are configured. */
+import { stagingBlocksAlways } from "@/lib/environment";
+
 export function makeApiConfig(env: Record<string, string | undefined> = process.env): MakeApiConfig | null {
+  if (stagingBlocksAlways(env)) return null; // staging: the Make API (NRR 09C, 10, 13 runs) is never used
   const zone = env[MAKE_API_ZONE_ENV]?.trim().toLowerCase() ?? "";
   const token = env[MAKE_API_TOKEN_ENV]?.trim() ?? "";
   if (!ZONE.test(zone) || !/^[\x21-\x7e]{20,200}$/.test(token)) return null;

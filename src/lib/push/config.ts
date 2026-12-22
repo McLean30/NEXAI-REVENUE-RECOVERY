@@ -9,7 +9,10 @@ export interface VapidConfig { publicKey: string; privateKey: string; subject: s
 
 export type VapidStatus = { ok: true; config: VapidConfig } | { ok: false; missing: string[] };
 
+import { stagingBlocksAlways } from "@/lib/environment";
+
 export function getVapidConfig(env: Record<string, string | undefined> = process.env): VapidStatus {
+  if (stagingBlocksAlways(env)) return { ok: false, missing: ["web push (off in staging)"] };
   const publicKey = env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() ?? "";
   const privateKey = env.VAPID_PRIVATE_KEY?.trim() ?? "";
   const subject = env.VAPID_SUBJECT?.trim() ?? "";

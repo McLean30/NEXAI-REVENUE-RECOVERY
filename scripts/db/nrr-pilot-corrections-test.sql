@@ -144,6 +144,13 @@ begin
   perform pg_temp.ck('claim re-checks each recipient: the opted-out one is withdrawn, never claimed', jsonb_array_length(j -> 'claimed') = 1 and j -> 'claimed' -> 0 ->> 'contact_id' = k3::text
     and (select status from public.nrr_campaign_recipient_sends where campaign_id = camp and contact_id = k4) = 'withdrawn', j::text);
   s1 := (j -> 'claimed' -> 0 ->> 'send_id')::uuid;
+  -- A pre-send check that couldn't run (e.g. Brevo's opt-out lookup): released, nothing sent, claimed again next batch.
+  j := public.nrr_personal_email_finish(s1, 'released', null, null, null, 'Brevo opt-out check unavailable');
+  perform pg_temp.ck('released: back to the queue, not sent', j ->> 'status' = 'released'
+    and (select status from public.nrr_campaign_recipient_sends where id = s1) = 'approved'
+    and not exists (select 1 from public.nrr_contact_touches where source_kind = 'email_campaign' and source_id = camp), j::text);
+  j := public.nrr_personal_email_claim(camp, fp, 10);
+  perform pg_temp.ck('a released recipient is claimed again (same send row, same request id)', j -> 'claimed' -> 0 ->> 'send_id' = s1::text, j::text);
   perform pg_temp.ck('nothing left to claim twice', jsonb_array_length(public.nrr_personal_email_claim(camp, fp, 10) -> 'claimed') = 0);
   perform pg_temp.ck('the mode can''t change once sending started', pg_temp.raises(format('select public.nrr_set_delivery_mode(%L, ''brevo_campaign'')', camp), 'already started'));
   j := public.nrr_personal_email_finish(s1, 'accepted', '', repeat('a', 64), 'contact:x:last_completed_service', null);
