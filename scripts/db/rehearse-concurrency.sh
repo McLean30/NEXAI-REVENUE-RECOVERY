@@ -144,4 +144,55 @@ rsend race-key-aaaa1 > /tmp/race10.out & rsend race-key-bbbb2 > /tmp/race11.out 
 SIMS=$(psql -qAt -d $DB -c "select count(*) from public.nrr_conversation_messages where source_kind = 'reply_draft' and source_id = '$RD'")
 OKS=$(cat /tmp/race10.out /tmp/race11.out | grep -c '^simulated$')
 [ "$SIMS" = "1" ] && [ "$OKS" = "1" ] && echo "PASS duplicate reply clicks: one simulated reply, one refused" || { echo "FAIL reply race: messages=$SIMS ok=$OKS"; cat /tmp/race10.out /tmp/race11.out; }
+
+# 7. Two simultaneous individual-email claims for the same campaign: no recipient is claimed twice.
+IC=$(psql -qAt -d $DB -c "insert into public.nrr_clients (business_name, industry, contact_name, contact_email, commission_rate, status) values ('Individual Race', 'Heating', 'Contact', 'ir@race.test', 10, 'active') returning id" | head -1)
+psql -q -v ON_ERROR_STOP=1 -d $DB >/dev/null <<SQL
+insert into public.nrr_contacts (client_id, email, first_name, last_completed_service, last_service_date)
+  select '$IC', 'ir' || g || '@race.test', 'Name' || chr(64 + g), 'boiler service', '2025-03-01' from generate_series(1, 12) g;
+update public.nrr_contacts set eligibility_status = 'verified_eligible', eligibility_reason = 'documented_consent' where client_id = '$IC';
+insert into public.nrr_segments (id, client_id, name, kind, rule) values ('99999999-0000-4000-8000-000000000001', '$IC', 'IR all', 'membership', '{"source":"race"}');
+insert into public.nrr_segment_members (segment_id, client_id, contact_id) select '99999999-0000-4000-8000-000000000001', '$IC', id from public.nrr_contacts where client_id = '$IC';
+insert into public.nrr_campaigns (id, client_id, name, target_segment, subject, email_body, segment_id, personalisation_basis, delivery_mode)
+  values ('99999999-0000-4000-8000-000000000002', '$IC', 'IR', 'All', 'S', 'Hi {{first_name}}', '99999999-0000-4000-8000-000000000001', 'completed_service', 'individual_personalised');
+update nrr_private.personal_email_config set enabled = true;
+SQL
+FPI=$(printf 'f%.0s' $(seq 1 64))
+psql -qAt -d $DB >/dev/null <<SQL
+select set_config('request.jwt.claim.sub', '$U', false); set role authenticated;
+select public.nrr_personal_email_approve('99999999-0000-4000-8000-000000000002', '$FPI', 12);
+SQL
+iclaim() { psql -qAt -d $DB 2>&1 <<SQL
+begin;
+select set_config('request.jwt.claim.sub', '$U', true); set local role authenticated;
+select jsonb_array_length(public.nrr_personal_email_claim('99999999-0000-4000-8000-000000000002', '$FPI', 10) -> 'claimed');
+select pg_sleep(1.5);
+commit;
+SQL
+}
+iclaim > /tmp/race12.out & iclaim > /tmp/race13.out & wait
+TOTAL=$(cat /tmp/race12.out /tmp/race13.out | grep -E '^[0-9]+$' | paste -sd+ | bc)
+CLAIMED=$(psql -qAt -d $DB -c "select count(*) || '/' || count(distinct contact_id) from public.nrr_campaign_recipient_sends where campaign_id = '99999999-0000-4000-8000-000000000002' and status = 'claimed'")
+[ "$TOTAL" = "12" ] && [ "$CLAIMED" = "12/12" ] && echo "PASS individual email claims: 12 recipients, each claimed once across two workers" || { echo "FAIL individual claims: total=$TOTAL claimed=$CLAIMED"; cat /tmp/race12.out /tmp/race13.out; }
+psql -qAt -d $DB -c "update nrr_private.personal_email_config set enabled = false" >/dev/null
+
+# 8. Two late confirmations of the same uncertain reply at once: exactly one confirms.
+SEC=race-integration-secret-0123456789abcdef
+psql -q -v ON_ERROR_STOP=1 -d $DB >/dev/null <<SQL
+update nrr_private.integration_config set secret_sha256 = encode(sha256(convert_to('$SEC', 'UTF8')), 'hex');
+update public.nrr_reply_drafts set provider = 'm365', provider_reply_to_id = 'AAkALg-race-in' where id = '$RD';
+insert into public.nrr_reply_dispatches (id, draft_id, client_id, provider, request_id, status, execution_id)
+  values ('99999999-0000-4000-8000-000000000003', '$RD', '$RC', 'm365', '99999999-0000-4000-8000-000000000004', 'uncertain', 'exec-race-0001');
+SQL
+late() { psql -qAt -d $DB 2>&1 <<SQL
+begin;
+select public.nrr_reply_recheck_result('$SEC', '99999999-0000-4000-8000-000000000003', '99999999-0000-4000-8000-000000000004', 'confirmed', 'AAkALg-race-sent-$1', '<race-sent-$1@nexai.test>', 'race') ->> 'status';
+select pg_sleep(1.5);
+commit;
+SQL
+}
+late 1 > /tmp/race14.out & late 2 > /tmp/race15.out & wait
+CONF=$(cat /tmp/race14.out /tmp/race15.out | grep -c '^confirmed$')
+UNCH=$(cat /tmp/race14.out /tmp/race15.out | grep -c '^unchanged$')
+[ "$CONF" = "1" ] && [ "$UNCH" = "1" ] && echo "PASS simultaneous late confirmations: one confirmed, one unchanged" || { echo "FAIL late race: confirmed=$CONF unchanged=$UNCH"; cat /tmp/race14.out /tmp/race15.out; }
 psql -q -d postgres -c "drop database if exists $DB"
