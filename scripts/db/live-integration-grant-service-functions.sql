@@ -11,3 +11,10 @@ grant execute on function public.nrr_inbound_set_provider_ids(text, uuid, text, 
   public.nrr_followup_service_pending(text, int), public.nrr_followup_dispatch_begin(text, uuid, text), public.nrr_followup_dispatch_finish(text, uuid, text, text, text),
   public.nrr_atlas_assist_context(text, uuid, text), public.nrr_handover_delivery_finish(text, uuid, text, text, text), public.nrr_alert_push_batch(text, int),
   public.nrr_alert_push_results(text, jsonb), public.nrr_alert_queue_daily_summary(text) to anon;
+
+-- Personalisation alignment (20261224120000), when applied:
+do $$ begin
+  if to_regprocedure('public.nrr_service_personalisation(text, uuid, uuid, text)') is not null then
+    grant execute on function public.nrr_service_personalisation(text, uuid, uuid, text), public.nrr_followup_dispatch_hold(text, uuid, text) to anon;
+  end if;
+end $$;

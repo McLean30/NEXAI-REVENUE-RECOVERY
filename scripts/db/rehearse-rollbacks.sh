@@ -6,6 +6,13 @@ DB=nrr_rollback_rehearsal
 psql -q -d postgres -c "drop database if exists $DB" -c "create database $DB" 2>/dev/null
 psql -q -v ON_ERROR_STOP=1 -d $DB -f scripts/db/supabase-auth-stub.sql >/dev/null
 for f in supabase/migrations/*.sql; do psql -q -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "MIGRATION FAILED $f"; exit 1; }; done
+for r in 20261224120000_nrr_personalisation_alignment; do
+  out=$(psql -q -v ON_ERROR_STOP=1 -d $DB -f supabase/rollbacks/$r.rollback.sql 2>&1) && echo "OK   $r" || { echo "FAIL $r"; echo "$out" | grep -i error | head -3; }
+done
+# The live-integration and follow-up suites pass on the restored (pre-personalisation) functions.
+for t in scripts/db/nrr-live-integration-test.sql scripts/db/nrr-followups-test.sql scripts/db/nrr-send-boundary-test.sql; do
+  echo "after personalisation rollback: $t: $(psql -q -d $DB -f $t 2>&1 | grep -oE 'NRR_RLS_REPORT.*|ERROR.*' | head -1)"
+done
 for r in 20261223120000_nrr_live_integration; do
   out=$(psql -q -v ON_ERROR_STOP=1 -d $DB -f supabase/rollbacks/$r.rollback.sql 2>&1) && echo "OK   $r" || { echo "FAIL $r"; echo "$out" | grep -i error | head -3; }
 done

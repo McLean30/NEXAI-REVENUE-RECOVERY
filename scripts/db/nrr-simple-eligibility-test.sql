@@ -23,7 +23,7 @@ begin
   set local session_replication_role = replica;
   for i in 1..15 loop
     insert into public.nrr_contacts (client_id, email, first_name, previous_service, eligibility_status, permission_basis, consent_date, consent_source, eligibility_reviewed_at)
-    values (c1, format('person%s@se1.example', i), 'Person ' || i, case when i <= 5 then 'Website' else 'Software' end,
+    values (c1, format('person%s@se1.example', i), (array['Amy','Ben','Cara','Dan','Eve','Finn','Gail','Hugh','Isla','Jack','Kate','Liam','Mia','Noah','Orla'])[i], case when i <= 5 then 'Website' else 'Software' end,
             'consent_recorded', 'consent', '2026-12-06', 'Signed form', '2026-12-06 10:32:15+00');
   end loop;
   insert into public.nrr_contacts (id, client_id, email, first_name, eligibility_status, opt_out_exercised) values (k_opt, c1, 'optout@se1.example', 'Opted', 'ineligible', true);

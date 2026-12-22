@@ -173,7 +173,8 @@ begin
   att := (public.nrr_followup_claim(en, 1, 'fu-live-0003', false) ->> 'attempt_id')::uuid;
   execute 'reset role';
   j := public.nrr_followup_dispatch_begin(sec, att, null);
-  perform pg_temp.ck('dispatch payload is personalised and single-recipient', j ->> 'status' = 'ready' and j ->> 'to' = 'three@li.test' and j ->> 'body' ~ 'Hi Three', j::text);
+  perform pg_temp.ck('dispatch payload is personalised and single-recipient', j ->> 'status' = 'ready' and j ->> 'to' = 'three@li.test'
+    and (j ->> 'body' ~ 'Hi Three' or (j ->> 'body_template' ~ '\{\{first_name\}\}' and j -> 'personalisation' ->> 'first_name' = 'Three' and (j -> 'personalisation' ->> 'ok')::boolean)), j::text);
   perform pg_temp.ck('dispatch begin is one-shot', public.nrr_followup_dispatch_begin(sec, att, null) ->> 'status' = 'unchanged');
   perform public.nrr_followup_dispatch_finish(sec, att, 'accepted', 'brevo-msg-001', null);
   perform pg_temp.ck('accepted: advanced, touch recorded', (select status from public.nrr_followup_enrolments where id = en) = 'completed'
