@@ -69,7 +69,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/campaign-studi
       )}
 
       <Card className="mt-6">
-        <CardHeader title="Rendered messages" description={`Up to six recipients, as they would receive it${p.subject ? ` (subject: ${p.subject})` : ""}.`} />
+        <CardHeader title="Rendered messages" description={`Up to six recipients, as they would receive it${p.subject && p.delivery?.mode !== "individual_personalised" ? ` (subject: ${p.subject})` : ""}.`} />
         <CardBody>
           {p.samples.length === 0 ? <p className="text-sm text-muted">Nobody in this audience has the verified facts this message needs.</p> : (
             <ul className="grid gap-4 lg:grid-cols-2" data-testid="pz-samples">

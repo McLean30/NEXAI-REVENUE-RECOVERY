@@ -50,12 +50,12 @@ export function IndividualDelivery({ campaignId, mode, summary, fingerprint, can
         <>
           <p className="text-sm" data-testid="individual-counts">
             {finalN} recipient{finalN === 1 ? "" : "s"} can receive it now = {finalN} individual email{finalN === 1 ? "" : "s"}.
-            {approvedCurrent ? ` Approved for ${summary?.approved_count} recipients.` : ""}
+            {approvedCurrent ? ` Approved for ${summary?.approved_count} recipient${summary?.approved_count === 1 ? "" : "s"}.` : ""}
             {Object.keys(counts).length > 0 && ` Progress: ${Object.entries(counts).map(([k, n]) => `${k.replace(/_/g, " ")} ${n}`).join(", ")}.`}
           </p>
           {canManage && !started && (
             <Button variant="secondary" loading={pending} disabled={finalN < 1} onClick={() => run(() => approveIndividualAction({ campaignId, confirmedCount: finalN }), { success: (r) => `Approved for ${r.count} recipients` })}>
-              Approve {finalN} individual emails</Button>
+              {approvedCurrent ? "Approve again" : `Approve ${finalN} individual email${finalN === 1 ? "" : "s"}`}</Button>
           )}
           {blockers.length > 0
             ? <ul className="list-disc rounded-xl bg-canvas p-3 pl-7 text-xs text-muted" data-testid="individual-blockers">{blockers.map((b) => <li key={b}>{b}</li>)}</ul>
