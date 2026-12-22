@@ -167,6 +167,7 @@
   letter-spacing: 0.34em;
   margin-right: -0.34em;
   text-transform: uppercase;
+  white-space: nowrap;
   color: var(--a-muted);
 }
 .ax-stage[data-compact="1"] .ax-wordmark {
@@ -177,6 +178,7 @@
 }
 @media (max-width: 640px) {
   .ax-wordmark { top: calc(100% - 4.4rem); }
+  .ax-wordmarkSub { letter-spacing: 0.22em; margin-right: -0.22em; }
   .ax-stage[data-compact="1"] .ax-wordmark { top: 50%; left: calc(var(--stage-h) + 0.25rem); }
 }
 
