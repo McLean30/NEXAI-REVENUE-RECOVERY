@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BookOpen } from "lucide-react";
 import { AtlasCore } from "./visual/atlas-core";
+import { AtlasSoundToggle, useAtlasSound } from "./visual/atlas-sound";
 import { AtlasVisualContext, noteAtlasUnmounted, peekBoot } from "./visual/atlas-visual-context";
 import type { AtlasVisualState } from "./visual/core-engine";
 import { styles } from "./visual/atlas-styles";
@@ -22,6 +23,8 @@ export function AtlasEnvironment({ title, description, children }: { title: stri
   const [state, setVisualState] = useState<AtlasVisualState>("idle");
   const [compact, setCompact] = useState(false);
   const controls = useMemo(() => ({ setVisualState, setCompact }), []);
+  const stageRef = useRef<HTMLElement>(null);
+  const sound = useAtlasSound(state, stageRef);
 
   useEffect(() => () => noteAtlasUnmounted(), []);
 
@@ -42,8 +45,9 @@ export function AtlasEnvironment({ title, description, children }: { title: stri
           <Link href="/atlas/knowledge" className={styles.ghostButton}><BookOpen className="size-4" aria-hidden />Client knowledge</Link>
         </header>
 
-        <section className={styles.stage} data-compact={compact ? "1" : "0"} aria-label="Atlas intelligence core">
-          <AtlasCore state={state} compact={compact} />
+        <section ref={stageRef} className={styles.stage} data-compact={compact ? "1" : "0"} aria-label="Atlas intelligence core">
+          <AtlasCore state={state} compact={compact} onShown={sound.onShown} />
+          <AtlasSoundToggle status={sound.status} onToggle={() => void sound.toggle()} />
           <div className={styles.wordmark} aria-hidden>
             <span className={styles.wordmarkText}>ATLAS</span>
             <span className={styles.wordmarkSub}>Revenue intelligence</span>

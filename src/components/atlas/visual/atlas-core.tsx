@@ -14,12 +14,12 @@ import { styles } from "./atlas-styles";
  * If WebGL2 is unavailable or anything fails, a lightweight CSS rendition is
  * shown; Atlas itself is unaffected.
  */
-export function AtlasCore({ state, compact }: { state: AtlasVisualState; compact: boolean }) {
+export function AtlasCore({ state, compact, onShown }: { state: AtlasVisualState; compact: boolean; onShown?: (boot: boolean) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<AtlasCoreEngine | null>(null);
   const [mode, setMode] = useState<"loading" | "webgl" | "fallback">("loading");
-  const latest = useRef({ state, compact });
-  useEffect(() => { latest.current = { state, compact }; });
+  const latest = useRef({ state, compact, onShown });
+  useEffect(() => { latest.current = { state, compact, onShown }; });
 
   useEffect(() => {
     let cancelled = false;
@@ -44,6 +44,7 @@ export function AtlasCore({ state, compact }: { state: AtlasVisualState; compact
         engine.setCompact(latest.current.compact);
         engine.setState(latest.current.state);
         engine.start();
+        latest.current.onShown?.(boot);
         setMode("webgl");
       })
       .catch(() => { if (!cancelled) setMode("fallback"); });
