@@ -17,7 +17,7 @@
  */
 import type { AtlasVisualState } from "./core-engine";
 
-const MASTER = 0.5;          // master level (the limiter keeps peaks well below 0 dBFS)
+const MASTER = 0.42;         // master level (the limiter keeps peaks well below 0 dBFS)
 const AMBIENT_LEVEL = 0.022; // the idle pad, very quiet
 const FADE = 0.6;            // seconds
 
@@ -55,7 +55,11 @@ export class AtlasAudio {
   /** Try to resume; resolves to whether the browser actually let audio run. */
   async resume(): Promise<boolean> {
     if (!this.ctx || this.closed) return false;
-    try { if (this.ctx.state === "suspended") await this.ctx.resume(); } catch { /* blocked: reported below */ }
+    // Under an autoplay block, resume() can stay pending rather than reject: wait briefly, then report the real state.
+    if (this.ctx.state === "suspended") {
+      try { await Promise.race([this.ctx.resume(), new Promise((r) => window.setTimeout(r, 400))]); } catch { /* blocked: reported below */ }
+    }
+    if (!this.ctx || this.closed) return false;
     const running = this.ctx.state === "running";
     if (running && this.active) this.fadeMaster(MASTER);
     this.updateAmbience();
@@ -94,7 +98,7 @@ export class AtlasAudio {
     // 1. Low pulse rising (55 → 110 Hz) under an airy filtered noise sweep.
     const low = c.createOscillator(); low.type = "sine";
     low.frequency.setValueAtTime(55, t); low.frequency.exponentialRampToValueAtTime(110, t + 1.3);
-    this.voice(low, t, 0.16, 0.9, 1.6, 0.5);
+    this.voice(low, t, 0.12, 0.9, 1.6, 0.5);
     const noise = this.noise(2.2);
     const bp = c.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 0.9;
     bp.frequency.setValueAtTime(300, t); bp.frequency.exponentialRampToValueAtTime(3200, t + 1.25); bp.frequency.exponentialRampToValueAtTime(900, t + 2.1);
@@ -113,7 +117,7 @@ export class AtlasAudio {
       if (g) { tg.connect(g.gain); this.start(trem, t + 2.0, t + 3.8); }
     });
     const settle = c.createOscillator(); settle.type = "sine"; settle.frequency.setValueAtTime(98, t + 2.55); settle.frequency.exponentialRampToValueAtTime(73.4, t + 3.4);
-    this.voice(settle, t + 2.55, 0.11, 0.06, 0.9, 0.0);
+    this.voice(settle, t + 2.55, 0.08, 0.12, 0.9, 0.0);
   }
 
   /** Stop and release everything (unmount / leaving Atlas). */

@@ -72,11 +72,11 @@ describe("Atlas sound engine", () => {
     expect(sources(c).length).toBeGreaterThan(base + 6);
     a.setState("thinking"); a.setState("responding"); a.setState("error");
     const master = c.nodes.find((n) => n.kind === "gain" && n.connected.some((x) => (x as FakeNode).kind === "comp"))!;
-    expect(master.gain.max).toBeLessThanOrEqual(0.5);
-    // Every one-shot envelope peaks at or below 0.16 before the master and limiter.
+    expect(master.gain.max).toBeLessThanOrEqual(0.42);
+    // Every one-shot envelope peaks at or below 0.12 before the master and limiter.
     const envelopes = c.nodes.filter((n) => n.kind === "gain" && n !== master && n.connected.includes(master));
     expect(envelopes.length).toBeGreaterThan(5);
-    for (const g of envelopes) expect(g.gain.max).toBeLessThanOrEqual(0.16);
+    for (const g of envelopes) expect(g.gain.max).toBeLessThanOrEqual(0.12);
   });
 
   it("reduced motion: no start-up swell and no continuous ambience (discrete cues only)", async () => {
