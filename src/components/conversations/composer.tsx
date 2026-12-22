@@ -152,6 +152,11 @@ export function Composer({ thread, canEdit, inject, live }: { thread: Thread; ca
         <div><dt className="inline font-semibold text-navy">Campaign: </dt><dd className="inline">{thread.originCampaign?.name ?? thread.originSmsCampaign?.name ?? thread.lead?.campaignName ?? "—"}</dd></div>
         {channel === "email" && <div className="sm:col-span-2"><dt className="inline font-semibold text-navy">Thread: </dt><dd className="inline">replies in the same email thread{lastInbound?.emailMessageId ? "" : " (original message id not captured yet)"}</dd></div>}
       </dl>
+      {channel === "email" && live?.email.available && lastInbound?.channel === "email" && !lastInbound.providerMessageId && (
+        <p role="note" className="rounded-xl bg-canvas p-3 text-sm text-muted" data-testid="original-missing">
+          This customer&apos;s email was captured without a Microsoft 365 message id (before immutable ids, or the id was missing), so a live reply can&apos;t be threaded to it
+          and won&apos;t be sent. NRR never sends a new email instead. Use &quot;Simulate reply&quot; and answer from Outlook, or wait for the customer&apos;s next email.</p>
+      )}
       {!perm.ok && <ul role="alert" className="list-disc rounded-xl bg-[#fde8e6] p-3 pl-7 text-sm text-[#9f1c13]">{perm.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {channel === "email" && (
         <label className="block text-sm font-semibold text-navy">Subject

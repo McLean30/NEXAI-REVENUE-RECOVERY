@@ -8,7 +8,8 @@
  *   NRR_SMS_SEND_ENABLED=true       live sending (also requires NRR_SMS_ENABLED and NRR_SMS_MAKE_ENABLED)
  *   NRR_MAKE_SMS_SEND_WEBHOOK_URL   NRR 07 webhook (https://*.make.com only)
  *   NRR_SMS_DEVICE_ID               the authorised Textbee device id
- *   NRR_SMS_BATCH_SIZE              messages per request (default 20, max 100)
+ *   NRR_SMS_BATCH_SIZE              messages per NRR 07 request (default 10, max 50 = NRR 07's own limit;
+ *                                   keep it small: NRR waits 30 s for NRR 07, which calls Textbee once per message)
  *   NRR_SMS_DAILY_LIMIT             per client per day (default 100, max 1000)
  *   (Per-device daily limits are set per phone on SMS Health and enforced in the database.)
  *   NRR_SMS_QUIET_START / _END      hours (Europe/London), default 20 and 9
@@ -48,7 +49,7 @@ export function readSmsConfig(env: Record<string, string | undefined> = process.
     inboundEnabled: env.NRR_SMS_INBOUND_ENABLED === "true",
     provider: "textbee",
     deviceId: device && /^[A-Za-z0-9_-]{4,100}$/.test(device) ? device : null,
-    batchSize: int(env.NRR_SMS_BATCH_SIZE, 20, 1, 100),
+    batchSize: int(env.NRR_SMS_BATCH_SIZE, 10, 1, 50),
     dailyLimit: int(env.NRR_SMS_DAILY_LIMIT, 100, 1, 1000),
     quietStartHour: int(env.NRR_SMS_QUIET_START, 20, 0, 23),
     quietEndHour: int(env.NRR_SMS_QUIET_END, 9, 0, 23),

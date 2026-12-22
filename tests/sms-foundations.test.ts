@@ -164,7 +164,9 @@ describe("configuration and workflow", () => {
     expect(readSmsConfig({ NRR_SMS_SEND_ENABLED: "true" }).sendEnabled).toBe(false);
     expect(readSmsConfig({ NRR_SMS_ENABLED: "true", NRR_SMS_SEND_ENABLED: "true" }).sendEnabled).toBe(false);
     expect(readSmsConfig({ NRR_SMS_ENABLED: "true", NRR_SMS_MAKE_ENABLED: "true", NRR_SMS_SEND_ENABLED: "true" }).simulation).toBe(false);
-    expect(readSmsConfig({ NRR_SMS_BATCH_SIZE: "5000" }).batchSize).toBe(20);
+    expect(readSmsConfig({ NRR_SMS_BATCH_SIZE: "5000" }).batchSize).toBe(10); // out of range: the safe default
+    expect(readSmsConfig({ NRR_SMS_BATCH_SIZE: "50" }).batchSize).toBe(50);
+    expect(readSmsConfig({ NRR_SMS_BATCH_SIZE: "51" }).batchSize).toBe(10); // above NRR 07's limit of 50
   });
   it("knows UK quiet hours across BST", () => {
     expect(inQuietHours(new Date("2026-12-19T21:00:00Z"), 20, 9)).toBe(true);

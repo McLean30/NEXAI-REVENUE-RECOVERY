@@ -66,12 +66,23 @@ export interface BuildInput {
 
 export type BuildResult = { ok: true; request: Nrr07Request } | { ok: false; reason: string };
 
+/** NRR 07's own maximum (reported by the Make owner): a larger request is refused with make_limit. */
+export const NRR07_MAX_BATCH = 50;
+
+/** How an approved audience is split: consecutive batches of at most `size` (never above NRR 07's maximum). */
+export function smsBatchPlan(total: number, size: number): number[] {
+  const n = Math.max(1, Math.min(Math.floor(size) || 1, NRR07_MAX_BATCH));
+  const out: number[] = [];
+  for (let left = Math.max(0, Math.floor(total)); left > 0; left -= n) out.push(Math.min(n, left));
+  return out;
+}
+
 export function buildNrr07Request(i: BuildInput): BuildResult {
   if (!i.approved) return { ok: false, reason: "not_approved" };
   for (const id of [i.requestId, i.batchId, i.clientId, i.campaignId]) if (!UUID.test(id)) return { ok: false, reason: "invalid_id" };
   if (!/^[A-Za-z0-9_-]{4,100}$/.test(i.deviceId)) return { ok: false, reason: "no_device" };
   if (i.messages.length === 0) return { ok: false, reason: "empty_batch" };
-  if (i.messages.length > i.maxBatch) return { ok: false, reason: "batch_too_large" };
+  if (i.messages.length > Math.min(i.maxBatch, NRR07_MAX_BATCH)) return { ok: false, reason: "batch_too_large" };
   const phones = new Set<string>();
   const customers = new Set<string>();
   for (const m of i.messages) {
@@ -154,6 +165,10 @@ export function parseNrr07Response(text: string, expected: { requestId: string; 
   const sim = r.simulation ?? expected.simulation;
   if (expected.simulation && sim === false) return { outcome: "uncertain", simulation: false, acceptedCount: r.accepted_count ?? null, perMessage: r.messages ?? [], note: "live_send_reported_in_simulation" };
   const s = r.status.toLowerCase();
+  // NRR 07 refuses requests above its own maximum before sending anything.
+  if (s === "make_limit" || (/\bmake_limit\b/.test(r.message ?? "") && (s === "rejected" || s === "invalid" || s === "failed"))) {
+    return { outcome: "rejected", simulation: sim, acceptedCount: 0, perMessage: r.messages ?? [], note: "make_limit" };
+  }
   const outcome: SubmissionOutcome =
     s === "simulated" || (s === "ok" && sim) ? "simulated"
     : s === "accepted" || s === "queued" ? "accepted"

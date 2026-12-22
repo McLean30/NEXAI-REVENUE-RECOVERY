@@ -23,11 +23,20 @@ const STATUS: Record<IntegrationCard["status"], { label: string; tone: Tone }> =
 const dt = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never");
 const input = "mt-1 block w-full rounded-xl border border-line px-3 py-2 text-sm";
 
-function Card({ c }: { c: IntegrationCard }) {
+/** "Ready" only means configured. Green "Verified" needs a successful check in the last 24 hours and no failure since. */
+function displayStatus(c: IntegrationCard, generatedAt: string): { label: string; tone: Tone } {
+  if (c.status !== "ready") return STATUS[c.status];
+  const ok = c.lastOk ? Date.parse(c.lastOk.at) : 0, bad = c.lastFail ? Date.parse(c.lastFail.at) : 0;
+  if (bad > ok) return { label: "Check failed", tone: "rose" };
+  if (ok && Date.parse(generatedAt) - ok < 24 * 3600_000) return { label: "Verified (last 24 h)", tone: "teal" };
+  return { label: "Configured, not verified", tone: "sky" };
+}
+
+function Card({ c, generatedAt }: { c: IntegrationCard; generatedAt: string }) {
   const { run, pending } = useAction();
   const [reason, setReason] = useState("");
   const [askPause, setAskPause] = useState(false);
-  const st = STATUS[c.status];
+  const st = displayStatus(c, generatedAt);
   return (
     <li className="flex flex-col rounded-2xl border border-line bg-surface p-4 shadow-card">
       <div className="flex flex-wrap items-center gap-2">
@@ -42,7 +51,7 @@ function Card({ c }: { c: IntegrationCard }) {
         <dt className="flex items-center gap-1 text-muted"><XCircle className="size-3 text-[#b42318]" aria-hidden />Last failure</dt><dd className="break-words">{c.lastFail ? `${dt(c.lastFail.at)} · ${c.lastFail.detail ?? ""}` : "none recorded"}</dd>
       </dl>
       {c.outstanding.length > 0 && (
-        <details className="mt-2 text-xs"><summary className="cursor-pointer font-semibold text-navy">Outstanding configuration ({c.outstanding.length})</summary>
+        <details className="mt-2 text-xs"><summary className="cursor-pointer font-semibold text-navy">Action required ({c.outstanding.length})</summary>
           <ul className="mt-1 list-disc pl-5 text-muted">{c.outstanding.map((o) => <li key={o} className="break-words">{o}</li>)}</ul></details>
       )}
       <div className="mt-auto flex flex-wrap gap-2 pt-3">
@@ -89,7 +98,7 @@ export function ControlCentre({ data }: { data: IntegrationCentre }) {
 
       <section aria-labelledby="cards-h">
         <h2 id="cards-h" className="mb-3 text-[15px] font-semibold text-navy">Connections</h2>
-        <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{data.cards.map((c) => <Card key={c.key} c={c} />)}</ul>
+        <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{data.cards.map((c) => <Card key={c.key} c={c} generatedAt={data.generatedAt} />)}</ul>
         <p className="mt-2 flex items-center gap-1 text-xs text-muted"><CircleDashed className="size-3" aria-hidden />A configured variable alone never shows as connected: only a successful check or live operation does. Secret values are never shown.</p>
       </section>
 

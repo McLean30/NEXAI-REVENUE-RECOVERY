@@ -88,6 +88,8 @@ export async function listConversations(f: ConversationFilters = {}): Promise<Co
 export interface ThreadMessage {
   id: string; direction: "inbound" | "outbound"; channel: "email" | "sms"; kind: string; subject: string | null; body: string; quoted: string | null;
   status: string; occurredAt: string; campaignId: string | null; smsCampaignId: string | null; replyId: string | null; emailMessageId: string | null; inReplyTo: string | null;
+  /** Microsoft 365 (Graph) id of the message, when NRR 06 provided one. */
+  providerMessageId?: string | null;
 }
 export interface ReplyDraft { id: string; channel: "email" | "sms"; version: number; subject: string | null; body: string; toAddress: string; senderIdentity: string; status: string; approvedVersion: number | null; approvedAt: string | null; source: string; inReplyTo: string | null; updatedAt: string }
 export interface Fact { id: string; key: string; value: string; valueDate: string | null; source: "customer_statement" | "operator_verified"; messageId: string | null; recordedAt: string }
@@ -166,7 +168,7 @@ export async function getThread(id: string): Promise<Thread | null | NotReady> {
     originSmsCampaign: smsCampaign.data ? { id: smsCampaign.data.id, name: smsCampaign.data.name } : null,
     lead: lead.data ? { id: lead.data.id, classification: lead.data.classification, campaignName: lead.data.campaign_name, channel: lead.data.channel, priority: lead.data.priority, stage: lead.data.conversation_stage } : null,
     messages: ((msgs.data ?? []) as any[]).map((m) => ({ id: m.id, direction: m.direction, channel: m.channel, kind: m.kind, subject: m.subject, body: m.body_text, quoted: m.quoted_text,
-      status: m.status, occurredAt: m.occurred_at, campaignId: m.campaign_id, smsCampaignId: m.sms_campaign_id, replyId: m.reply_id, emailMessageId: m.email_message_id, inReplyTo: m.in_reply_to })),
+      status: m.status, occurredAt: m.occurred_at, campaignId: m.campaign_id, smsCampaignId: m.sms_campaign_id, replyId: m.reply_id, emailMessageId: m.email_message_id, inReplyTo: m.in_reply_to, providerMessageId: m.provider_message_id ?? null })),
     notes: ((notes.data ?? []) as any[]).map((n) => ({ id: n.id, body: n.body, authorId: n.author_id, createdAt: n.created_at })),
     reminders: ((rems.data ?? []) as any[]).map((r) => ({ id: r.id, dueAt: r.due_at, note: r.note, doneAt: r.done_at })),
     draft: allDrafts.find((d) => ["draft", "awaiting_approval", "approved"].includes(d.status)) ?? null,

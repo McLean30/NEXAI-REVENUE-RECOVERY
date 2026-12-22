@@ -12,10 +12,10 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { checkSmsBody } from "./compose";
-import { parseContext, renderPersonalised, type PersonalisationBasis, type VerifiedContext } from "@/lib/personalisation/render";
+import { parseContext, personalisationJson, renderPersonalised, splitCore, type PersonalisationBasis, type VerifiedContext } from "@/lib/personalisation/render";
 import { inQuietHours, readSmsConfig, type SmsConfig } from "./config";
 import { freshAvailability, type DeviceHeartbeat } from "./device-health";
-import { buildNrr07Request } from "./nrr07";
+import { buildNrr07Request, NRR07_MAX_BATCH } from "./nrr07";
 import { providerFor } from "./provider";
 import { approvalFingerprint } from "./workflow";
 
@@ -55,7 +55,7 @@ export async function loadForApproval(supabase: Sb, id: string, now: Date = new 
   const fingerprint = approvalFingerprint({
     body: c.body, segmentId: c.segment_id, recipientIds: eligible.map((r) => r.contact_id), scheduledFor: c.scheduled_for, batchSize: c.batch_size, testMode: c.test_mode,
   });
-  return { c, eligible, bodies, excluded, fingerprint };
+  return { c, eligible, bodies, excluded, fingerprint, contexts };
 }
 
 export interface BatchRunResult {
@@ -83,7 +83,7 @@ export async function runBatch(supabase: Sb, id: string, opts: { scheduleId?: st
   const live = config.sendEnabled;
   const loaded = await loadForApproval(supabase, id);
   if (!loaded) return { ok: false, code: "not_found", message: "SMS campaign not found." };
-  const { c, bodies, fingerprint } = loaded;
+  const { c, bodies, fingerprint, contexts } = loaded;
   if (!c.approved_fingerprint) return { ok: false, code: "invalid", message: "Approve the campaign first." };
   if (c.approved_fingerprint !== fingerprint) return { ok: false, code: "invalid", message: "The message, audience or settings changed since approval. Review and approve again." };
   if (!opts.scheduleId && c.scheduled_for && Date.parse(c.scheduled_for) > Date.now()) return { ok: false, code: "invalid", message: "This campaign is scheduled for later." };
@@ -106,9 +106,19 @@ export async function runBatch(supabase: Sb, id: string, opts: { scheduleId?: st
   if (prepErr) return { ok: false, code: "db", message: "Couldn't prepare the batch.", dbError: prepErr };
   const p = prep as { batch_id: string | null; done?: boolean; repeat?: boolean; messages?: { customer_id: string; phone_number: string; message: string }[] };
   if (!p.batch_id) return { ok: true, data: { outcome: "done", simulation: !live, recipients: 0, repeat: false } };
+  // Every campaign message carries the verified facts and core text NRR 07 validates; the text itself is final.
+  const messages = (p.messages ?? []).map((m) => {
+    const ctx = contexts.get(m.customer_id.toLowerCase());
+    return { ...m, personalisation_json: JSON.stringify(ctx ? personalisationJson(ctx) : {}), body_core: splitCore(m.message, c.nrr_clients?.business_name ?? null).core,
+      kind: "campaign" as const, conversation_id: null, reference_id: requestId };
+  });
+  if (messages.some((m) => m.personalisation_json === "{}")) {
+    await supabase.rpc("nrr_sms_record_submission", { p_batch_id: p.batch_id, p_outcome: "rejected", p_note: "local:missing_personalisation", p_accepted: 0, p_results: null });
+    return { ok: false, code: "invalid", message: "A recipient's verified details couldn't be loaded, so the batch was not submitted. Review the audience." };
+  }
   const built = buildNrr07Request({
     requestId, batchId: p.batch_id, clientId: c.client_id, campaignId: id, deviceId: config.deviceId ?? "simulation", approved: true,
-    sendEnabled: live, messages: p.messages ?? [], maxBatch: 100,
+    sendEnabled: live, messages, maxBatch: NRR07_MAX_BATCH,
   });
   if (!built.ok) {
     await supabase.rpc("nrr_sms_record_submission", { p_batch_id: p.batch_id, p_outcome: "rejected", p_note: `local:${built.reason}`, p_accepted: 0, p_results: null });
@@ -122,6 +132,10 @@ export async function runBatch(supabase: Sb, id: string, opts: { scheduleId?: st
   const results = outcome === "simulated" || outcome === "uncertain" ? null : res.perMessage.map((m) => ({
     customer_id: m.customer_id, phone_number: m.phone_number ?? null, status: m.status, provider_message_id: m.provider_message_id ?? null,
   }));
+  if (res.outcome === "rejected" && res.note === "make_limit") {
+    await supabase.rpc("nrr_sms_record_submission", { p_batch_id: p.batch_id, p_outcome: "rejected", p_note: "make_limit", p_accepted: 0, p_results: null });
+    return { ok: false, code: "invalid", message: `NRR 07 refused the batch: it allows at most ${NRR07_MAX_BATCH} texts per request. Nothing was sent. Lower NRR_SMS_BATCH_SIZE and run the next batch.` };
+  }
   const { data: rec } = await supabase.rpc("nrr_sms_record_submission", {
     p_batch_id: p.batch_id, p_outcome: outcome, p_note: res.note ?? provider.name, p_accepted: res.acceptedCount, p_results: results,
   });

@@ -37,7 +37,8 @@ export async function dispatchReply(draftId: string, d: DispatchDeps): Promise<D
   if (error) return { status: "blocked", reason: err(error) };
   if (b.status === "blocked") return { status: "blocked", reason: b.reason };
   if (b.status === "duplicate") return { status: "duplicate" };
-  let out: { outcome: "accepted"; providerMessageId: string; internetMessageId?: string | null; executionId?: string } | { outcome: "failed" | "uncertain"; errorCode: string; error: string; executionId?: string };
+  let out: { outcome: "accepted"; providerMessageId: string; internetMessageId?: string | null; executionId?: string }
+    | { outcome: "failed" | "uncertain"; errorCode: string; error: string; executionId?: string; candidate?: { providerMessageId: string | null; internetMessageId: string | null } };
   // Verified facts from the database for NRR 13 / NRR 07, and a last check of the approved text itself.
   const ctx = await serviceContext(d, cfg.secret, b.client_id, b.customer_id, "first_name");
   const problem = ctx ? textProblems(b.body_text ?? "", ctx) : { reason: "The customer's details couldn't be verified." };
@@ -67,6 +68,10 @@ export async function dispatchReply(draftId: string, d: DispatchDeps): Promise<D
   });
   // If even recording failed, the dispatch row stays "requested": visible and never retried.
   if (fe) return { status: "uncertain", reason: "The provider answered but the result couldn't be recorded. Check before doing anything else." };
+  // Identifiers an uncertain answer carried are kept for the read-only late check (never treated as proof).
+  if (out.outcome === "uncertain" && "candidate" in out && out.candidate && (out.candidate.providerMessageId || out.candidate.internetMessageId)) {
+    await d.db.rpc("nrr_reply_dispatch_candidate", { p_secret: cfg.secret, p_request_id: requestId, p_provider_message_id: out.candidate.providerMessageId, p_internet_message_id: out.candidate.internetMessageId });
+  }
   return { status: out.outcome, reason: out.outcome === "accepted" ? undefined : out.error };
 }
 

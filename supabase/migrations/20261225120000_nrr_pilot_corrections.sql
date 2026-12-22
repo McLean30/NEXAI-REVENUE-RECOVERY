@@ -1,0 +1,348 @@
+-- =============================================================================
+-- NRR pre-pilot corrections (ADDITIVE; NOT applied to the shared DB)
+--
+-- 1. NRR 13 late confirmation: a bounded, READ-ONLY recheck of the original Make
+--    execution of an UNCERTAIN email reply. It can only move "uncertain" to
+--    "accepted" when the outgoing message's identifiers are proven; it never
+--    resends, never decides "not sent", and never touches a reply an owner has
+--    already reconciled. Every check is logged (append-only).
+-- 2. Individually personalised campaign emails: an approved snapshot of
+--    recipients, rendered by the server from each customer's verified facts and
+--    sent one by one (Brevo transactional, per-message content, no shared
+--    contact attributes). Off by default (database switch + server switch +
+--    the campaign_email pause).
+-- 3. Worker lease "reply_recheck" (one recheck worker at a time).
+-- ROLLBACK: supabase/rollbacks/20261225120000_nrr_pilot_corrections.rollback.sql
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 1. NRR 13 late confirmation
+-- -----------------------------------------------------------------------------
+alter table public.nrr_reply_dispatches
+  add column recheck_attempts               int not null default 0 check (recheck_attempts between 0 and 20),
+  add column next_recheck_at                timestamptz,
+  add column candidate_provider_message_id  text check (char_length(candidate_provider_message_id) <= 300),
+  add column candidate_internet_message_id  text check (char_length(candidate_internet_message_id) <= 300),
+  add column resolution                     text check (resolution in ('provider', 'late_confirmation', 'owner')),
+  add column late_confirmed_at              timestamptz;
+
+create table public.nrr_reply_recheck_log (
+  id            bigint generated always as identity primary key,
+  dispatch_id   uuid not null references public.nrr_reply_dispatches (id) on delete cascade,
+  client_id     uuid not null,
+  attempt       int not null,
+  outcome       text not null check (outcome in ('confirmed', 'still_unknown', 'identifiers_rejected', 'not_sent_reported', 'skipped_human_decision', 'skipped_not_uncertain')),
+  detail        text check (char_length(detail) <= 500),
+  checked_at    timestamptz not null default now()
+);
+create index nrr_reply_recheck_log_dispatch_idx on public.nrr_reply_recheck_log (dispatch_id, checked_at desc);
+create trigger nrr_reply_recheck_log_append_only before update or delete on public.nrr_reply_recheck_log for each row execute function nrr_private.append_only();
+alter table public.nrr_reply_recheck_log enable row level security;
+revoke all on table public.nrr_reply_recheck_log from anon, authenticated;
+grant select on table public.nrr_reply_recheck_log to authenticated;
+create policy "nrr staff view permitted client rows" on public.nrr_reply_recheck_log for select to authenticated using (nrr_private.can_view_client(client_id));
+
+-- At most 6 checks, backing off: 5 min, 15 min, 1 h, 4 h, 12 h, 24 h after the uncertain outcome.
+create function nrr_private.recheck_delay(p_attempt int) returns interval language sql immutable set search_path = '' as $$
+  select case p_attempt when 0 then interval '5 minutes' when 1 then interval '15 minutes' when 2 then interval '1 hour'
+                        when 3 then interval '4 hours' when 4 then interval '12 hours' else interval '24 hours' end;
+$$;
+create function nrr_private.recheck_max() returns int language sql immutable set search_path = '' as $$ select 6 $$;
+
+-- Every new uncertain Microsoft 365 reply with a Make execution id becomes eligible for rechecks.
+create function nrr_private.reply_dispatch_schedule_recheck() returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.status = 'uncertain' and new.provider = 'm365' and new.execution_id is not null and new.next_recheck_at is null and new.recheck_attempts = 0 then
+    new.next_recheck_at := now() + nrr_private.recheck_delay(0);
+  end if;
+  if new.status <> 'uncertain' then new.next_recheck_at := null; end if;
+  return new;
+end;
+$$;
+create trigger nrr_reply_dispatches_recheck before insert or update of status, execution_id on public.nrr_reply_dispatches
+  for each row execute function nrr_private.reply_dispatch_schedule_recheck();
+
+/** Service: identifiers an uncertain answer carried (e.g. pending_verification): kept for a read-only check, never treated as proof. */
+create function public.nrr_reply_dispatch_candidate(p_secret text, p_request_id uuid, p_provider_message_id text, p_internet_message_id text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  perform nrr_private.check_integration_secret(p_secret);
+  update public.nrr_reply_dispatches set candidate_provider_message_id = left(nullif(btrim(p_provider_message_id), ''), 300),
+    candidate_internet_message_id = left(nullif(btrim(p_internet_message_id), ''), 300)
+  where request_id = p_request_id and status = 'uncertain' and provider = 'm365';
+  return jsonb_build_object('status', case when found then 'stored' else 'unchanged' end);
+end;
+$$;
+
+/** Service: uncertain email replies due for a read-only recheck (none while email replies are paused). */
+create function public.nrr_reply_recheck_due(p_secret text, p_limit int default 20, p_dispatch_id uuid default null) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform nrr_private.check_integration_secret(p_secret);
+  if nrr_private.integration_paused('email_replies') then return '[]'::jsonb; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('dispatch_id', x.id, 'request_id', x.request_id, 'execution_id', x.execution_id, 'client_id', x.client_id,
+      'attempt', x.recheck_attempts, 'candidate_provider_message_id', x.candidate_provider_message_id, 'candidate_internet_message_id', x.candidate_internet_message_id) order by x.next_recheck_at)
+    from (select * from public.nrr_reply_dispatches x
+          where x.status = 'uncertain' and x.provider = 'm365' and x.execution_id is not null and x.resolution is null
+            and x.recheck_attempts < nrr_private.recheck_max()
+            and (p_dispatch_id is not null and x.id = p_dispatch_id or p_dispatch_id is null and x.next_recheck_at <= now())
+          order by x.next_recheck_at limit least(greatest(coalesce(p_limit, 20), 1), 100)) x), '[]'::jsonb);
+end;
+$$;
+
+/**
+ * Service: record one read-only recheck. "confirmed" moves an UNCERTAIN reply to
+ * accepted only with outgoing identifiers that differ from the customer's
+ * original message and aren't used by any other reply. Anything else is logged
+ * and the reply stays uncertain. A reply an owner reconciled is never changed.
+ */
+create function public.nrr_reply_recheck_result(p_secret text, p_dispatch_id uuid, p_request_id uuid, p_outcome text, p_provider_message_id text, p_internet_message_id text, p_detail text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare x public.nrr_reply_dispatches; d public.nrr_reply_drafts; v_pid text := nullif(btrim(p_provider_message_id), ''); v_imid text := nullif(btrim(p_internet_message_id), '');
+  v_outcome text := p_outcome; v_detail text := left(p_detail, 500); v_attempt int;
+begin
+  perform nrr_private.check_integration_secret(p_secret);
+  if p_outcome not in ('confirmed', 'still_unknown', 'not_sent_reported') then raise exception 'Unknown recheck outcome' using errcode = '22023'; end if;
+  select * into x from public.nrr_reply_dispatches where id = p_dispatch_id for update;
+  if x.id is null or x.request_id <> p_request_id then raise exception 'Unknown dispatch' using errcode = 'P0002'; end if;
+  v_attempt := x.recheck_attempts + 1;
+  if x.status <> 'uncertain' or x.resolution is not null then
+    insert into public.nrr_reply_recheck_log (dispatch_id, client_id, attempt, outcome, detail)
+    values (x.id, x.client_id, x.recheck_attempts, case when x.status like 'reconciled_%' then 'skipped_human_decision' else 'skipped_not_uncertain' end, 'Status ' || x.status);
+    return jsonb_build_object('status', 'unchanged', 'dispatch_status', x.status);
+  end if;
+  select * into d from public.nrr_reply_drafts where id = x.draft_id;
+  if v_outcome = 'confirmed' then
+    if v_pid is null or v_imid is null or char_length(v_pid) < 8 or v_imid !~ '^<[^<>\s]+@[^<>\s]+>$' then
+      v_outcome := 'identifiers_rejected'; v_detail := 'Both the Graph id and the internet message id of the sent message are required.';
+    elsif v_pid = d.provider_reply_to_id
+       or exists (select 1 from public.nrr_conversation_messages m where m.conversation_id = d.conversation_id and m.direction = 'inbound'
+                  and (m.provider_message_id = v_pid or lower(m.email_message_id) = lower(v_imid)))
+       or exists (select 1 from public.nrr_inbound_messages i where i.provider_message_id = v_pid or lower(i.internet_message_id) = lower(v_imid)) then
+      v_outcome := 'identifiers_rejected'; v_detail := 'The identifiers belong to the customer''s incoming email, not the sent reply.';
+    elsif exists (select 1 from public.nrr_reply_dispatches o where o.id <> x.id and (o.provider_message_id = v_pid or lower(o.internet_message_id) = lower(v_imid))) then
+      v_outcome := 'identifiers_rejected'; v_detail := 'Another reply already uses these identifiers.';
+    end if;
+  end if;
+  insert into public.nrr_reply_recheck_log (dispatch_id, client_id, attempt, outcome, detail) values (x.id, x.client_id, v_attempt, v_outcome, v_detail);
+  if v_outcome = 'confirmed' then
+    update public.nrr_reply_dispatches set status = 'accepted', provider_message_id = left(v_pid, 300), internet_message_id = left(v_imid, 300), resolution = 'late_confirmation',
+      late_confirmed_at = now(), recheck_attempts = v_attempt, error_code = null, error = null where id = x.id;
+    update public.nrr_reply_drafts set status = 'accepted', provider_message_id = left(v_pid, 300), internet_message_id = left(v_imid, 300), outcome_at = now(), error = null, updated_at = now() where id = d.id;
+    update public.nrr_conversation_messages set status = 'accepted', provider_message_id = left(v_pid, 300), email_message_id = left(v_imid, 300) where source_kind = 'reply_draft' and source_id = d.id::text;
+    insert into public.nrr_contact_touches (client_id, contact_id, channel, source_kind, source_id, status) values (d.client_id, d.contact_id, d.channel, 'direct_reply', d.id, 'sent') on conflict do nothing;
+    perform nrr_private.conversation_refresh(d.conversation_id);
+    perform nrr_private.audit(d.client_id, 'reply_draft', d.id::text, 'reply_late_confirmed', format('Uncertain reply confirmed as sent from the original Make execution (check %s).', v_attempt), '{}'::jsonb);
+    return jsonb_build_object('status', 'confirmed');
+  end if;
+  update public.nrr_reply_dispatches set recheck_attempts = v_attempt,
+    next_recheck_at = case when v_attempt >= nrr_private.recheck_max() then null else now() + nrr_private.recheck_delay(v_attempt) end where id = x.id;
+  if v_attempt >= nrr_private.recheck_max() or v_outcome = 'not_sent_reported' then
+    perform nrr_private.audit(d.client_id, 'reply_draft', d.id::text, 'reply_recheck_' || case when v_outcome = 'not_sent_reported' then 'not_sent_reported' else 'exhausted' end,
+      case when v_outcome = 'not_sent_reported' then 'The original Make execution reports nothing was sent. An owner must confirm before it is treated as not sent.'
+           else 'Automatic checks finished without proof: the reply stays uncertain until an owner reconciles it.' end, '{}'::jsonb);
+  end if;
+  return jsonb_build_object('status', v_outcome, 'attempt', v_attempt);
+end;
+$$;
+
+-- An owner's decision is recorded as the resolution (so automatic checks stop for good).
+create function nrr_private.reply_dispatch_owner_resolution() returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.status in ('reconciled_sent', 'reconciled_not_sent') and old.status = 'uncertain' then new.resolution := 'owner'; new.next_recheck_at := null; end if;
+  if old.resolution = 'owner' and new.resolution is distinct from 'owner' then raise exception 'An owner''s reconciliation can''t be changed automatically' using errcode = 'P0001'; end if;
+  return new;
+end;
+$$;
+create trigger nrr_reply_dispatches_owner_resolution before update on public.nrr_reply_dispatches for each row execute function nrr_private.reply_dispatch_owner_resolution();
+
+-- Worker lease for the recheck worker.
+alter table public.nrr_worker_leases drop constraint nrr_worker_leases_name_check;
+alter table public.nrr_worker_leases add constraint nrr_worker_leases_name_check check (name in ('followup_dispatch', 'alert_dispatch', 'daily_summary', 'reply_recheck', 'personal_email'));
+alter table public.nrr_worker_runs drop constraint nrr_worker_runs_worker_check;
+alter table public.nrr_worker_runs add constraint nrr_worker_runs_worker_check check (worker in ('followup_dispatch', 'alert_dispatch', 'daily_summary', 'reply_recheck', 'personal_email'));
+insert into public.nrr_worker_leases (name) values ('reply_recheck'), ('personal_email') on conflict do nothing;
+
+-- -----------------------------------------------------------------------------
+-- 2. Individually personalised campaign emails (off)
+-- -----------------------------------------------------------------------------
+create table nrr_private.personal_email_config (
+  id       int primary key default 1 check (id = 1),
+  enabled  boolean not null default false
+);
+insert into nrr_private.personal_email_config (id) values (1);
+
+alter table public.nrr_campaigns
+  add column delivery_mode text not null default 'brevo_campaign' check (delivery_mode in ('brevo_campaign', 'individual_personalised')),
+  add column individual_approved_at timestamptz,
+  add column individual_approved_by uuid,
+  add column individual_fingerprint text check (individual_fingerprint is null or individual_fingerprint ~ '^[0-9a-f]{64}$'),
+  add column individual_count int check (individual_count is null or individual_count >= 0);
+comment on column public.nrr_campaigns.delivery_mode is
+  'brevo_campaign: one Brevo campaign, first name only per recipient. individual_personalised: one server-rendered email per recipient (verified history), sent through Brevo transactional; no contact attributes are written.';
+
+create table public.nrr_campaign_recipient_sends (
+  id                   uuid primary key default gen_random_uuid(),
+  campaign_id          uuid not null references public.nrr_campaigns (id) on delete cascade,
+  client_id            uuid not null references public.nrr_clients (id) on delete cascade,
+  contact_id           uuid not null,
+  email                text not null check (char_length(email) <= 320),
+  status               text not null default 'approved' check (status in ('approved', 'claimed', 'accepted', 'failed', 'uncertain', 'withdrawn', 'reconciled_sent', 'reconciled_not_sent')),
+  request_id           uuid not null unique default gen_random_uuid(),
+  provider_message_id  text check (char_length(provider_message_id) <= 300),
+  rendered_sha256      text check (rendered_sha256 is null or rendered_sha256 ~ '^[0-9a-f]{64}$'),
+  source_id            text check (char_length(source_id) <= 120),
+  error                text check (char_length(error) <= 500),
+  claimed_at           timestamptz,
+  finished_at          timestamptz,
+  created_at           timestamptz not null default now(),
+  unique (campaign_id, contact_id),
+  foreign key (contact_id, client_id) references public.nrr_contacts (id, client_id) on delete cascade
+);
+create index nrr_campaign_recipient_sends_status_idx on public.nrr_campaign_recipient_sends (campaign_id, status);
+alter table public.nrr_campaign_recipient_sends enable row level security;
+revoke all on table public.nrr_campaign_recipient_sends from anon, authenticated;
+grant select on table public.nrr_campaign_recipient_sends to authenticated;
+create policy "nrr staff view permitted client rows" on public.nrr_campaign_recipient_sends for select to authenticated using (nrr_private.can_view_client(client_id));
+
+create function public.nrr_set_delivery_mode(p_campaign_id uuid, p_mode text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare c public.nrr_campaigns;
+begin
+  perform nrr_private.require_admin();
+  if p_mode not in ('brevo_campaign', 'individual_personalised') then raise exception 'Unknown delivery mode' using errcode = '22023'; end if;
+  select * into c from public.nrr_campaigns where id = p_campaign_id for update;
+  if c.id is null then raise exception 'Campaign not found' using errcode = 'P0002'; end if;
+  if c.send_status is not null or exists (select 1 from public.nrr_campaign_recipient_sends s where s.campaign_id = c.id and s.status <> 'approved') then
+    raise exception 'This campaign has already started sending' using errcode = 'P0001';
+  end if;
+  if c.delivery_mode = p_mode then return jsonb_build_object('changed', false); end if;
+  delete from public.nrr_campaign_recipient_sends where campaign_id = c.id and status = 'approved';
+  update public.nrr_campaigns set delivery_mode = p_mode, individual_approved_at = null, individual_approved_by = null, individual_fingerprint = null, individual_count = null where id = c.id;
+  perform nrr_private.audit(c.client_id, 'campaign', c.id::text, 'campaign_delivery_mode', format('Delivery mode set to %s.', p_mode), '{}'::jsonb);
+  return jsonb_build_object('changed', true);
+end;
+$$;
+
+/**
+ * Owner/admin approves the exact individual send: the server passes the
+ * fingerprint of the template + subject + basis + recipients it previewed, and
+ * the recipient count shown. The snapshot is the current final recipients
+ * (eligibility, protections, cooldowns and personalisation all applied).
+ */
+create function public.nrr_personal_email_approve(p_campaign_id uuid, p_fingerprint text, p_confirmed_count int) returns jsonb
+language plpgsql volatile security definer set search_path = '' set jit = off as $$
+declare c public.nrr_campaigns; n int;
+begin
+  perform nrr_private.require_admin();
+  select * into c from public.nrr_campaigns where id = p_campaign_id for update;
+  if c.id is null or c.delivery_mode <> 'individual_personalised' then raise exception 'Campaign not found or not in individual mode' using errcode = 'P0002'; end if;
+  if c.send_status is not null or exists (select 1 from public.nrr_campaign_recipient_sends s where s.campaign_id = c.id and s.status <> 'approved') then
+    raise exception 'This campaign has already started sending' using errcode = 'P0001';
+  end if;
+  if p_fingerprint !~ '^[0-9a-f]{64}$' then raise exception 'Invalid fingerprint' using errcode = '22023'; end if;
+  select count(*) into n from nrr_private.campaign_final_recipients(c.id);
+  if n <> p_confirmed_count then raise exception 'The audience changed (now % recipients). Review it again.', n using errcode = 'P0001'; end if;
+  if n = 0 then raise exception 'Nobody can receive this campaign' using errcode = 'P0001'; end if;
+  delete from public.nrr_campaign_recipient_sends where campaign_id = c.id and status = 'approved';
+  insert into public.nrr_campaign_recipient_sends (campaign_id, client_id, contact_id, email)
+  select c.id, c.client_id, r.contact_id, r.email from nrr_private.campaign_final_recipients(c.id) r;
+  update public.nrr_campaigns set individual_approved_at = now(), individual_approved_by = auth.uid(), individual_fingerprint = p_fingerprint, individual_count = n where id = c.id;
+  perform nrr_private.audit(c.client_id, 'campaign', c.id::text, 'campaign_individual_approved', format('Individually personalised send approved for %s recipients.', n), '{}'::jsonb);
+  return jsonb_build_object('approved', true, 'count', n);
+end;
+$$;
+
+/**
+ * Owner/admin claims the next batch. Each recipient is re-checked NOW against the
+ * final recipient rules; anyone no longer allowed is withdrawn with a reason.
+ * Needs the database switch, no campaign_email pause, the same approved
+ * fingerprint, and holds the shared per-client cap lock while reserving.
+ */
+create function public.nrr_personal_email_claim(p_campaign_id uuid, p_fingerprint text, p_limit int default 10) returns jsonb
+language plpgsql volatile security definer set search_path = '' set jit = off as $$
+declare c public.nrr_campaigns; v_ids uuid[]; v_out jsonb;
+begin
+  perform nrr_private.require_admin();
+  if not (select enabled from nrr_private.personal_email_config where id = 1) then raise exception 'Individually personalised campaign emails are not enabled' using errcode = 'P0001', detail = 'disabled'; end if;
+  if nrr_private.integration_paused('campaign_email') then raise exception 'Campaign email is paused (emergency stop)' using errcode = 'P0001', detail = 'paused'; end if;
+  select * into c from public.nrr_campaigns where id = p_campaign_id for update;
+  if c.id is null or c.delivery_mode <> 'individual_personalised' or c.individual_approved_at is null then raise exception 'Not approved for individual sending' using errcode = 'P0001'; end if;
+  if c.individual_fingerprint is distinct from p_fingerprint then raise exception 'The campaign changed since approval. Review and approve again.' using errcode = 'P0001', detail = 'not_approved'; end if;
+  perform nrr_private.cap_lock(c.client_id);
+  -- Withdraw anyone no longer in the final recipient set (opt-out, cooldown, reply, personalisation…).
+  update public.nrr_campaign_recipient_sends s set status = 'withdrawn', error = 'No longer eligible at send time (eligibility, protections or personalisation changed).', finished_at = now()
+  where s.campaign_id = c.id and s.status = 'approved'
+    and not exists (select 1 from nrr_private.campaign_final_recipients(c.id) r where r.contact_id = s.contact_id);
+  select array_agg(id) into v_ids from (select id from public.nrr_campaign_recipient_sends where campaign_id = c.id and status = 'approved'
+    order by created_at, id limit least(greatest(coalesce(p_limit, 10), 1), 50) for update skip locked) z;
+  if v_ids is null then return jsonb_build_object('claimed', '[]'::jsonb); end if;
+  update public.nrr_campaign_recipient_sends set status = 'claimed', claimed_at = now() where id = any (v_ids);
+  select jsonb_agg(jsonb_build_object('send_id', s.id, 'request_id', s.request_id, 'contact_id', s.contact_id, 'email', s.email) order by s.created_at) into v_out
+  from public.nrr_campaign_recipient_sends s where s.id = any (v_ids);
+  return jsonb_build_object('claimed', v_out, 'client_id', c.client_id, 'basis', c.personalisation_basis);
+end;
+$$;
+
+/** Owner/admin records one recipient's outcome. Accepted needs Brevo's messageId; otherwise uncertain (never resent). */
+create function public.nrr_personal_email_finish(p_send_id uuid, p_outcome text, p_provider_message_id text, p_rendered_sha256 text, p_source_id text, p_error text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare s public.nrr_campaign_recipient_sends;
+begin
+  perform nrr_private.require_admin();
+  if p_outcome not in ('accepted', 'failed', 'uncertain', 'withdrawn') then raise exception 'Unknown outcome' using errcode = '22023'; end if;
+  select * into s from public.nrr_campaign_recipient_sends where id = p_send_id for update;
+  if s.id is null then raise exception 'Unknown send' using errcode = 'P0002'; end if;
+  if s.status <> 'claimed' then return jsonb_build_object('status', 'unchanged', 'send_status', s.status); end if;
+  if p_outcome = 'accepted' and coalesce(btrim(p_provider_message_id), '') = '' then p_outcome := 'uncertain'; p_error := coalesce(p_error, 'Brevo returned no messageId'); end if;
+  update public.nrr_campaign_recipient_sends set status = p_outcome, provider_message_id = left(nullif(btrim(p_provider_message_id), ''), 300),
+    rendered_sha256 = case when p_rendered_sha256 ~ '^[0-9a-f]{64}$' then p_rendered_sha256 end, source_id = left(p_source_id, 120), error = left(p_error, 500), finished_at = now()
+  where id = s.id;
+  if p_outcome = 'accepted' then
+    insert into public.nrr_contact_touches (client_id, contact_id, channel, source_kind, source_id, status) values (s.client_id, s.contact_id, 'email', 'email_campaign', s.campaign_id, 'sent') on conflict do nothing;
+    update public.nrr_contacts set last_email_contact_at = now() where id = s.contact_id and client_id = s.client_id;
+  end if;
+  return jsonb_build_object('status', p_outcome);
+end;
+$$;
+
+/** Owner/admin settles an uncertain individual email after checking Brevo's logs. Never resends. */
+create function public.nrr_personal_email_reconcile(p_send_id uuid, p_result text, p_note text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare s public.nrr_campaign_recipient_sends;
+begin
+  perform nrr_private.require_admin();
+  if p_result not in ('sent', 'not_sent') or char_length(btrim(coalesce(p_note, ''))) < 5 then raise exception 'Choose sent or not sent and say how you checked' using errcode = '22023'; end if;
+  select * into s from public.nrr_campaign_recipient_sends where id = p_send_id for update;
+  if s.status <> 'uncertain' then raise exception 'Only an uncertain email can be reconciled' using errcode = 'P0001'; end if;
+  update public.nrr_campaign_recipient_sends set status = 'reconciled_' || p_result, error = left('Owner: ' || btrim(p_note), 500), finished_at = now() where id = s.id;
+  if p_result = 'sent' then
+    insert into public.nrr_contact_touches (client_id, contact_id, channel, source_kind, source_id, status) values (s.client_id, s.contact_id, 'email', 'email_campaign', s.campaign_id, 'sent') on conflict do nothing;
+  end if;
+  perform nrr_private.audit(s.client_id, 'campaign', s.campaign_id::text, 'campaign_individual_reconciled', format('Uncertain email reconciled as %s.', replace(p_result, '_', ' ')), '{}'::jsonb);
+  return jsonb_build_object('status', 'reconciled_' || p_result);
+end;
+$$;
+
+create function public.nrr_personal_email_summary(p_campaign_id uuid) returns jsonb language plpgsql stable security definer set search_path = '' set jit = off as $$
+declare c public.nrr_campaigns;
+begin
+  select * into c from public.nrr_campaigns where id = p_campaign_id;
+  if c.id is null or not nrr_private.can_view_client(c.client_id) then raise exception 'Campaign not found' using errcode = 'P0002'; end if;
+  return jsonb_build_object('enabled', (select enabled from nrr_private.personal_email_config where id = 1), 'paused', nrr_private.integration_paused('campaign_email'),
+    'delivery_mode', c.delivery_mode, 'approved_at', c.individual_approved_at, 'approved_count', c.individual_count, 'approved_fingerprint', c.individual_fingerprint,
+    'final_recipients', (select count(*) from nrr_private.campaign_final_recipients(c.id)),
+    'counts', coalesce((select jsonb_object_agg(status, n) from (select status, count(*) n from public.nrr_campaign_recipient_sends where campaign_id = c.id group by status) z), '{}'));
+end;
+$$;
+
+-- -----------------------------------------------------------------------------
+-- Grants
+-- -----------------------------------------------------------------------------
+revoke all on function nrr_private.recheck_delay(int), nrr_private.recheck_max(), nrr_private.reply_dispatch_schedule_recheck(), nrr_private.reply_dispatch_owner_resolution() from public, anon, authenticated;
+revoke all on function public.nrr_reply_dispatch_candidate(text, uuid, text, text), public.nrr_reply_recheck_due(text, int, uuid),
+  public.nrr_reply_recheck_result(text, uuid, uuid, text, text, text, text) from public, anon, authenticated;
+revoke all on function public.nrr_set_delivery_mode(uuid, text), public.nrr_personal_email_approve(uuid, text, int), public.nrr_personal_email_claim(uuid, text, int),
+  public.nrr_personal_email_finish(uuid, text, text, text, text, text), public.nrr_personal_email_reconcile(uuid, text, text), public.nrr_personal_email_summary(uuid) from public, anon;
+grant execute on function public.nrr_set_delivery_mode(uuid, text), public.nrr_personal_email_approve(uuid, text, int), public.nrr_personal_email_claim(uuid, text, int),
+  public.nrr_personal_email_finish(uuid, text, text, text, text, text), public.nrr_personal_email_reconcile(uuid, text, text), public.nrr_personal_email_summary(uuid) to authenticated;

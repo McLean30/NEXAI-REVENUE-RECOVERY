@@ -440,6 +440,27 @@ export async function reconcileReplyAction(input: unknown): Promise<Result> {
   refresh(p.data.conversationId); return ok(undefined);
 }
 
+/**
+ * Owner/admin: re-read the ORIGINAL Make execution of an uncertain email reply now
+ * (read-only; never runs NRR 13 again, never resends; counts toward the bound).
+ */
+export async function recheckReplyAction(input: unknown): Promise<Result<{ confirmed: boolean; message: string }>> {
+  const p = z.object({ draftId: uuid, conversationId: uuid }).strict().safeParse(input);
+  if (!p.success) return fail("invalid", "Invalid request.");
+  const a = await authorise("admin"); if (!a.ok) return a;
+  // Row Level Security: only a reply of a client this person can see is found.
+  const { data: x } = await (await db()).from("nrr_reply_dispatches").select("id").eq("draft_id", p.data.draftId).eq("status", "uncertain").eq("provider", "m365").maybeSingle();
+  if (!x) return fail("not_found", "There's no uncertain email reply to recheck.");
+  const { runReplyRecheck } = await import("@/lib/live/reply-recheck");
+  const { serviceDb } = await import("@/lib/live/service-db");
+  const r = await runReplyRecheck(serviceDb(), { dispatchId: x.id, trigger: "manual" });
+  refresh(p.data.conversationId);
+  if (!r.acquired) return fail("busy", r.errors[0] ?? "Another recheck is running. Try again in a minute.");
+  if (r.checked === 0) return ok({ confirmed: false, message: "Nothing to recheck: paused, no Make execution recorded, or the six checks are used up. Check Sent Items and reconcile." });
+  return ok(r.confirmed ? { confirmed: true, message: "Confirmed as sent from the original Make execution." }
+    : { confirmed: false, message: r.notSentReported ? "Make reports nothing was sent; please confirm in Sent Items and reconcile." : "Still not confirmed. It stays uncertain." });
+}
+
 /** Deliver a confirmed handover to the client's VERIFIED address through NRR 13. */
 export async function deliverHandoverAction(input: unknown): Promise<Result<{ status: string; reason?: string }>> {
   const p = z.object({ handoverId: uuid, conversationId: uuid }).strict().safeParse(input);

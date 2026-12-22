@@ -18,3 +18,11 @@ do $$ begin
     grant execute on function public.nrr_service_personalisation(text, uuid, uuid, text), public.nrr_followup_dispatch_hold(text, uuid, text) to anon;
   end if;
 end $$;
+
+-- Pre-pilot corrections (20261225120000), when applied: read-only late confirmation of uncertain email replies.
+do $$ begin
+  if to_regprocedure('public.nrr_reply_recheck_result(text, uuid, uuid, text, text, text, text)') is not null then
+    grant execute on function public.nrr_reply_dispatch_candidate(text, uuid, text, text), public.nrr_reply_recheck_due(text, int, uuid),
+      public.nrr_reply_recheck_result(text, uuid, uuid, text, text, text, text) to anon;
+  end if;
+end $$;

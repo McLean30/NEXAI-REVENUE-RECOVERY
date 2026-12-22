@@ -7,6 +7,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { RiNotReady } from "@/components/revenue-intelligence/shared";
 import { BASIS_LABELS, BasisSelect } from "@/components/personalisation/basis-select";
+import { IndividualDelivery } from "@/components/personalisation/individual-delivery";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
 import { getPersonalisationPreview, type PreviewKind } from "@/lib/data/personalisation";
@@ -56,6 +57,16 @@ async function Live({ searchParams }: { searchParams: PageProps<"/campaign-studi
             : <p className="text-sm"><Badge tone="navy">{BASIS_LABELS[p.basis]}</Badge></p>}
         </CardBody>
       </Card>
+
+      {p.delivery && (
+        <Card className="mt-6">
+          <CardHeader title="Delivery" description="How this email campaign reaches each recipient." />
+          <CardBody>
+            <IndividualDelivery campaignId={p.id} mode={p.delivery.mode} summary={p.delivery.summary} fingerprint={p.delivery.fingerprint}
+              canManage={staff.role === "owner" || staff.role === "admin"} serverEnabled={process.env.NRR_PERSONALISED_CAMPAIGN_EMAIL_ENABLED === "true"} />
+          </CardBody>
+        </Card>
+      )}
 
       <Card className="mt-6">
         <CardHeader title="Rendered messages" description={`Up to six recipients, as they would receive it${p.subject ? ` (subject: ${p.subject})` : ""}.`} />

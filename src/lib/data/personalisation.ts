@@ -1,6 +1,7 @@
 import "server-only";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { parseContext, renderPersonalised, type PersonalisationBasis } from "@/lib/personalisation/render";
+import { individualFingerprint, renderIndividualEmail } from "@/lib/campaigns/individual-email";
 
 export type PreviewKind = "email_campaign" | "sms_campaign" | "followup_sequence";
 export interface RenderedSample { customerId: string; label: string; ok: boolean; text: string | null; reason: string | null; sourceId: string | null; historyType: string | null }
@@ -9,6 +10,8 @@ export interface PersonalisationPreview {
   template: string; subject: string | null; total: number; ready: number; excluded: number;
   samples: RenderedSample[]; exclusions: { customerId: string; label: string; reason: string; missing: string[] }[];
   missingCounts: Record<string, number>; backHref: string;
+  /** Email campaigns: how they would be delivered, and the individual-send state. */
+  delivery: { mode: "brevo_campaign" | "individual_personalised"; summary: Record<string, unknown> | null; fingerprint: string | null } | null;
 }
 
 /**
@@ -19,10 +22,13 @@ export async function getPersonalisationPreview(kind: PreviewKind, id: string, n
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db: any = await createSupabaseServerClient();
   let name = "", template = "", subject: string | null = null, editable = false, backHref = "/campaign-studio";
+  let mode: "brevo_campaign" | "individual_personalised" = "brevo_campaign"; let fingerprint: string | null = null;
   if (kind === "email_campaign") {
-    const { data } = await db.from("nrr_campaigns").select("name, subject, email_body, send_status").eq("id", id).maybeSingle();
+    const { data } = await db.from("nrr_campaigns").select("name, subject, email_body, send_status, delivery_mode, personalisation_basis").eq("id", id).maybeSingle();
     if (!data) return null;
     name = data.name; template = data.email_body ?? ""; subject = data.subject ?? null; editable = !data.send_status; backHref = `/campaign-studio?campaign=${id}`;
+    mode = data.delivery_mode ?? "brevo_campaign";
+    if (mode === "individual_personalised") fingerprint = individualFingerprint({ id, subject: data.subject ?? "", template: data.email_body ?? "", basis: data.personalisation_basis });
   } else if (kind === "sms_campaign") {
     const { data } = await db.from("nrr_sms_campaigns").select("name, body, state").eq("id", id).maybeSingle();
     if (!data) return null;
@@ -39,6 +45,13 @@ export async function getPersonalisationPreview(kind: PreviewKind, id: string, n
   for (const raw of (p.samples ?? []) as unknown[]) {
     const ctx = parseContext(raw);
     if (!ctx) continue;
+    // Individual emails are previewed with the SAME function that sends them (subject, body and unsubscribe footer).
+    if (mode === "individual_personalised") {
+      const r = renderIndividualEmail({ subject: subject ?? "", template, ctx, clientId: p.client_id, contactId: ctx.customer_id, now });
+      samples.push({ customerId: ctx.customer_id, label: `${ctx.first_name ?? ""}`.trim() || "Customer", ok: r.ok, text: r.ok ? `Subject: ${r.subject}\n\n${r.text}` : null,
+        reason: r.ok ? null : r.reason, sourceId: r.ok ? r.sourceId : null, historyType: ctx.history?.type ?? null });
+      continue;
+    }
     const r = renderPersonalised(template, ctx, { expectedClientId: p.client_id, expectedCustomerId: ctx.customer_id, kind: kind === "followup_sequence" ? "follow_up" : "campaign", now });
     samples.push({ customerId: ctx.customer_id, label: `${ctx.first_name ?? ""}`.trim() || "Customer", ok: r.ok, text: r.ok ? r.text : null, reason: r.ok ? null : r.reason,
       sourceId: r.ok ? r.sourceId : null, historyType: ctx.history?.type ?? null });
@@ -48,5 +61,6 @@ export async function getPersonalisationPreview(kind: PreviewKind, id: string, n
     total: p.total ?? 0, ready: p.ready ?? 0, excluded: p.excluded ?? 0, samples,
     exclusions: ((p.exclusions ?? []) as { customer_id: string; label: string; reason: string; missing: string[] }[]).map((e) => ({ customerId: e.customer_id, label: e.label, reason: e.reason, missing: e.missing ?? [] })),
     missingCounts: p.missing_counts ?? {}, backHref,
+    delivery: kind === "email_campaign" ? { mode, fingerprint, summary: (await db.rpc("nrr_personal_email_summary", { p_campaign_id: id })).data ?? null } : null,
   };
 }

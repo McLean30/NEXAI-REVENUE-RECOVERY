@@ -32,6 +32,7 @@ export interface IntegrationCentre {
   dispatches: Record<string, number>;
   destinations: { id: string; name: string; email: string | null; verified: boolean }[];
   scenarios: ScenarioRow[];
+  generatedAt: string;
 }
 
 const has = (k: string) => !!process.env[k]?.trim();
@@ -59,6 +60,7 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
     supabase.from("nrr_clients").select("id, business_name, handover_email, handover_email_verified_at").neq("status", "archived").order("business_name"),
   ]);
   const migrationApplied = !controls.error;
+  const pz = await supabase.from("nrr_campaigns").select("personalisation_basis").limit(1);
   const paused = new Map<string, boolean>(((controls.data ?? []) as any[]).map((c) => [c.key, c.paused]));
   const allPaused = paused.get("all") === true;
   const chk = (keys: string[]) => {
@@ -113,6 +115,27 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
     card({ key: "sms_capture", title: "SMS reply capture (NRR 08)", status: s?.sms_capture && sms.inboundEnabled ? "ready" : "off", mode: "Off until device filtering is verified",
       detail: "Shared numbers go to the review queue; an ambiguous STOP holds the number for every client.", outstanding: [...need(["NRR_SMS_DB_SECRET"]), ...(sms.inboundEnabled ? [] : ["NRR_SMS_INBOUND_ENABLED=true"])],
       pauseKey: "sms_capture", test: null, scenario: null }),
+    card({ key: "personal_email", title: "Brevo personalised campaign emails", status: process.env.NRR_PERSONALISED_CAMPAIGN_EMAIL_ENABLED === "true" && brevoApiKey() ? "simulation" : "off",
+      mode: "One server-rendered email per recipient (verified history)", detail: "Brevo transactional; no contact attributes are written, so clients can't overwrite each other's history. Each email has an unsubscribe line.",
+      outstanding: [...(brevoApiKey() ? [] : ["BREVO_API_KEY"]), ...(process.env.NRR_PERSONALISED_CAMPAIGN_EMAIL_ENABLED === "true" ? [] : ["NRR_PERSONALISED_CAMPAIGN_EMAIL_ENABLED=true"]),
+        "Database: personal_email_config.enabled", "Controlled test to an internal address, then check Brevo's transactional log"], pauseKey: "campaign_email", test: null, scenario: null, checkKeys: ["personal_email"] }),
+    card({ key: "sms_callbacks", title: "SMS delivery callbacks (NRR 09)", status: has("NRR_INTERNAL_API_SECRET") && has("NRR_SMS_DB_SECRET") ? "simulation" : "not_configured",
+      mode: "Campaign receipts and one-to-one reply receipts", detail: "Receipts only move a message forward; unknown ids are recorded, never applied.",
+      outstanding: [...need(["NRR_INTERNAL_API_SECRET", "NRR_SMS_DB_SECRET"]), "Make: NRR 09 bearer header for /api/internal/reply-delivery (outstanding in Make)", "Enable the NRR 09 callback modules after a fictional test"],
+      pauseKey: "sms_campaigns", test: null, scenario: "9285792", checkKeys: ["sms_callbacks"] }),
+    card({ key: "sms_privacy", title: "Inbound SMS privacy verification", status: "off", mode: "Not verified", detail: "Personal messages, one-time codes and short codes must be dropped on the phone or in Make before NRR 08 posts anything.",
+      outstanding: ["Confirm the phone/Make filter (NRR 08) with fictional messages", "Then NRR_SMS_INBOUND_ENABLED=true"], pauseKey: "sms_capture", test: null, scenario: "9285766", checkKeys: ["sms_privacy"] }),
+    card({ key: "followup_workers", title: "Follow-up workers", status: cfg.followups ? "simulation" : "off", mode: "Dashboard is the only scheduler", detail: "One worker at a time (lease); every step rechecked and rendered at dispatch; NRR 11/11B advisory only.",
+      outstanding: [...(cfg.followups ? [] : ["NRR_FOLLOWUP_DISPATCH_ENABLED=true"]), "Database: followup_config.dispatch_enabled", "A scheduler calling POST /api/internal/followups/dispatch (none is created)",
+        "POST /api/internal/replies/recheck for late email confirmation (optional schedule)"], pauseKey: "followups", test: null, scenario: null, checkKeys: ["followup_workers"] }),
+    card({ key: "scanner", title: "Opportunity scanning", status: "simulation", mode: "Dashboard scanner authoritative; NRR 12 advisory", detail: "NRR 12 still uses fictional fixtures. Its reports are parsed for comparison only and never written to records.",
+      outstanding: ["NRR 12 on real data only after a reviewed change; keep the dashboard scanner as the source"], pauseKey: "scheduled_jobs", test: null, scenario: "9302287", checkKeys: ["scanner"] }),
+    card({ key: "handovers", title: "Client handovers", status: cfg.handover ? "simulation" : "off", mode: "Through NRR 13 to verified addresses",
+      detail: `${((clients.data ?? []) as any[]).filter((c) => c.handover_email_verified_at).length} verified destination(s). Whitelisted summary only; no internal notes, costs or commission.`,
+      outstanding: [...(cfg.handover ? [] : ["NRR_HANDOVER_DELIVERY_ENABLED=true"]), "Verify each client's handover address (below)"], pauseKey: "handover_delivery", test: null, scenario: "9340458", checkKeys: ["handovers"] }),
+    card({ key: "personalisation", title: "Personalisation", status: pz.error ? "not_ready" : "ready", mode: pz.error ? "Migration 20261224120000 not applied" : "Verified facts from the database",
+      detail: "First name, business name and one verified completed service or quotation. Customers without them are excluded with a reason; nobody gets a generic message.",
+      outstanding: pz.error ? ["Apply migration 20261224120000_nrr_personalisation_alignment"] : [], pauseKey: null, test: null, scenario: "9340655", checkKeys: ["personalisation"] }),
   ];
   const counts: Record<string, number> = {};
   for (const d of (disp.data ?? []) as any[]) counts[d.status] = (counts[d.status] ?? 0) + 1;
@@ -124,6 +147,7 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
     atlasRuns: [...((aRuns.data ?? []) as any[]).map((r) => ({ status: r.status, createdAt: r.created_at, kind: "conversation_assist" })),
       ...((aConv.data ?? []) as any[]).map((r) => ({ status: r.status, createdAt: r.created_at, kind: "chat" }))].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 12),
     dispatches: counts,
+    generatedAt: new Date().toISOString(),
     scenarios: SCENARIOS.map((d) => scenarioState(d, {
       env: process.env, now: new Date(),
       paused: (k) => !!k && (paused.get(k) === true || (allPaused && !["email_capture", "sms_capture"].includes(k))),

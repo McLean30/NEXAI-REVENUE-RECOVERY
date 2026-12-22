@@ -15,8 +15,9 @@
  *
  * Response: the scenario's EXISTING outputs (flat, or inside "nrr13_response")
  *   request_id, status, simulation, sent_count, retry, error
- * plus, REQUIRED before live use (see docs/make-dashboard-alignment.md):
- *   provider_message_id, internet_message_id.
+ * plus provider_message_id and internet_message_id (the SENT message's ids).
+ * Statuses: sent | simulated | pending_verification (uncertain) | duplicate_request
+ * (uncertain) | original_not_found and the other pre-send refusals | failed | error.
  *
  * Rules: a customer reply without the original message id is never requested;
  * if Make can't find the original it must answer original_not_found and send
@@ -85,7 +86,9 @@ export interface Nrr13Input {
 export type Nrr13Outcome =
   | { outcome: "accepted"; providerMessageId: string; internetMessageId: string | null; executionId: string }
   | { outcome: "failed"; errorCode: string; error: string; executionId?: string }
-  | { outcome: "uncertain"; errorCode: string; error: string; executionId?: string };
+  | { outcome: "uncertain"; errorCode: string; error: string; executionId?: string;
+      /** Ids an uncertain answer carried (e.g. pending_verification). Kept for a read-only check; never proof of sending. */
+      candidate?: { providerMessageId: string | null; internetMessageId: string | null } };
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
@@ -124,7 +127,7 @@ export function buildNrr13Request(i: Nrr13Input): { ok: true; request: Nrr13Requ
 
 /** Statuses that, by their meaning, are decided before anything is sent. */
 const PRE_SEND = new Set(["original_not_found", "not_approved", "live_disabled", "live_locked", "validation_failed", "sender_mismatch", "conversation_mismatch",
-  "recipient_mismatch", "blocked", "duplicate_request", "missing_fields"]);
+  "recipient_mismatch", "blocked", "missing_fields"]);
 
 export function interpretNrr13(run: RunResult, requestId: string): Nrr13Outcome {
   if (run.kind === "not_started") return { outcome: "failed", errorCode: `make_${run.reason}`, error: run.message.slice(0, 300) };
@@ -146,6 +149,12 @@ export function interpretNrr13(run: RunResult, requestId: string): Nrr13Outcome 
     // Nothing was sent, but only claim that when Make also says so.
     return sentCount === 0 || sentCount === null ? { outcome: "failed", errorCode: "simulation_only", error: "NRR 13 ran in simulation: nothing was sent.", executionId: x }
       : { outcome: "uncertain", errorCode: "simulation_with_sends", error: "NRR 13 said simulation but reported a send.", executionId: x };
+  }
+  // A repeated request id means an earlier run may have sent: never "definitely not sent" (Make should replay the first run's stored result).
+  if (status === "duplicate_request") return { outcome: "uncertain", errorCode: "duplicate_request", error: "NRR 13 saw this request before and didn't return the first result. Check Sent Items, then reconcile.", executionId: x };
+  if (status === "pending_verification") {
+    return { outcome: "uncertain", errorCode: "pending_verification", error: "Microsoft 365 accepted the send but it wasn't yet visible in Sent Items. NRR rechecks automatically (read-only); otherwise check Sent Items and reconcile.",
+      executionId: x, candidate: { providerMessageId: pid || null, internetMessageId: typeof o.internet_message_id === "string" ? o.internet_message_id.slice(0, 300) : null } };
   }
   if (status === "original_not_found") return { outcome: "failed", errorCode: "original_not_found", error: "Microsoft 365 couldn't find the original message, so nothing was sent.", executionId: x };
   if (PRE_SEND.has(status)) {
