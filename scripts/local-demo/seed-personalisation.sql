@@ -34,7 +34,7 @@ begin
   insert into public.nrr_segment_members (segment_id, client_id, contact_id) select seg, heat, unnest(array[k1, k2, k3, k4, k5, k6]);
   insert into public.nrr_campaigns (id, client_id, name, target_segment, subject, email_body, segment_id, personalisation_basis) values
     (camp, heat, 'Quotation follow-up (personalisation demo)', 'Personalisation demo', 'Your quotation from Glasgow Heating Solutions',
-     E'Hi {{first_name}},\n\nJust a quick note: {{history_sentence}}, and we wanted to check whether you would still like to go ahead. If you have any questions, just reply to this email.\n\nKind regards,\n{{business_name}}',
+     E'Hi {{first_name}},\n\nWe recently sent you a quotation and wanted to check whether you are still looking to get the work done. If you have any questions, just reply to this email.\n\nKind regards,\n{{business_name}}',
      seg, 'quote');
   insert into public.nrr_sms_campaigns (id, client_id, name, body, segment_id, personalisation_basis) values
     (sms, heat, 'Service reminder (personalisation demo)', 'Hi {{first_name}}, {{history_sentence}}. Would you like us to check availability for this year''s service? Glasgow Heating Solutions. Reply STOP to opt out.', seg, 'completed_service');
