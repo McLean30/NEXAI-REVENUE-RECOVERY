@@ -14,6 +14,7 @@
 | `05-environment-checklist.md` | Every environment variable, by integration: have, generate, owner, switch |
 | `06-safety-review.md` | Emergency stop, approvals, duplicates, personalisation, opt-outs, isolation |
 | `07-commissioning-checklist.md` | Step-by-step commissioning, phases 0–6, with pass conditions |
+| `../staging/README.md` | **Isolated staging (chosen test option):** create and connect the free staging project, guarded scripts, fictional data, branch-specific Vercel settings |
 | `../../scripts/db/commissioning/` | `01-backup-before-migrations.sql`, `02-verify-after-migrations.sql` (read-only) |
 
 ## Corrections made in this stage

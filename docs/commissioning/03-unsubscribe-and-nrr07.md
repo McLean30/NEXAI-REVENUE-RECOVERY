@@ -48,13 +48,25 @@ developers.brevo.com and help.brevo.com are not reachable from this environment'
 2. Brevo accepts NRR's own unsubscribe page in place of Brevo's for transactional marketing.
 3. The exact bulk-campaign tag: `{{ unsubscribe }}` is what the dashboard checks for, and the legacy `[UNSUBSCRIBE]` is also accepted.
 
-### Known gap (needs a decision, not a new feature)
+### Existing opt-outs held in Brevo: now enforced at send time (staging stage)
 
-Unsubscribes made through Brevo's own link in a **bulk** campaign stay in Brevo. Brevo blocks that address for the whole Nexai Brevo account, so it is over-suppressed across clients: safe, but not client-isolated.
+For the pilot, only individually personalised emails are used. Before any of them is sent, NRR applies **every** existing opt-out:
 
-NRR doesn't import them as suppressions. Brevo's transactional sending may not honour the marketing blocklist; to be confirmed by ChatGPT. So a customer who unsubscribed from a client's bulk campaign could still receive that client's personalised campaign.
+1. **NRR's own**, in the database at claim time, recipient by recipient:
+   - active email or all-channel suppressions: imported opt-outs, manual, reply "UNSUBSCRIBE", the unsubscribe link, SMS STOP for all channels;
+   - contacts marked as having opted out;
+   - ineligible or unverified eligibility;
+   - protections and cooldowns.
+2. **Brevo's transactional blocklist:** read in full before the batch is claimed. If it can't be read, **nothing is sent**.
+3. **Brevo's marketing unsubscribe flag** (`emailBlacklisted`, for example from an earlier bulk campaign): looked up per recipient just before sending. If it is set, the recipient is withdrawn and never sent. If the lookup fails, the recipient goes **back into the queue**, not sent.
 
-**Pilot rule until decided:** before a personalised campaign, export the client's Brevo unsubscribes and record each as an email suppression on the contact (Customer Databases → contact → Suppress, existing feature). Or don't run bulk and personalised campaigns for the same client in the pilot.
+Brevo's flags are account-wide, so they are honoured for every client. That is safe over-suppression. NRR does not turn them into client suppressions, because it can't tell which client the opt-out came from. They appear as withdrawn, with the reason, in the batch result.
+
+**Tests:**
+- unit tests for both lookups (paging, 404, errors, malformed answers);
+- SQL: a released recipient returns to the queue and is claimed again, with the same request id.
+
+**Still to test against Brevo itself** (item 7, from staging with internal addresses only): see `docs/staging/README.md` §E.
 
 ## 2. NRR 07: individual Textbee ids, uncertain outcomes and lookup time
 
