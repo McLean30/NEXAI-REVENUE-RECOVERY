@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronsLeft, ChevronsRight, FlaskConical, Menu, RotateCcw, X } from "lucide-react";
+import { ChevronDown, ChevronsLeft, ChevronsRight, FlaskConical, Menu, RotateCcw, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
@@ -26,27 +26,94 @@ interface NavListProps {
 }
 
 function NavList({ pathname, collapsed, onNavigate }: NavListProps & { pathname: string | null }) {
+  const activeGroup = NAV_GROUPS.find((g) => g.items.some((i) => isActivePath(pathname, i.href)))?.label ?? null;
+  // One category open at a time; it follows the current page when the page moves to another category
+  // (adjusted during render, so there is no flash), and the person can still close it.
+  const [open, setOpen] = useState<string | null>(activeGroup);
+  const [seenActive, setSeenActive] = useState<string | null>(activeGroup);
+  if (activeGroup !== seenActive) { setSeenActive(activeGroup); if (activeGroup) setOpen(activeGroup); }
+  const headings = useRef<(HTMLButtonElement | null)[]>([]);
+
+  // The compact sidebar keeps every icon visible: nothing is hidden behind a heading it can't show.
+  if (collapsed) {
+    return (
+      <nav aria-label="Main" className="flex flex-col gap-6">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label}>
+            <p className="sr-only">{group.label}</p>
+            <ul className="flex flex-col gap-1">
+              {group.items.map((item) => (
+                <li key={item.href}>
+                  <SidebarLink item={item} active={isActivePath(pathname, item.href)} collapsed onNavigate={onNavigate} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </nav>
+    );
+  }
+
+  function onHeadingKey(e: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    const last = NAV_GROUPS.length - 1;
+    const to = e.key === "ArrowDown" ? (index === last ? 0 : index + 1) : e.key === "ArrowUp" ? (index === 0 ? last : index - 1)
+      : e.key === "Home" ? 0 : e.key === "End" ? last : null;
+    if (to === null) return;
+    e.preventDefault();
+    headings.current[to]?.focus();
+  }
+
   return (
-    <nav aria-label="Main" className="flex flex-col gap-6">
-      {NAV_GROUPS.map((group) => (
-        <div key={group.label}>
-          <p
-            className={cn(
-              "mb-2 px-3 text-[11px] font-semibold tracking-[0.12em] text-[#7f94ae] uppercase",
-              collapsed && "sr-only",
-            )}
-          >
-            {group.label}
-          </p>
-          <ul className="flex flex-col gap-1">
-            {group.items.map((item) => (
-              <li key={item.href}>
-                <SidebarLink item={item} active={isActivePath(pathname, item.href)} collapsed={collapsed} onNavigate={onNavigate} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+    <nav aria-label="Main" className="flex flex-col gap-1">
+      {NAV_GROUPS.map((group, index) => {
+        const expanded = open === group.label;
+        const id = `nav-group-${index}`;
+        const holdsActive = group.label === activeGroup;
+        return (
+          <div key={group.label}>
+            <button
+              type="button"
+              ref={(el) => { headings.current[index] = el; }}
+              id={`${id}-heading`}
+              aria-expanded={expanded}
+              aria-controls={id}
+              onClick={() => setOpen(expanded ? null : group.label)}
+              onKeyDown={(e) => onHeadingKey(e, index)}
+              className={cn(
+                "flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-[11px] font-semibold tracking-[0.12em] uppercase transition-colors duration-150",
+                "hover:bg-white/[0.04] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6cb6ff]",
+                expanded || holdsActive ? "text-[#a9bbd1]" : "text-[#7f94ae]",
+              )}
+            >
+              <span className="min-w-0 flex-1 truncate">{group.label}</span>
+              {!expanded && holdsActive && <span className="size-1.5 shrink-0 rounded-full bg-[#4aa3f5]" aria-hidden />}
+              <ChevronDown
+                className={cn("size-3.5 shrink-0 transition-transform duration-[220ms] ease-out motion-reduce:transition-none", expanded ? "rotate-0" : "-rotate-90")}
+                aria-hidden
+              />
+            </button>
+            {/* Height animates through grid rows (no measuring, no layout jump); closed items are inert, so Tab skips them. */}
+            <div
+              id={id}
+              role="region"
+              aria-labelledby={`${id}-heading`}
+              inert={!expanded}
+              className={cn(
+                "grid transition-[grid-template-rows,opacity] duration-[220ms] ease-out motion-reduce:transition-none",
+                expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+              )}
+            >
+              <ul className="flex min-h-0 flex-col gap-1 overflow-hidden">
+                {group.items.map((item, i) => (
+                  <li key={item.href} className={cn(i === 0 && "pt-1", i === group.items.length - 1 && "pb-3")}>
+                    <SidebarLink item={item} active={isActivePath(pathname, item.href)} onNavigate={onNavigate} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        );
+      })}
     </nav>
   );
 }
