@@ -107,7 +107,7 @@ The result is labelled "simulation (fictional fixtures; not your records)" unles
 - **Send (owner/admin, batches of 10):**
   1. Each recipient is re-checked at claim time. Anyone no longer allowed, for example after an opt-out, is **withdrawn** with the reason.
   2. Each email is rendered from **that client's** verified facts.
-  3. It is sent once through Brevo transactional (`POST /v3/smtp/email`, one recipient, full text and escaped HTML, header `X-NRR-Request-Id`, tags `nrr-campaign` and `nrr-individual`, `List-Unsubscribe: <mailto:reply-to?subject=unsubscribe>`).
+  3. It is sent once through Brevo transactional (`POST /v3/smtp/email`, one recipient, full text and escaped HTML, header `X-NRR-Request-Id`, tags `nrr-campaign` and `nrr-individual`, `List-Unsubscribe: <https://…/api/unsubscribe/<token>>, <mailto:reply-to?subject=unsubscribe>`, `List-Unsubscribe-Post: List-Unsubscribe=One-Click`).
   4. An accepted email without a `messageId` is **uncertain** (never resent; an owner reconciles it).
 - **Preview = send.** The preview page renders with the same function as the send: subject, body and unsubscribe line. The send records the SHA-256 of the exact text.
 - **Isolation:** no Brevo contact attributes are written. The same email address at two clients gives two separate rows and two separate renders. Tested in SQL and in unit tests.
@@ -120,7 +120,7 @@ The result is labelled "simulation (fictional fixtures; not your records)" unles
 - **Switches:** `NRR_PERSONALISED_CAMPAIGN_EMAIL_ENABLED`, the database `personal_email_config.enabled`, and no `campaign_email` pause. All are off.
 
 **Limitations:**
-- Brevo transactional mail has no Brevo-managed unsubscribe link. Unsubscribe is a reply ("UNSUBSCRIBE", handled by the existing reply classification and suppression) plus the `List-Unsubscribe` mailto header. A one-click unsubscribe endpoint isn't built.
+- Brevo transactional mail has no Brevo-managed unsubscribe link. **Superseded in the commissioning stage:** every email now carries its own signed unsubscribe link and RFC 8058 one-click header (`/u/<token>`, `/api/unsubscribe/<token>`); unsubscribing suppresses the address immediately, for that client only. The reply option ("UNSUBSCRIBE") and the mailto header remain as additional ways. See `docs/commissioning/03-unsubscribe-and-nrr07.md`.
 - Brevo campaign reports don't include transactional sends. Results are in NRR (per-recipient rows) and in Brevo's transactional logs.
 - Untested live: Brevo transactional limits and deliverability for marketing volume; the exact `List-Unsubscribe` handling by mail providers.
 - A Brevo-campaign body that uses history tokens is still blocked (only the first-name token is allowed there).

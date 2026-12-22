@@ -42,6 +42,7 @@ All decisions are made by the NRR database: eligibility, permission, limits, dup
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | public / server / server | Web push keys (existing). | unset |
 | `NRR_HANDOVER_DELIVERY_ENABLED` | server | Real handover emails through NRR 13. | off |
 | `BREVO_API_KEY`, `NRR_CAMPAIGN_SENDING_ENABLED` | server | Existing Brevo campaigns. The key is reused for transactional follow-ups. | off |
+| `NRR_PUBLIC_BASE_URL`, `NRR_UNSUBSCRIBE_SECRET` | server | Recipient-specific unsubscribe links (`/u/<token>`, one-click `/api/unsubscribe/<token>`) in personalised campaign and follow-up emails. Base URL = the Production URL (https). Without both, those emails are never sent. See `docs/commissioning/03-unsubscribe-and-nrr07.md`. | unset = no promotional email |
 | `NRR_INBOUND_REPLIES_ENABLED`, `NRR_INBOUND_DB_SECRET`, `NRR_RELAY_API_KEY` | server | Existing email reply capture (NRR 06). **Leave as they are in Production.** | as now |
 | `NRR_SMS_INBOUND_ENABLED`, `NRR_SMS_DB_SECRET` | server | SMS reply capture (NRR 08). | off |
 
