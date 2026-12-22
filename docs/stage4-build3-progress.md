@@ -36,3 +36,9 @@ Branch `claude/nrr-multichannel-foundations` (Preview only), continuing from `13
 - [x] L2 Server-only adapters: NRR 13, NRR 07 single, NRR 09C, Brevo transactional, Atlas conversation_assist, NRR 04 detail, push/handover dispatch, follow-up worker, internal endpoints; 19 unit tests and 3 local integration tests.
 - [x] L3 UI: Send reply, Recheck phone, reconciliation, Atlas AI and handover delivery buttons, alert quiet hours, Integration Control Centre.
 - [x] L4 Docs: `docs/live-integration.md` (definitive), `docs/live-integration-test-report.md`; full verification; push for Preview.
+
+## Make–dashboard alignment (after the live integration build)
+- [x] Migration `20261224120000_nrr_personalisation_alignment` + rollback; suite `nrr-personalisation-test.sql` (43 checks).
+- [x] One renderer for every channel (`src/lib/personalisation/render.ts`); NRR 13 aligned to its existing fields; NRR 14, NRR 11B and NRR 12 adapters; NRR 07 per-message fields; NRR 10 personalisation; NRR 06 Microsoft id headers; completed-service import fields.
+- [x] Personalisation preview, basis selector, Personalise button, scenario registry (8 states) in the control centre.
+- [x] `docs/make-dashboard-alignment.md` (including the copy-paste Make changes) and `docs/make-dashboard-alignment-test-report.md`.
