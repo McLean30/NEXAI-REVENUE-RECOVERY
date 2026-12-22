@@ -130,6 +130,17 @@ begin
     and exists (select 1 from jsonb_array_elements(j -> 'exclusions') x where x ->> 'label' = 'Adam R.' and x ->> 'reason' ~ 'No quotation')
     and (j -> 'missing_counts' ->> 'no_quote')::int >= 1, j::text);
   perform pg_temp.ck('preview never includes another client''s customers', not (j::text ~ k_other::text));
+  -- An opted-out customer is listed as excluded (same rule as sending), never previewed as ready.
+  insert into public.nrr_contact_suppressions (client_id, email, reason, source, channel) select ca, email, 'unsubscribed', 'manual', 'email' from public.nrr_contacts where id = k_sarah;
+  perform pg_temp.as_user(u_op);
+  j := public.nrr_personalisation_preview('email_campaign', camp, 5);
+  execute 'reset role';
+  perform pg_temp.ck('preview: an opted-out customer is excluded ("Opted out"), not ready, and still counted in the audience',
+    (j ->> 'ready')::int = 0 and (j ->> 'total')::int = 6 and jsonb_array_length(j -> 'samples') = 0
+    and exists (select 1 from jsonb_array_elements(j -> 'exclusions') x where x ->> 'customer_id' = k_sarah::text and x ->> 'reason' = 'Opted out of marketing emails.'), j::text);
+  perform set_config('request.jwt.claim.sub', '', true);
+  update public.nrr_contact_suppressions set lift_reason = 'Test clean-up: restore eligibility' where client_id = ca and lifted_at is null
+    and email = (select email from public.nrr_contacts where id = k_sarah);
   insert into public.nrr_sms_campaigns (id, client_id, name, body, segment_id) values (gen_random_uuid(), ca, 'SMS', 'Hi {{first_name}}', seg) returning id into att;
   perform pg_temp.ck('SMS campaigns carry a basis too', (select personalisation_basis from public.nrr_sms_campaigns where id = att) = 'first_name');
   perform pg_temp.as_user(u_op);

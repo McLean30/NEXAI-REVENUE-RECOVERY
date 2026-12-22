@@ -168,12 +168,23 @@ $$;
 
 create function public.nrr_personalisation_preview(p_kind text, p_id uuid, p_limit int default 6) returns jsonb
 language plpgsql stable security definer set search_path = '' set jit = off as $$
-declare v_client uuid; v_basis text; v_ids uuid[]; v_seg uuid; s public.nrr_followup_sequences;
+declare v_client uuid; v_basis text; v_ids uuid[]; v_seg uuid; s public.nrr_followup_sequences; v_blocked jsonb := '[]';
 begin
   if p_kind = 'email_campaign' then
     select client_id, personalisation_basis, segment_id into v_client, v_basis, v_seg from public.nrr_campaigns where id = p_id;
-    select array_agg(sm.contact_id) into v_ids from public.nrr_segment_members sm join public.nrr_contacts k on k.id = sm.contact_id and k.client_id = sm.client_id
-      where sm.segment_id = v_seg and sm.excluded_at is null and k.email is not null;
+    -- Marketing eligibility first, with the same rule as the send boundary (suppressions,
+    -- opt-outs, unverified or ineligible): those customers are listed as excluded, never previewed.
+    with m as (
+      select k.id, nrr_private.segment_bucket(k.eligibility_status, x.reason, k.followups_stopped, k.opt_out_exercised, k.email) bucket,
+             coalesce(nullif(btrim(k.first_name), ''), '(no first name)') || coalesce(' ' || left(nullif(btrim(k.last_name), ''), 1) || '.', '') label
+      from public.nrr_segment_members sm join public.nrr_contacts k on k.id = sm.contact_id and k.client_id = sm.client_id
+      left join public.nrr_contact_suppressions x on x.client_id = k.client_id and x.email = k.email and x.lifted_at is null
+      where sm.segment_id = v_seg and sm.excluded_at is null and k.email is not null)
+    select array_agg(id) filter (where bucket = 'eligible'),
+           coalesce(jsonb_agg(jsonb_build_object('customer_id', id, 'label', label, 'missing', '[]'::jsonb,
+             'reason', case bucket when 'suppressed' then 'Opted out of marketing emails.' when 'unverified' then 'Marketing permission not verified.' else 'Not eligible for marketing.' end)
+             order by label) filter (where bucket <> 'eligible'), '[]')
+      into v_ids, v_blocked from m;
   elsif p_kind = 'sms_campaign' then
     select client_id, personalisation_basis, segment_id into v_client, v_basis, v_seg from public.nrr_sms_campaigns where id = p_id;
     select array_agg(sm.contact_id) into v_ids from public.nrr_segment_members sm join public.nrr_contacts k on k.id = sm.contact_id and k.client_id = sm.client_id
@@ -192,9 +203,10 @@ begin
     named as (select c, (select coalesce(nullif(btrim(k.first_name), ''), '(no first name)') || coalesce(' ' || left(nullif(btrim(k.last_name), ''), 1) || '.', '')
                          from public.nrr_contacts k where k.id = (c ->> 'customer_id')::uuid) label from ctx)
     select jsonb_build_object('client_id', v_client, 'basis', coalesce(v_basis, 'first_name'),
-      'total', count(*), 'ready', count(*) filter (where (c ->> 'ok')::boolean), 'excluded', count(*) filter (where not (c ->> 'ok')::boolean),
+      'total', count(*) + jsonb_array_length(v_blocked), 'ready', count(*) filter (where (c ->> 'ok')::boolean),
+      'excluded', count(*) filter (where not (c ->> 'ok')::boolean) + jsonb_array_length(v_blocked),
       'samples', coalesce((select jsonb_agg(z.c) from (select c from named where (c ->> 'ok')::boolean order by c ->> 'customer_id' limit greatest(1, least(coalesce(p_limit, 6), 20))) z), '[]'),
-      'exclusions', coalesce((select jsonb_agg(jsonb_build_object('customer_id', z.c ->> 'customer_id', 'label', z.label, 'reason', z.c ->> 'reason', 'missing', z.c -> 'missing'))
+      'exclusions', v_blocked || coalesce((select jsonb_agg(jsonb_build_object('customer_id', z.c ->> 'customer_id', 'label', z.label, 'reason', z.c ->> 'reason', 'missing', z.c -> 'missing'))
                                from (select c, label from named where not (c ->> 'ok')::boolean order by label limit 200) z), '[]'),
       'missing_counts', coalesce((select jsonb_object_agg(m, n) from (select m, count(*) n from named, jsonb_array_elements_text(c -> 'missing') m group by m) y), '{}'))
     from named);
