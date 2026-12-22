@@ -22,7 +22,8 @@ select '20261224120000', p.oid::regprocedure::text, pg_get_functiondef(p.oid)
 from pg_proc p
 where p.oid in ('nrr_private.campaign_protection_blocks(uuid)'::regprocedure,
                 'nrr_private.followup_audience(uuid)'::regprocedure,
-                'public.nrr_followup_dispatch_begin(text, uuid, text)'::regprocedure)
+                'public.nrr_followup_dispatch_begin(text, uuid, text)'::regprocedure,
+                'public.nrr_sms_audience(uuid)'::regprocedure)
 on conflict (migration, signature) do nothing;
 
 alter table public.nrr_campaigns
@@ -338,11 +339,58 @@ begin
 end;
 $$;
 
+
+/**
+ * For SECURITY INVOKER audience functions: why a customer can't be personalised
+ * (a reason code), or null. Only for customers the caller may see; no facts returned.
+ */
+create function nrr_private.personalisation_problem(p_contact uuid, p_basis text) returns text
+language plpgsql stable security definer set search_path = '' as $$
+declare v_client uuid; v jsonb;
+begin
+  select client_id into v_client from public.nrr_contacts where id = p_contact;
+  if v_client is null or not nrr_private.can_view_client(v_client) then return 'no_customer'; end if;
+  v := nrr_private.personalisation_context(p_contact, p_basis);
+  return case when (v ->> 'ok')::boolean then null else coalesce(v -> 'missing' ->> 0, 'unverified') end;
+end;
+$$;
+
+-- SMS audience: customers whose text can't be personalised from verified facts are excluded (reason missing_personalisation).
+create or replace function public.nrr_sms_audience(p_sms_campaign_id uuid)
+returns table (contact_id uuid, phone_e164 text, first_name text, previous_service text, next_service_due date, reason text)
+language sql stable security invoker set search_path = '' as $$
+  with camp as (select id, client_id, segment_id, personalisation_basis from public.nrr_sms_campaigns where id = p_sms_campaign_id),
+  base as (
+    select c.*, nrr_private.contact_sms_number(c.mobile_e164, c.phone) num, camp.personalisation_basis basis
+    from camp join public.nrr_contacts c on c.client_id = camp.client_id
+    where camp.segment_id is null
+       or exists (select 1 from public.nrr_segment_members sm where sm.segment_id = camp.segment_id and sm.contact_id = c.id and sm.excluded_at is null)
+  ),
+  judged as (
+    select b.id, b.num, b.first_name, b.previous_service, b.next_service_due, b.created_at,
+      case
+        when b.num is null then 'no_mobile'
+        when exists (select 1 from public.nrr_contact_suppressions s where s.client_id = b.client_id and s.lifted_at is null
+                      and ((s.phone_e164 = b.num) or (s.channel = 'all' and s.email is not null and s.email = b.email))) then 'sms_opt_out'
+        when b.sms_eligibility_status <> 'verified_eligible' then 'not_verified_for_sms'
+        when b.followups_stopped then 'followups_stopped'
+        when exists (select 1 from public.nrr_inbound_sms i where i.client_id = b.client_id and i.sender_e164 = b.num and i.opt_out <> 'none' and i.reviewed_at is null) then 'opt_out_under_review'
+        when nrr_private.personalisation_problem(b.id, b.basis) is not null then 'missing_personalisation'
+        else null end reason
+    from base b
+  )
+  select j.id, j.num, j.first_name, j.previous_service, j.next_service_due,
+    case when j.reason is null and row_number() over (partition by j.num, (j.reason is null) order by j.created_at, j.id) > 1 then 'duplicate_number' else coalesce(j.reason, 'eligible') end
+  from judged j;
+$$;
+
 -- -----------------------------------------------------------------------------
 -- Grants. Staff functions check access inside. Service functions stay closed to
 -- every API role until activation (scripts/db/live-integration-grant-service-functions.sql).
 -- -----------------------------------------------------------------------------
 revoke all on function nrr_private.usable_first_name(text), nrr_private.usable_history_text(text), nrr_private.personalisation_context(uuid, text) from public, anon, authenticated;
+revoke all on function nrr_private.personalisation_problem(uuid, text) from public, anon;
+grant execute on function nrr_private.personalisation_problem(uuid, text) to authenticated;
 revoke all on function public.nrr_personalisation_contexts(uuid, uuid[], text), public.nrr_set_personalisation_basis(text, uuid, text),
   public.nrr_personalisation_preview(text, uuid, int), public.nrr_service_personalisation(text, uuid, uuid, text), public.nrr_followup_dispatch_hold(text, uuid, text) from public, anon, authenticated;
 grant execute on function public.nrr_personalisation_contexts(uuid, uuid[], text), public.nrr_set_personalisation_basis(text, uuid, text),

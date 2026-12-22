@@ -93,6 +93,8 @@ const FITS: Record<ContactFieldKey, ContentKind[]> = {
   sms_consent_date: ["date"],
   postcode: ["code", "text", "name"],
   next_service_due: ["date"],
+  last_completed_service: ["text", "name", "full_name"],
+  last_service_date: ["date"],
   customer_value: ["money", "number"],
   quote_reference: ["code", "text", "number"],
 };

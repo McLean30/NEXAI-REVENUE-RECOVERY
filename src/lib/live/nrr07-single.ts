@@ -1,20 +1,27 @@
 /**
  * One approved SMS (a direct reply or a follow-up step) through NRR 07, using
  * the existing request/response contract with one recipient plus references:
- *   kind: "direct_reply" | "followup", conversation_id, reference_id.
+ *   kind: "direct_reply" | "followup", conversation_id, reference_id (top level AND on the
+ *   message), plus the per-message personalisation_json and body_core NRR 07 validates.
  * The request is LIVE (send_enabled true, simulation false). If Make answers in
  * simulation, nothing was sent: "failed", never "accepted".
  */
 import { buildNrr07Request } from "@/lib/sms/nrr07";
 import type { SmsProvider } from "@/lib/sms/provider";
 
-export interface SingleSms { requestId: string; clientId: string; campaignRef: string; conversationId: string | null; customerId: string; phone: string; message: string; deviceRef: string; kind: "direct_reply" | "followup" }
+export interface SingleSms {
+  requestId: string; clientId: string; campaignRef: string; conversationId: string | null; customerId: string; phone: string; message: string; deviceRef: string;
+  kind: "direct_reply" | "followup";
+  /** Verified facts (database) and the core text, as NRR 07's per-message personalisation_json / body_core. */
+  personalisation?: Record<string, unknown> | null; bodyCore?: string;
+}
 export type SingleSmsOutcome = { outcome: "accepted"; providerMessageId: string } | { outcome: "failed" | "uncertain"; errorCode: string; error: string };
 
 export async function sendSingleSms(s: SingleSms, provider: SmsProvider): Promise<SingleSmsOutcome> {
   if (provider.name !== "make_textbee") return { outcome: "failed", errorCode: "not_configured", error: "The live NRR 07 provider isn't configured." };
   const built = buildNrr07Request({ requestId: s.requestId, batchId: s.requestId, clientId: s.clientId, campaignId: s.campaignRef, deviceId: s.deviceRef, approved: true, sendEnabled: true,
-    messages: [{ customer_id: s.customerId, phone_number: s.phone, message: s.message }], maxBatch: 1 });
+    messages: [{ customer_id: s.customerId, phone_number: s.phone, message: s.message, personalisation_json: JSON.stringify(s.personalisation ?? {}),
+      body_core: s.bodyCore ?? s.message, kind: s.kind, conversation_id: s.conversationId, reference_id: s.requestId }], maxBatch: 1 });
   if (!built.ok) return { outcome: "failed", errorCode: `local_${built.reason}`, error: "The text failed a final local check." };
   const req = { ...built.request, kind: s.kind, conversation_id: s.conversationId, reference_id: s.requestId };
   const res = await provider.submit(req);

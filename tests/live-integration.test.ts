@@ -5,7 +5,7 @@ import { buildNrr13Request, interpretNrr13, sendViaNrr13, textToSafeHtml } from 
 import { parseNrr09c, presendFromRun } from "@/lib/live/nrr09c";
 import { sendTransactional } from "@/lib/live/brevo-transactional";
 import { sendSingleSms } from "@/lib/live/nrr07-single";
-import { dispatchAlerts, dispatchReply, runFollowupWorker } from "@/lib/live/dispatch";
+import { dispatchAlerts, dispatchFollowupAttempt, dispatchReply, runFollowupWorker } from "@/lib/live/dispatch";
 import { internalAuth } from "@/lib/live/internal-api";
 import { detailedFromNrr04 } from "@/lib/conversations/nrr04-detail";
 import { makeAssist } from "@/lib/live/atlas-assist";
@@ -34,7 +34,10 @@ describe("live switches", () => {
     const c = liveConfig({});
     expect([c.email.enabled, c.sms.enabled, c.presend.enabled, c.followups, c.atlasAssist, c.push, c.handover]).toEqual([false, false, false, false, false, false, false]);
     expect(c.presend.scenarioId).toBe(9339212);
-    expect(emailReadiness(c).join(" ")).toMatch(/NRR13_SCENARIO_ID/);
+    // NRR 13 now exists (9340458): its id alone never makes the integration ready.
+    expect(c.email.scenarioId).toBe(9340458);
+    expect(emailReadiness(c).join(" ")).toMatch(/NRR_M365_MAILBOX/);
+    expect(emailReadiness(c).join(" ")).toMatch(/NRR_M365_REPLIES_ENABLED/);
     expect(smsReadiness(c).join(" ")).toMatch(/NRR_PRESEND_CHECK_ENABLED/);
     expect(emailReadiness(liveConfig(LIVE_EMAIL))).toEqual([]);
   });
@@ -134,11 +137,24 @@ describe("reply dispatch orchestration", () => {
       if (url.endsWith("/run")) { req = JSON.parse(String(init?.body)).data.request_id; return Response.json({ executionId: "exec-fictional-0002" }); }
       return Response.json({ status: "SUCCESS", outputs: { nrr13_response: { request_id: req, status: "sent", provider_message_id: "AAMk-new" } } });
     }) as unknown as typeof fetch };
-    const db = fakeDb({ nrr_reply_dispatch_begin: begin, nrr_reply_dispatch_finish: () => ({ status: "accepted" }) });
+    const ctx = () => ({ ok: true, missing: [], client_id: CID, customer_id: CID, business_name: "Clyde", first_name: "Sam", basis: "first_name", history: null, source_id: `contact:${CID}` });
+    const db = fakeDb({ nrr_reply_dispatch_begin: begin, nrr_service_personalisation: ctx, nrr_reply_dispatch_finish: () => ({ status: "accepted" }) });
     expect(await dispatchReply(CID, { db, env: LIVE_EMAIL, fetchImpl: m.f, sleep: noSleep })).toEqual({ status: "accepted", reason: undefined });
     expect(db.calls.find((c) => c.fn === "nrr_reply_dispatch_finish")?.args).toMatchObject({ p_outcome: "accepted", p_provider_message_id: "AAMk-new" });
-    const db2 = fakeDb({ nrr_reply_dispatch_begin: begin });
+    const db2 = fakeDb({ nrr_reply_dispatch_begin: begin, nrr_service_personalisation: ctx });
     expect((await dispatchReply(CID, { db: db2, env: LIVE_EMAIL, fetchImpl: m.f, sleep: noSleep })).status).toBe("uncertain");
+  });
+  it("unverifiable customer details or a leftover placeholder: recorded as not sent, Make never called", async () => {
+    const m = fakeMake({});
+    const begin = (body: string) => () => ({ status: "ready", channel: "email", client_id: CID, client_name: "Clyde", conversation_id: CID, customer_id: CID, draft_id: CID, version: 1, to: "e@customer.test",
+      subject: "Re: x", body_text: body, reply_to_message_id: "AAMk-orig", internet_message_id: null, provider_conversation_id: null });
+    const db = fakeDb({ nrr_reply_dispatch_begin: begin("Hello"), nrr_reply_dispatch_finish: () => ({ status: "failed" }) });
+    expect((await dispatchReply(CID, { db, env: LIVE_EMAIL, fetchImpl: m.f, sleep: noSleep })).status).toBe("failed");
+    expect(db.calls.find((c) => c.fn === "nrr_reply_dispatch_finish")?.args).toMatchObject({ p_outcome: "failed", p_error_code: "local_revalidation" });
+    const ctx = () => ({ ok: true, missing: [], client_id: CID, customer_id: CID, business_name: "Clyde", first_name: "Sam", basis: "first_name", history: null, source_id: `contact:${CID}` });
+    const db2 = fakeDb({ nrr_reply_dispatch_begin: begin("Hi {{first_name}}, thanks"), nrr_service_personalisation: ctx, nrr_reply_dispatch_finish: () => ({ status: "failed" }) });
+    expect((await dispatchReply(CID, { db: db2, env: LIVE_EMAIL, fetchImpl: m.f, sleep: noSleep })).reason).toMatch(/placeholder/);
+    expect(m.calls).toHaveLength(0);
   });
   it("without the integration secret nothing happens", async () => {
     const db = fakeDb({});
@@ -225,3 +241,33 @@ describe("Atlas conversation_assist (NRR 10)", () => {
     expect(String(started.p_token_sha256)).toMatch(/^[0-9a-f]{64}$/);
   });
 });
+
+describe("follow-up dispatch personalisation", () => {
+  const ENV = { NRR_INTEGRATION_DB_SECRET: SECRET, NRR_FOLLOWUP_DISPATCH_ENABLED: "true", BREVO_API_KEY: "fictional-brevo-key-0123456789abcdef" };
+  const ctx = (o: Record<string, unknown> = {}) => ({ ok: true, missing: [], client_id: CID, customer_id: RID, business_name: "Clyde Boilers", first_name: "John", basis: "completed_service",
+    history: { type: "completed_service", description: "boiler service", date: "2025-03-14", source_id: "job:1" }, source_id: "job:1", ...o });
+  const begin = (personalisation: unknown, body_template = "Hi {{first_name}}, {{history_sentence}}. Shall we book this year's?") => () => ({
+    status: "ready", attempt_id: RID, client_id: CID, client_name: "Clyde Boilers", customer_id: RID, channel: "email", to: "john@customer.test", first_name: "John",
+    sender: "office@clyde.test", subject: "Your service", body_template, personalisation });
+  it("renders from the verified facts and sends that text", async () => {
+    const f = vi.fn(async () => Response.json({ messageId: "<brevo-1@smtp>" }, { status: 201 }));
+    const db = fakeDb({ nrr_followup_dispatch_begin: begin(ctx()), nrr_followup_dispatch_finish: () => ({ status: "accepted" }) });
+    const r = await dispatchFollowupAttempt(RID, { db, env: ENV, fetchImpl: f as unknown as typeof fetch, now: () => new Date("2026-12-22T12:00:00Z") });
+    expect(r.status).toBe("accepted");
+    const sent = JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(sent.textContent).toBe("Hi John, we completed your boiler service last March. Shall we book this year's?");
+  });
+  it("missing facts or a bad template: held for review, nothing sent", async () => {
+    for (const [p, tpl] of [[ctx({ ok: false, missing: ["no_first_name"], first_name: null, reason: "No first name on the customer record." }), undefined],
+                            [ctx(), "Hi {{first_name}}, {{discount}}"], [ctx({ customer_id: CID }), undefined], [null, undefined]] as const) {
+      const f = vi.fn();
+      const db = fakeDb({ nrr_followup_dispatch_begin: begin(p, tpl as string | undefined), nrr_followup_dispatch_hold: () => ({ status: "held" }) });
+      const r = await dispatchFollowupAttempt(RID, { db, env: ENV, fetchImpl: f as unknown as typeof fetch });
+      expect(r.status).toBe("blocked");
+      expect(r.reason).toMatch(/^Held for personalisation review/);
+      expect(f).not.toHaveBeenCalled();
+      expect(db.calls.map((c) => c.fn)).toEqual(["nrr_followup_dispatch_begin", "nrr_followup_dispatch_hold"]);
+    }
+  });
+});
+

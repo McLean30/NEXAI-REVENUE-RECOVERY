@@ -11,7 +11,8 @@ import "server-only";
  */
 
 import { randomUUID } from "node:crypto";
-import { checkSmsBody, personalise } from "./compose";
+import { checkSmsBody } from "./compose";
+import { parseContext, renderPersonalised, type PersonalisationBasis, type VerifiedContext } from "@/lib/personalisation/render";
 import { inQuietHours, readSmsConfig, type SmsConfig } from "./config";
 import { freshAvailability, type DeviceHeartbeat } from "./device-health";
 import { buildNrr07Request } from "./nrr07";
@@ -23,16 +24,38 @@ type Sb = any;
 
 export interface AudienceRow { contact_id: string; phone_e164: string; first_name: string | null; previous_service: string | null; next_service_due: string | null; reason: string }
 
-export async function loadForApproval(supabase: Sb, id: string) {
+export interface PersonalisationExclusion { contact_id: string; reason: string }
+
+/**
+ * The approvable audience: eligible rows whose message renders from VERIFIED
+ * facts (mandatory personalisation). Anyone else is excluded with a reason and
+ * never receives a generic text.
+ */
+export async function loadForApproval(supabase: Sb, id: string, now: Date = new Date()) {
   const { data: c } = await supabase.from("nrr_sms_campaigns").select("*, nrr_clients(business_name)").eq("id", id).maybeSingle();
   if (!c) return null;
   const { data: rows, error } = await supabase.rpc("nrr_sms_audience", { p_sms_campaign_id: id });
   if (error) return null;
-  const eligible = ((rows ?? []) as AudienceRow[]).filter((r) => r.reason === "eligible" && (!c.test_mode || (c.test_numbers ?? []).includes(r.phone_e164)));
+  const candidates = ((rows ?? []) as AudienceRow[]).filter((r) => r.reason === "eligible" && (!c.test_mode || (c.test_numbers ?? []).includes(r.phone_e164)));
+  const basis = (c.personalisation_basis ?? "first_name") as PersonalisationBasis;
+  const contexts = new Map<string, VerifiedContext>();
+  if (candidates.length) {
+    const { data: ctxRows, error: ce } = await supabase.rpc("nrr_personalisation_contexts", { p_client_id: c.client_id, p_contact_ids: candidates.map((r) => r.contact_id), p_basis: basis });
+    if (!ce) for (const x of (ctxRows ?? []) as unknown[]) { const v = parseContext(x); if (v) contexts.set(v.customer_id, v); }
+  }
+  const eligible: AudienceRow[] = [];
+  const bodies: Record<string, string> = {};
+  const excluded: PersonalisationExclusion[] = [];
+  for (const r of candidates) {
+    const out = renderPersonalised(c.body, contexts.get(r.contact_id.toLowerCase()) ?? null, {
+      expectedClientId: c.client_id, expectedCustomerId: r.contact_id, kind: "campaign", now, extra: { next_service_due: r.next_service_due },
+    });
+    if (out.ok) { eligible.push(r); bodies[r.contact_id] = out.text; } else excluded.push({ contact_id: r.contact_id, reason: out.reason });
+  }
   const fingerprint = approvalFingerprint({
     body: c.body, segmentId: c.segment_id, recipientIds: eligible.map((r) => r.contact_id), scheduledFor: c.scheduled_for, batchSize: c.batch_size, testMode: c.test_mode,
   });
-  return { c, eligible, fingerprint };
+  return { c, eligible, bodies, excluded, fingerprint };
 }
 
 export interface BatchRunResult {
@@ -60,7 +83,7 @@ export async function runBatch(supabase: Sb, id: string, opts: { scheduleId?: st
   const live = config.sendEnabled;
   const loaded = await loadForApproval(supabase, id);
   if (!loaded) return { ok: false, code: "not_found", message: "SMS campaign not found." };
-  const { c, eligible, fingerprint } = loaded;
+  const { c, bodies, fingerprint } = loaded;
   if (!c.approved_fingerprint) return { ok: false, code: "invalid", message: "Approve the campaign first." };
   if (c.approved_fingerprint !== fingerprint) return { ok: false, code: "invalid", message: "The message, audience or settings changed since approval. Review and approve again." };
   if (!opts.scheduleId && c.scheduled_for && Date.parse(c.scheduled_for) > Date.now()) return { ok: false, code: "invalid", message: "This campaign is scheduled for later." };
@@ -73,11 +96,6 @@ export async function runBatch(supabase: Sb, id: string, opts: { scheduleId?: st
     // A separate, fresh pre-send availability check is required; stale or unknown health never authorises sending.
     const fresh = freshAvailability(await latestDeviceCheck(supabase, config.deviceId), now);
     if (!fresh.ok) return { ok: false, code: "invalid", message: fresh.reason! };
-  }
-  const clientName = c.nrr_clients?.business_name ?? "";
-  const bodies: Record<string, string> = {};
-  for (const r of eligible) {
-    bodies[r.contact_id] = personalise(c.body, { first_name: r.first_name, business_name: clientName, previous_service: r.previous_service, next_service_due: r.next_service_due });
   }
   const requestId = randomUUID();
   const { data: prep, error: prepErr } = await supabase.rpc("nrr_sms_prepare_batch", {

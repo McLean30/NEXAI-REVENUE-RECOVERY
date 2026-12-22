@@ -20,6 +20,7 @@ drop function if exists public.nrr_personalisation_preview(text, uuid, int);
 drop function if exists public.nrr_set_personalisation_basis(text, uuid, text);
 drop function if exists public.nrr_service_personalisation(text, uuid, uuid, text);
 drop function if exists public.nrr_personalisation_contexts(uuid, uuid[], text);
+drop function if exists nrr_private.personalisation_problem(uuid, text);
 drop function if exists nrr_private.personalisation_context(uuid, text);
 drop function if exists nrr_private.usable_history_text(text);
 drop function if exists nrr_private.usable_first_name(text);

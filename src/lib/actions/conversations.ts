@@ -155,6 +155,37 @@ export async function simulateReplyAction(input: unknown): Promise<Result<{ stat
   refresh(p.data.conversationId); return ok({ status: r.data.status, duplicate: !!r.data.duplicate });
 }
 
+// ============================================================ Personalisation
+/** The database's verified facts for one customer of one client (staff function; other clients' customers never come back). */
+async function verifiedContext(clientId: string, contactId: string, basis: "first_name" | "completed_service" | "quote") {
+  const { parseContext } = await import("@/lib/personalisation/render");
+  const { data, error } = await (await db()).rpc("nrr_personalisation_contexts", { p_client_id: clientId, p_contact_ids: [contactId], p_basis: basis });
+  if (error || !Array.isArray(data) || !data[0]) return null;
+  return parseContext(data[0]);
+}
+
+/**
+ * A personalised draft for review from the person's core text: deterministic by
+ * default, NRR 14 when enabled. It only fills the composer; saving, approval and
+ * sending go through the normal draft flow (and are re-checked there).
+ */
+export async function personalisedDraftAction(input: unknown): Promise<Result<{ status: string; draft: string; reason?: string; provider: string; sourceId?: string }>> {
+  const p = z.object({ conversationId: uuid, channel: z.enum(["email", "sms"]), core: z.string().trim().min(1).max(4000) }).strict().safeParse(input);
+  if (!p.success) return fail("invalid", "Write the core message first.");
+  const a = await authorise("edit"); if (!a.ok) return a;
+  const { getThread } = await import("@/lib/data/conversations");
+  const t = await getThread(p.data.conversationId);
+  if (!t || t === "not_ready") return fail("not_ready", "Conversation not available.");
+  const ctx = await verifiedContext(t.clientId, t.contactId, "first_name");
+  const { liveConfig } = await import("@/lib/live/config");
+  const { makeApiConfig } = await import("@/lib/integrations/make-api");
+  const { personalisedDraft } = await import("@/lib/live/nrr14");
+  const cfg = liveConfig(); const make = makeApiConfig();
+  const r = await personalisedDraft({ ctx, expectedClientId: t.clientId, expectedCustomerId: t.contactId, channel: p.data.channel, kind: "reply", core: p.data.core,
+    classification: t.lead?.classification ?? null, now: new Date() }, cfg.nrr14.enabled && make ? { cfg: make, scenarioId: cfg.nrr14.scenarioId } : null);
+  return ok(r.status === "draft_for_review" ? { status: r.status, draft: r.draft, provider: r.provider, sourceId: r.source_id } : { status: r.status, draft: "", reason: r.reason, provider: r.provider });
+}
+
 // ============================================================ Atlas assistance
 export async function runAssistAction(input: unknown): Promise<Result<AssistOutput>> {
   const p = z.object({ conversationId: uuid, mode: z.enum(["local", "mock_agent", "make"]) }).strict().safeParse(input);
@@ -175,7 +206,10 @@ export async function runAssistAction(input: unknown): Promise<Result<AssistOutp
     const { liveConfig } = await import("@/lib/live/config");
     if (!liveConfig().atlasAssist) return fail("disabled", "Atlas AI (NRR 10) isn't enabled on this server. Use the local rules.");
     const { makeAssist } = await import("@/lib/live/atlas-assist");
-    out = await makeAssist(await db(), assistInput, { conversationId: t.id, clientId: t.clientId, operatorId: a.userId });
+    const ctx = await verifiedContext(t.clientId, t.contactId, "first_name");
+    const { personalisationJson } = await import("@/lib/personalisation/render");
+    out = await makeAssist(await db(), assistInput, { conversationId: t.id, clientId: t.clientId, operatorId: a.userId, customerId: t.contactId,
+      personalisation: ctx ? personalisationJson(ctx) : null });
   } else {
     out = p.data.mode === "mock_agent" ? parseAgentAnswer(mockAgent(assistInput), assistInput) : localAssist(assistInput);
   }

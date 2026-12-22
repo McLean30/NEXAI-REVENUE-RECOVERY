@@ -36,6 +36,9 @@ export interface ContactImportRow {
   sms_opt_out: boolean;
   postcode: string | null;
   next_service_due: string | null;
+  /** Completed-service history (verified source for personalised messages). */
+  last_completed_service: string | null;
+  last_service_date: string | null;
   /** Known historical value in pence; null = unknown (never 0 for unknown). */
   historical_value_pence: number | null;
   quote_refs: string[];
@@ -488,10 +491,12 @@ export function validateRows(
       sms_opt_out: smsOptOut,
       postcode,
       next_service_due: nextServiceDue,
+      last_completed_service: text("last_completed_service"),
+      last_service_date: date("last_service_date"),
       historical_value_pence: historicalValue,
       quote_refs: quoteRefs,
     };
-    if (record.last_purchase_date || record.previous_service || record.previous_category) summary.withPurchaseHistory++;
+    if (record.last_purchase_date || record.previous_service || record.previous_category || record.last_completed_service) summary.withPurchaseHistory++;
     const seg = record.previous_category ?? record.previous_service;
     if (seg) segmentCounts.set(seg, (segmentCounts.get(seg) ?? 0) + 1);
     const status: RowStatus = issues.some((i) => REVIEW_CODES.has(i.code)) ? "review" : "valid";
@@ -574,6 +579,8 @@ const rowObject = z
     sms_opt_out: z.boolean().default(false),
     postcode: z.string().trim().min(2).max(10).regex(/^[A-Z0-9][A-Z0-9 -]{1,9}$/).nullable().default(null),
     next_service_due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
+    last_completed_service: optText(200).default(null),
+    last_service_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
     historical_value_pence: z.number().int().min(0).max(100_000_000_000).nullable().default(null),
     quote_refs: z.array(optText(100).unwrap()).max(20).default([]),
   })

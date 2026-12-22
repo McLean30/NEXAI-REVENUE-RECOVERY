@@ -47,6 +47,8 @@ begin
     (gen_random_uuid(), ca, k_sarah, 'boiler installation (quote only)', 'quotation_issued', null);
 
   update public.nrr_contacts set eligibility_status = 'verified_eligible', eligibility_reason = 'documented_consent' where client_id = ca;
+  update public.nrr_contacts set mobile_e164 = case when id = k_sarah then '+447700900711' else '+447700900712' end, sms_eligibility_status = 'verified_eligible',
+    sms_consent_source = 'Fictional form', sms_consent_date = current_date - 20 where id in (k_sarah, k_none);
 
   -- 1. Names
   perform pg_temp.ck('first name kept', nrr_private.usable_first_name(' Sarah ') = 'Sarah');
@@ -130,6 +132,15 @@ begin
   perform pg_temp.ck('preview never includes another client''s customers', not (j::text ~ k_other::text));
   insert into public.nrr_sms_campaigns (id, client_id, name, body, segment_id) values (gen_random_uuid(), ca, 'SMS', 'Hi {{first_name}}', seg) returning id into att;
   perform pg_temp.ck('SMS campaigns carry a basis too', (select personalisation_basis from public.nrr_sms_campaigns where id = att) = 'first_name');
+  perform pg_temp.as_user(u_op);
+  perform pg_temp.ck('SMS audience: no first name -> missing_personalisation, verified -> eligible',
+    (select reason from public.nrr_sms_audience(att) where contact_id = k_none) = 'missing_personalisation'
+    and (select reason from public.nrr_sms_audience(att) where contact_id = k_sarah) = 'eligible',
+    (select string_agg(contact_id::text || '=' || reason, ',') from public.nrr_sms_audience(att)));
+  perform pg_temp.ck('reason helper returns no facts and refuses other clients', nrr_private.personalisation_problem(k_none, 'first_name') = 'no_first_name'
+    and nrr_private.personalisation_problem(k_other, 'first_name') = 'no_customer');
+  execute 'reset role';
+  perform set_config('request.jwt.claim.sub', '', true);
 
   -- 5. Follow-ups: audience reason, raw template + verified context, hold
   insert into public.nrr_intel_settings (client_id, email_cooldown_days, sms_cooldown_days, cross_channel_cooldown_days) values (ca, 1, 1, 1)

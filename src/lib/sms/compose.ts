@@ -6,14 +6,19 @@
 
 import { analyseSms, MAX_SMS_SEGMENTS, type SegmentInfo } from "./segments";
 
-/** Placeholders an SMS may use. Values come from the customer record; blanks use the fallback. */
-export const SMS_PLACEHOLDERS = ["first_name", "business_name", "previous_service", "next_service_due"] as const;
+/**
+ * Placeholders an SMS may use. Values come only from the verified customer
+ * facts (lib/personalisation/render.ts); a customer missing a needed fact is
+ * excluded for review, never sent a generic text.
+ */
+export const SMS_PLACEHOLDERS = ["first_name", "business_name", "previous_service", "next_service_due", "history_description", "history_when", "history_sentence", "quote_reference"] as const;
 export type SmsPlaceholder = (typeof SMS_PLACEHOLDERS)[number];
 
 export const DEFAULT_OPT_OUT = "Reply STOP to opt out.";
 
 /** Realistic worst-case widths used for the segment estimate (names vary in length). */
-const WORST_CASE: Record<SmsPlaceholder, number> = { first_name: 12, business_name: 30, previous_service: 30, next_service_due: 11 };
+const WORST_CASE: Record<SmsPlaceholder, number> = { first_name: 12, business_name: 30, previous_service: 30, next_service_due: 17, history_description: 40, history_when: 17,
+  history_sentence: 75, quote_reference: 20 };
 
 export interface PersonalisationValues {
   first_name?: string | null;
@@ -29,7 +34,11 @@ export function placeholdersIn(body: string): string[] {
   return [...new Set([...body.matchAll(TOKEN)].map((m) => m[1]))];
 }
 
-/** Fill placeholders. A missing first name becomes "there" (e.g. "Hi there"); other blanks are removed cleanly. */
+/**
+ * DISPLAY-ONLY preview with sample values (the composer's phone mock-up). Real
+ * texts are rendered by renderPersonalised from verified facts, which holds a
+ * customer instead of falling back to "there".
+ */
 export function personalise(body: string, v: PersonalisationValues): string {
   return body
     .replace(TOKEN, (_, key: string) => {

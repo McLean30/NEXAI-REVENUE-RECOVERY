@@ -20,7 +20,8 @@ import { runAndWait } from "./make-run";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
-export async function makeAssist(db: Db, input: AssistInput, ids: { conversationId: string; clientId: string; operatorId: string },
+export async function makeAssist(db: Db, input: AssistInput,
+  ids: { conversationId: string; clientId: string; operatorId: string; customerId?: string | null; campaignId?: string | null; personalisation?: Record<string, unknown> | null },
   deps: { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void>; waitMs?: number } = {}): Promise<AssistOutput> {
   const env = deps.env ?? process.env;
   const make = makeApiConfig(env);
@@ -29,12 +30,14 @@ export async function makeAssist(db: Db, input: AssistInput, ids: { conversation
   const requestId = randomUUID();
   const token = randomBytes(32).toString("base64url");
   const scenarioId = Number(env.NRR_ATLAS_SCENARIO_ID ?? NRR10_SCENARIO_ID) || NRR10_SCENARIO_ID;
-  const context = { client_id: ids.clientId, conversation_id: ids.conversationId, ...agentRequest(input) };
+  // Verified facts (database) go into the context the tool endpoint serves, never anything the browser sent.
+  const context = { client_id: ids.clientId, conversation_id: ids.conversationId, ...agentRequest(input), personalisation: ids.personalisation ?? null };
   const { error } = await db.rpc("nrr_atlas_assist_begin", { p_conversation_id: ids.conversationId, p_request_id: requestId, p_context: context,
     p_token_sha256: createHash("sha256").update(token).digest("hex"), p_scenario_id: scenarioId });
   if (error) return local(error.code === "23505" ? "another request is still running for this conversation" : error.details === "paused" ? "paused" : "couldn't start");
   const run = await runAndWait(make, scenarioId, { request_id: requestId, request_type: "conversation_assist", client_id: ids.clientId, conversation_id: ids.conversationId,
-    operator_id: ids.operatorId, intelligence_token: token, message: "Assist with this customer conversation.", simulation_mode: true }, { fetchImpl: deps.fetchImpl, sleep: deps.sleep, waitMs: deps.waitMs ?? 25_000 });
+    operator_id: ids.operatorId, campaign_id: ids.campaignId ?? null, customer_id: ids.customerId ?? null, personalisation_json: JSON.stringify(ids.personalisation ?? {}),
+    intelligence_token: token, message: "Assist with this customer conversation.", simulation_mode: true }, { fetchImpl: deps.fetchImpl, sleep: deps.sleep, waitMs: deps.waitMs ?? 25_000 });
   const update = (status: string, extra: Record<string, unknown> = {}) => db.rpc("nrr_atlas_assist_update", { p_request_id: requestId, p_status: status,
     p_execution_id: "executionId" in run ? run.executionId ?? null : null, p_error: Object.keys(extra).length ? extra : null });
   if (run.kind !== "finished") {

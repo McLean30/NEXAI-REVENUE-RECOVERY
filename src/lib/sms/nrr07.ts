@@ -26,6 +26,13 @@ export interface Nrr07Message {
   customer_id: string;
   phone_number: string;
   message: string;
+  /** Existing NRR 07 per-message fields: the verified facts (JSON text) and the core text without greeting/sign-off. */
+  personalisation_json?: string;
+  body_core?: string;
+  /** Per-message references (direct replies and follow-ups). */
+  kind?: "campaign" | "direct_reply" | "followup";
+  conversation_id?: string | null;
+  reference_id?: string;
 }
 
 export interface Nrr07Request {

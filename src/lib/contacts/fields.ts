@@ -26,6 +26,8 @@ export type ContactFieldKey =
   | "sms_consent_date"
   | "postcode"
   | "next_service_due"
+  | "last_completed_service"
+  | "last_service_date"
   | "customer_value"
   | "quote_reference";
 
@@ -62,6 +64,8 @@ export const CONTACT_FIELDS: ContactFieldDef[] = [
   { key: "sms_consent_date", label: "SMS consent date", description: "", kind: "date", aliases: ["smsconsentdate", "smsoptindate", "textconsentdate"] },
   { key: "postcode", label: "Postcode", description: "Used for location filters.", kind: "text", maxLength: 10, aliases: ["postcode", "postalcode", "zip", "zipcode", "post", "pc"] },
   { key: "next_service_due", label: "Next service due", description: "Future dates are allowed here.", kind: "date", aliases: ["nextservice", "nextservicedue", "nextservicedate", "servicedue", "duedate", "renewaldate", "nextdue", "nextvisit", "nextappointmentdue", "motdue"] },
+  { key: "last_completed_service", label: "Last completed service", description: "Work actually completed (e.g. \"annual boiler service\"). Used in personalised messages; never a quotation.", kind: "text", maxLength: 200, aliases: ["lastcompletedservice", "completedservice", "servicecompleted", "lastjob", "lastjobdescription", "workcompleted", "lastworkcompleted", "lastservicecompleted"] },
+  { key: "last_service_date", label: "Last service date", description: "When that work was completed. Never estimated: blank if unknown.", kind: "date", aliases: ["lastservicedate", "lastserviced", "servicecompleteddate", "lastjobdate", "jobcompleteddate", "completeddate", "datecompleted"] },
   { key: "customer_value", label: "Historical customer value (£)", description: "Total the customer has spent, if known. Blank stays unknown, never £0.", kind: "money", aliases: ["totalspend", "lifetimevalue", "ltv", "customervalue", "totalspent", "totalvalue", "spend", "revenue", "historicalvalue"] },
   { key: "quote_reference", label: "Outstanding quotation reference", description: "Separate several with commas or semicolons.", kind: "text", maxLength: 500, aliases: ["quote", "quoteref", "quotereference", "quotationref", "quotation", "quotationreference", "quoteno", "quotenumber", "estimateref", "estimate", "outstandingquote", "openquote"] },
   { key: "last_marketing_contact_date", label: "Last marketing contact date", description: "Only if the client actually knows it.", kind: "date", aliases: ["lastmarketingcontact", "lastemailed", "lastcontacted", "lastcontactdate", "lastmarketingemail", "lastemaildate", "lastcampaigndate"] },

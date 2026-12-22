@@ -87,6 +87,28 @@ export function verifyInboundSignature(secret: string, timestamp: string | null,
  * brackets some mail modules keep and others strip ("<a@b>" and "a@b" are the
  * same message), so a retry through a different Make module still deduplicates.
  */
+/** Graph ids must look like Graph ids (base64url-ish, no spaces or markup). */
+const GRAPH_ID = /^[A-Za-z0-9+/=_-]{8,300}$/;
+
+/**
+ * Microsoft 365 ids for a captured email. NRR 06 sends them as HTTP request
+ * headers X-NRR-Microsoft-Message-Id and X-NRR-Microsoft-Conversation-Id
+ * (covered by the signature only through the body, so the body copies win
+ * when both are present); older payloads may carry provider_message_id /
+ * provider_conversation_id fields, or the same names in body.headers.
+ */
+export function microsoftIds(reqHeaders: Headers, body: Record<string, unknown>): { messageId: string | null; conversationId: string | null } {
+  const emailHeaders = normaliseHeaders(body.headers);
+  const pick = (...vals: unknown[]) => {
+    for (const v of vals) { const t = typeof v === "string" ? v.trim() : ""; if (t && GRAPH_ID.test(t)) return t; }
+    return null;
+  };
+  return {
+    messageId: pick(body.provider_message_id, body.microsoft_message_id, reqHeaders.get("x-nrr-microsoft-message-id"), emailHeaders["x-nrr-microsoft-message-id"]),
+    conversationId: pick(body.provider_conversation_id, body.microsoft_conversation_id, reqHeaders.get("x-nrr-microsoft-conversation-id"), emailHeaders["x-nrr-microsoft-conversation-id"]),
+  };
+}
+
 export function normaliseMessageId(messageId: string): string {
   return messageId.trim().replace(/^<\s*/, "").replace(/\s*>$/, "").trim().toLowerCase();
 }
@@ -282,10 +304,10 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   if (d.status === "mailbox_paused") return reply(202, "mailbox_paused");
   const status = d.status === "duplicate" ? "duplicate" : "captured";
   // Microsoft 365 ids (NRR 06, optional): needed to thread a later one-to-one reply to this exact message.
-  const providerMessageId = str(body.provider_message_id, 300);
-  if (providerMessageId && typeof d.id === "string" && typeof d.message_key === "string") {
-    const { error: pe } = await db.rpc("nrr_inbound_set_provider_ids", { p_secret: dbSecret, p_message_id: d.id, p_message_key: d.message_key, p_provider_message_id: providerMessageId,
-      p_internet_message_id: str(body.message_id, 300), p_provider_conversation_id: str(body.provider_conversation_id, 300) });
+  const ids = microsoftIds(req.headers, body);
+  if (ids.messageId && typeof d.id === "string" && typeof d.message_key === "string") {
+    const { error: pe } = await db.rpc("nrr_inbound_set_provider_ids", { p_secret: dbSecret, p_message_id: d.id, p_message_key: d.message_key, p_provider_message_id: ids.messageId,
+      p_internet_message_id: str(body.message_id, 300), p_provider_conversation_id: ids.conversationId });
     if (pe) console.warn("[inbound] provider ids not recorded", { code: pe.code ?? "unknown" });
   }
   console.info("[inbound] message processed", { status, routed: d.client_matched === true || d.needs_analysis === true });

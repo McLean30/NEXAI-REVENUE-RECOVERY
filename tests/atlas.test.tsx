@@ -143,7 +143,7 @@ describe("Make scenario-run API client", () => {
     expect(init.headers.authorization).toBe("Token test-token-not-real-0123456789");
     const body = JSON.parse(String(init.body));
     expect(body.responsive).toBe(false);
-    expect(Object.keys(body.data).sort()).toEqual(["campaign_id", "client_id", "conversation_id", "customer_id", "message", "operator_id", "request_id", "request_type", "simulation_mode"]);
+    expect(Object.keys(body.data).sort()).toEqual(["campaign_id", "client_id", "conversation_id", "customer_id", "message", "operator_id", "personalisation_json", "request_id", "request_type", "simulation_mode"]);
   });
 
   it("classifies refusals, and treats timeouts/5xx/unreadable answers as uncertain (never retried)", async () => {

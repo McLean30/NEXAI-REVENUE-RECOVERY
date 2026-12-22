@@ -143,6 +143,8 @@ export async function approveSmsCampaignAction(id: unknown, confirmedCount: unkn
   if (!loaded) return fail("not_found", "SMS campaign not found.");
   const check = checkSmsBody(loaded.c.body, loaded.c.nrr_clients?.business_name ?? "");
   if (!check.canSubmit) return fail("invalid", check.problems.find((x) => x.severity === "block")!.message);
+  // The database already excludes customers without verified facts; anything still unrenderable is a message problem.
+  if (loaded.excluded.length) return fail("invalid", `${loaded.excluded.length} customer(s) can't be personalised safely: ${loaded.excluded[0].reason} Fix the message (or the customer records), then approve.`);
   if (loaded.eligible.length !== confirmedCount) return fail("invalid", `The audience changed (now ${loaded.eligible.length}). Review it again.`);
   const { data, error } = await supabase.rpc("nrr_sms_approve", { p_sms_campaign_id: id, p_fingerprint: loaded.fingerprint, p_confirmed_count: confirmedCount });
   if (error) return dbFail(error, "Couldn't approve the SMS campaign.");

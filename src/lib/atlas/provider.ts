@@ -39,6 +39,8 @@ export function atlasScenarioInput(req: AtlasRequest, toolToken?: string): Recor
     request_id: req.request_id, conversation_id: req.conversation_id, operator_id: req.operator_id, client_id: req.client_id,
     campaign_id: req.campaign_id, customer_id: req.customer_id, request_type: req.request_type, message: req.message,
     simulation_mode: req.simulation_mode,
+    // NRR 10 has this input; customer facts are only ever supplied by the server (conversation_assist), never from the browser.
+    personalisation_json: "{}",
   };
 }
 

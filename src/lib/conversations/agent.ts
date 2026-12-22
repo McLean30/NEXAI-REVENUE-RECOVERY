@@ -43,6 +43,7 @@ export function agentRequest(input: AssistInput): Record<string, unknown> {
 }
 
 const FORBIDDEN = [
+  [/\{\{|\}\}|\[\[|\]\]/, "left a placeholder"],
   [/\b(i'?ve|we'?ve|have) (booked|confirmed|scheduled) (you|your|an appointment)/i, "claimed a booking"],
   [/\b(\d{1,2}%|percent) (off|discount)|\bdiscount\b/i, "offered a discount"],
   [/\b(paid|payment (received|taken)|refund(ed)?)\b/i, "mentioned a payment"],

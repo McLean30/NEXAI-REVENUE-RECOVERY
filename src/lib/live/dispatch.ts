@@ -15,13 +15,14 @@ import { providerFor, type SmsProvider } from "@/lib/sms/provider";
 import { sendTransactional } from "./brevo-transactional";
 import { liveConfig } from "./config";
 import { runAndWait } from "./make-run";
+import { parseContext, personalisationJson, renderPersonalised, splitCore, textProblems, type VerifiedContext } from "@/lib/personalisation/render";
 import { buildNrr13Request, sendViaNrr13, type Nrr13Outcome } from "./nrr13";
 import { presendFromRun } from "./nrr09c";
 import { sendSingleSms } from "./nrr07-single";
 import type { ServiceDb } from "./service-db";
 
 type Env = Record<string, string | undefined>;
-export interface DispatchDeps { db: ServiceDb; env?: Env; fetchImpl?: typeof fetch; sms?: SmsProvider; sleep?: (ms: number) => Promise<void>; push?: PushSender; waitMs?: number }
+export interface DispatchDeps { db: ServiceDb; env?: Env; fetchImpl?: typeof fetch; sms?: SmsProvider; sleep?: (ms: number) => Promise<void>; push?: PushSender; waitMs?: number; now?: () => Date }
 export type DispatchOutcome = { status: "accepted" | "failed" | "uncertain" | "blocked" | "duplicate" | "not_configured" | "unchanged"; reason?: string };
 
 const err = (e: { message?: string } | null) => (e?.message ?? "database error").slice(0, 200);
@@ -37,13 +38,18 @@ export async function dispatchReply(draftId: string, d: DispatchDeps): Promise<D
   if (b.status === "blocked") return { status: "blocked", reason: b.reason };
   if (b.status === "duplicate") return { status: "duplicate" };
   let out: { outcome: "accepted"; providerMessageId: string; internetMessageId?: string | null; executionId?: string } | { outcome: "failed" | "uncertain"; errorCode: string; error: string; executionId?: string };
-  if (b.channel === "email") {
+  // Verified facts from the database for NRR 13 / NRR 07, and a last check of the approved text itself.
+  const ctx = await serviceContext(d, cfg.secret, b.client_id, b.customer_id, "first_name");
+  const problem = ctx ? textProblems(b.body_text ?? "", ctx) : { reason: "The customer's details couldn't be verified." };
+  if (problem) out = { outcome: "failed", errorCode: "local_revalidation", error: `Not sent: ${problem.reason}` };
+  else if (b.channel === "email") {
     const make = makeApiConfig(env);
     if (!cfg.email.enabled || !make || !cfg.email.scenarioId || !cfg.email.mailbox) out = { outcome: "failed", errorCode: "not_configured", error: "Microsoft 365 replies aren't configured on this server." };
     else {
       const built = buildNrr13Request({ request_id: requestId, kind: "customer_reply", mailbox: cfg.email.mailbox, client_id: b.client_id, client_name: b.client_name, conversation_id: b.conversation_id,
         customer_id: b.customer_id, draft_id: b.draft_id, draft_version: b.version, to: b.to, subject: b.subject ?? "", body_text: b.body_text, reply_to_message_id: b.reply_to_message_id,
-        internet_message_id: b.internet_message_id, provider_conversation_id: b.provider_conversation_id });
+        internet_message_id: b.internet_message_id, provider_conversation_id: b.provider_conversation_id, reply_to: cfg.email.replyTo,
+        personalisation: personalisationJson(ctx!), simulation_mode: false });
       out = !built.ok ? { outcome: "failed", errorCode: `local_${built.reason}`, error: "The reply failed a final local check." }
         : await sendViaNrr13(make, cfg.email.scenarioId, built.request, { fetchImpl: d.fetchImpl, sleep: d.sleep, waitMs: d.waitMs }) as Nrr13Outcome;
     }
@@ -51,7 +57,7 @@ export async function dispatchReply(draftId: string, d: DispatchDeps): Promise<D
     const provider = d.sms ?? providerFor(readSmsConfig(env), env, d.fetchImpl);
     out = !cfg.sms.enabled ? { outcome: "failed", errorCode: "not_configured", error: "Live SMS replies aren't configured on this server." }
       : await sendSingleSms({ requestId, clientId: b.client_id, campaignRef: b.sms_campaign_id ?? b.conversation_id, conversationId: b.conversation_id, customerId: b.customer_id,
-          phone: b.to, message: b.body_text, deviceRef: b.device_id, kind: "direct_reply" }, provider);
+          phone: b.to, message: b.body_text, deviceRef: b.device_id, kind: "direct_reply", personalisation: personalisationJson(ctx!), bodyCore: splitCore(b.body_text, b.client_name ?? null).core }, provider);
   }
   const { error: fe } = await d.db.rpc("nrr_reply_dispatch_finish", {
     p_secret: cfg.secret, p_request_id: requestId, p_outcome: out.outcome,
@@ -62,6 +68,13 @@ export async function dispatchReply(draftId: string, d: DispatchDeps): Promise<D
   // If even recording failed, the dispatch row stays "requested": visible and never retried.
   if (fe) return { status: "uncertain", reason: "The provider answered but the result couldn't be recorded. Check before doing anything else." };
   return { status: out.outcome, reason: out.outcome === "accepted" ? undefined : out.error };
+}
+
+/** The database's verified context for one customer (secret-gated service function). Null if it can't be read. */
+async function serviceContext(d: DispatchDeps, secret: string, clientId: string, customerId: string | null, basis: string): Promise<VerifiedContext | null> {
+  if (!customerId) return null;
+  const { data, error } = await d.db.rpc("nrr_service_personalisation", { p_secret: secret, p_client_id: clientId, p_contact_id: customerId, p_basis: basis });
+  return error ? null : parseContext(data);
 }
 
 // ------------------------------------------------------------------ NRR 09C
@@ -89,14 +102,23 @@ export async function dispatchFollowupAttempt(attemptId: string, d: DispatchDeps
   if (error) return { status: "blocked", reason: err(error) };
   if (b.status !== "ready") return { status: b.status === "blocked" ? "blocked" : "unchanged", reason: b.reason };
   let out: { outcome: "accepted"; id: string } | { outcome: "failed" | "uncertain"; error: string };
-  if (b.channel === "email") {
-    const r = await sendTransactional({ requestId: attemptId, to: b.to, toName: b.first_name, senderEmail: b.sender, senderName: b.client_name, replyTo: null, subject: b.subject ?? "",
-      text: b.body, tags: ["nrr-followup"] }, { env, fetchImpl: d.fetchImpl });
+  // Render the step from the verified facts only; anything that can't be rendered safely is HELD (never sent generic).
+  const ctx = parseContext(b.personalisation);
+  const rendered = typeof b.body_template === "string"
+    ? renderPersonalised(b.body_template, ctx, { expectedClientId: b.client_id, expectedCustomerId: b.customer_id, kind: "follow_up", now: d.now?.() ?? new Date() })
+    : { ok: false as const, problem: "unverified" as const, reason: "The database didn't provide verified personalisation (apply 20261224120000)." };
+  if (!rendered.ok) {
+    const { error: he } = await d.db.rpc("nrr_followup_dispatch_hold", { p_secret: cfg.secret, p_attempt_id: attemptId, p_reason: rendered.reason });
+    if (!he) return { status: "blocked", reason: `Held for personalisation review: ${rendered.reason}` };
+    out = { outcome: "failed", error: `Not sent: ${rendered.reason}` };
+  } else if (b.channel === "email") {
+    const r = await sendTransactional({ requestId: attemptId, to: b.to, toName: ctx!.first_name, senderEmail: b.sender, senderName: b.client_name, replyTo: null, subject: b.subject ?? "",
+      text: rendered.text, tags: ["nrr-followup"] }, { env, fetchImpl: d.fetchImpl });
     out = r.outcome === "accepted" ? { outcome: "accepted", id: r.messageId } : { outcome: r.outcome, error: r.error };
   } else {
     const provider = d.sms ?? providerFor(readSmsConfig(env), env, d.fetchImpl);
     const r = await sendSingleSms({ requestId: attemptId, clientId: b.client_id, campaignRef: b.sms_campaign_id ?? b.sequence_id, conversationId: null, customerId: b.customer_id,
-      phone: b.to, message: b.body, deviceRef: b.device_id, kind: "followup" }, provider);
+      phone: b.to, message: rendered.text, deviceRef: b.device_id, kind: "followup", personalisation: personalisationJson(ctx!), bodyCore: splitCore(rendered.text, b.client_name ?? null).core }, provider);
     out = r.outcome === "accepted" ? { outcome: "accepted", id: r.providerMessageId } : { outcome: r.outcome, error: r.error };
   }
   const { error: fe } = await d.db.rpc("nrr_followup_dispatch_finish", { p_secret: cfg.secret, p_attempt_id: attemptId, p_outcome: out.outcome,
