@@ -12,7 +12,7 @@ import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AtlasAnswer } from "./atlas-answer";
 import { useAtlasVisual } from "./visual/atlas-visual-context";
-import styles from "./visual/atlas.module.css";
+import { styles } from "./visual/atlas-styles";
 
 /** Event timestamps for the visual state (only ever called from handlers and effects). */
 const stamp = () => Date.now();
@@ -61,13 +61,17 @@ export function AtlasWorkspace({
   const [now, setNow] = useState(0);
   const answerCount = messages.filter((m) => m.role !== "operator").length;
   const seen = useRef({ conv: activeId, count: answerCount });
+  const askedIn = useRef<string | null>(null);
   useEffect(() => {
-    // A new Atlas answer arrived in the conversation on screen.
-    if (seen.current.conv === activeId && answerCount > seen.current.count) setAnsweredAt(Date.now());
+    // A new Atlas answer arrived in the conversation on screen (including the first
+    // answer of a conversation just started from here).
+    const before = seen.current.conv === activeId ? seen.current.count : askedIn.current === activeId ? 0 : answerCount;
+    if (answerCount > before) setAnsweredAt(Date.now());
     seen.current = { conv: activeId, count: answerCount };
   }, [activeId, answerCount]);
   const recentTyping = focused && text.trim() !== "" && now - typingAt < 1400;
-  const visualState = pending !== null || slowRun !== null ? "thinking"
+  const [asking, setAsking] = useState(false);
+  const visualState = asking || pending !== null || slowRun !== null ? "thinking"
     : failedAt > 0 && now - failedAt < 7000 ? "error"
     : answeredAt > 0 && now - answeredAt < 2200 ? "responding"
     : recentTyping ? "typing" : "idle";
@@ -78,6 +82,11 @@ export function AtlasWorkspace({
   }, []);
   useEffect(() => { visual.setVisualState(visualState); }, [visual, visualState]);
   const conversationOnScreen = messages.length > 0 || pending !== null || active !== null;
+  // Every quick action stays available; once a conversation is open the list is shortened
+  // (suggested first) so the conversation itself is the focus.
+  const orderedActions = [...QUICK_ACTIONS].sort((a, b) => Number(b.type === suggested) - Number(a.type === suggested));
+  const [showAllActions, setShowAllActions] = useState(false);
+  const visibleActions = conversationOnScreen ? 6 : 12;
   useEffect(() => { visual.setCompact(conversationOnScreen); }, [visual, conversationOnScreen]);
   useEffect(() => () => { visual.setVisualState("idle"); }, [visual]);
 
@@ -89,9 +98,19 @@ export function AtlasWorkspace({
   }
 
   async function ask(message: string, requestType: AtlasRequestType) {
+    setAsking(true);
+    try {
+      await askInner(message, requestType);
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  async function askInner(message: string, requestType: AtlasRequestType) {
     let convId = active?.id ?? null;
     if (!convId) convId = await newConversation();
     if (!convId) return;
+    askedIn.current = convId;
     setPending(message);
     setFailedAt(0);
     const r = await askAtlasAction({ conversationId: convId, message, requestType });
@@ -166,12 +185,17 @@ export function AtlasWorkspace({
                 {focus.label}
               </button>
             )}
-            {[...QUICK_ACTIONS].sort((a, b) => Number(b.type === suggested) - Number(a.type === suggested)).map((q) => (
+            {orderedActions.slice(0, showAllActions ? orderedActions.length : visibleActions).map((q) => (
               <button key={q.type} type="button" disabled={pending !== null || !scope} onClick={() => ask(q.prompt, q.type)}
                 className={cn(styles.chip, q.type === suggested && styles.chipStrong)}>
                 {q.label}
               </button>
             ))}
+            {orderedActions.length > visibleActions && (
+              <button type="button" aria-expanded={showAllActions} onClick={() => setShowAllActions((v) => !v)} className={cn(styles.chip, "text-[#9af5ff]")}>
+                {showAllActions ? "Fewer quick actions" : `More quick actions (${orderedActions.length - visibleActions})`}
+              </button>
+            )}
           </div>
         </div>
 

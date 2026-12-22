@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { BookOpen } from "lucide-react";
 import { AtlasCore } from "./visual/atlas-core";
-import { AtlasVisualContext, consumeBoot, noteAtlasUnmounted } from "./visual/atlas-visual-context";
+import { AtlasVisualContext, noteAtlasUnmounted, peekBoot } from "./visual/atlas-visual-context";
 import type { AtlasVisualState } from "./visual/core-engine";
-import styles from "./visual/atlas.module.css";
+import { styles } from "./visual/atlas-styles";
+import "./visual/atlas-visual.css";
 
 /**
  * Atlas's own visual environment inside the normal NRR shell: a deep navy
@@ -15,9 +16,9 @@ import styles from "./visual/atlas.module.css";
  * behaviour; the stage only reflects their real state.
  */
 export function AtlasEnvironment({ title, description, children }: { title: string; description: string; children: ReactNode }) {
-  // Decided during the first render (server: a fresh load always boots), so the
-  // panels' entrance is in the first paint and never flickers.
-  const [boot] = useState(() => (typeof window === "undefined" ? true : consumeBoot()));
+  // First paint: a fresh load always boots, so the entrance is in the server HTML and
+  // never flickers. Each time Atlas is shown, the core decides again (atlas-core.tsx).
+  const [boot] = useState(() => (typeof window === "undefined" ? true : peekBoot()));
   const [state, setVisualState] = useState<AtlasVisualState>("idle");
   const [compact, setCompact] = useState(false);
   const controls = useMemo(() => ({ setVisualState, setCompact }), []);
@@ -26,7 +27,7 @@ export function AtlasEnvironment({ title, description, children }: { title: stri
 
   return (
     <AtlasVisualContext value={controls}>
-      <div className={styles.env} data-boot={boot ? "1" : "0"} data-state={state}>
+      <div className={styles.env} data-atlas-env="" data-boot={boot ? "1" : "0"} data-state={state}>
         <div className={styles.atmosphere} aria-hidden>
           <div className={styles.grid} />
           <div className={styles.vignette} />
@@ -42,7 +43,7 @@ export function AtlasEnvironment({ title, description, children }: { title: stri
         </header>
 
         <section className={styles.stage} data-compact={compact ? "1" : "0"} aria-label="Atlas intelligence core">
-          <AtlasCore state={state} compact={compact} boot={boot} />
+          <AtlasCore state={state} compact={compact} />
           <div className={styles.wordmark} aria-hidden>
             <span className={styles.wordmarkText}>ATLAS</span>
             <span className={styles.wordmarkSub}>Revenue intelligence</span>

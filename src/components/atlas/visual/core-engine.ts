@@ -94,7 +94,7 @@ precision highp float;
 in vec3 aHome; in vec4 aSeed; in vec2 aMeta; in vec3 aLogo;
 uniform mat4 uProj, uView, uModel;
 uniform vec2 uShift;
-uniform float uBoot, uHasLogo, uPx, uWaveR, uWaveAmp, uWaveDir, uAmber, uBright;
+uniform float uBoot, uHasLogo, uPx, uWaveR, uWaveAmp, uWaveDir, uAmber, uBright, uLogoPhase;
 out vec3 vColor; out float vAlpha;
 ${MOTION}
 void main() {
@@ -121,7 +121,8 @@ void main() {
   float r = length(pos);
   // Energy waves travelling through the network (outwards or inwards).
   float w = uWaveAmp * exp(-pow((r - uWaveR) * 5.5, 2.0));
-  float size = (layer > 4.5 ? 0.9 : 1.25 + aSeed.w * 1.9) * (1.0 + 0.35 * w) * (1.0 + 0.25 * smoothstep(0.7, 0.0, r));
+  float size = (layer > 4.5 ? 0.8 : 0.9 + aSeed.w * 1.55) * (1.0 + 0.35 * w) * (1.0 + 0.25 * smoothstep(0.7, 0.0, r));
+  size *= 1.0 - 0.38 * uLogoPhase;
   gl_PointSize = clamp(size * uPx / depth, 1.0, 14.0);
   vec3 electric = vec3(0.086, 0.482, 1.0), cyan = vec3(0.0, 0.851, 1.0), ice = vec3(0.604, 0.961, 1.0);
   vec3 col = mix(electric, cyan, smoothstep(0.15, 0.85, aSeed.y));
@@ -131,6 +132,7 @@ void main() {
   float front = smoothstep(9.5, 5.0, depth);
   float a = (layer > 4.5 ? 0.35 : 0.85) * (0.45 + 0.55 * front) * vis * uBright;
   a *= 0.75 + 0.25 * sin(uTime * (1.3 + aSeed.w * 2.0) + aSeed.x * 40.0);
+  a *= 1.0 - 0.45 * uLogoPhase;
   vColor = col * (1.0 + 1.6 * w); vAlpha = a;
 }`;
 
@@ -173,7 +175,7 @@ void main() {
   // Rare electrical sparks across a whole connection.
   float spark = step(0.985, fract(uTime * 0.35 + vEdge * 91.0)) * 0.9;
   float front = smoothstep(9.5, 5.0, vDepth);
-  float a = (0.05 + 0.05 * uEnergy + pulse * (0.55 + 0.6 * uEnergy) + spark) * uConn * (0.4 + 0.6 * front);
+  float a = (0.15 + 0.1 * uEnergy + pulse * (0.9 + 0.6 * uEnergy) + spark) * uConn * (0.4 + 0.6 * front);
   vec3 col = mix(vec3(0.0, 0.62, 1.0), vec3(0.62, 0.97, 1.0), clamp(pulse + spark, 0.0, 1.0));
   col = mix(col, vec3(1.0, 0.7, 0.3), uAmber * 0.6);
   o = vec4(col * a, a * 0.5);
@@ -225,8 +227,8 @@ out vec4 o;
 void main() {
   float r2 = dot(vQ, vQ);
   float flick = 0.93 + 0.07 * sin(uTime * 23.0) * sin(uTime * 7.3);
-  float core = exp(-r2 * 260.0) * 2.4 * flick;
-  float inner = exp(-r2 * 38.0) * 0.55;
+  float core = exp(-r2 * 520.0) * 2.6 * flick;
+  float inner = exp(-r2 * 70.0) * 0.5;
   float halo = 0.16 / (1.0 + r2 * 90.0) - 0.0014;
   float shock = uShock * exp(-pow((sqrt(r2) - uShockR) * 18.0, 2.0)) * 0.35;
   float a = max(0.0, (core + inner + halo) * uIntensity + shock);
@@ -568,6 +570,9 @@ export class AtlasCoreEngine {
 
   private homeCache: Float32Array | null = null;
 
+  /** 0..1 while the particles hold the Nexai mark during the start-up. */
+  private logoPhase() { return this.hasLogo ? smooth(0.26, 0.4, this.boot) * (1 - smooth(0.6, 0.78, this.boot)) : 0; }
+
   /** Sample the mark's alpha into formation targets for the start-up (best effort). */
   private loadLogo(url: string) {
     const img = new Image();
@@ -584,11 +589,11 @@ export class AtlasCoreEngine {
       const pts: number[] = [];
       for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (data[(y * w + x) * 4 + 3] > 120) pts.push(x, y);
       if (pts.length < 200) return;
-      const n = this.particleCount, out = new Float32Array(n * 3), rand = rng(7), s = 2.5 / h;
+      const n = this.particleCount, out = new Float32Array(n * 3), rand = rng(7), s = 2.9 / h;
       for (let i = 0; i < n; i++) {
         const k = Math.floor(rand() * (pts.length / 2)) * 2;
-        out[i * 3] = (pts[k] - w / 2 + (rand() - 0.5)) * s;
-        out[i * 3 + 1] = -(pts[k + 1] - h / 2 + (rand() - 0.5)) * s;
+        out[i * 3] = (pts[k] - w / 2 + (rand() - 0.5) * 0.6) * s;
+        out[i * 3 + 1] = -(pts[k + 1] - h / 2 + (rand() - 0.5) * 0.6) * s;
         out[i * 3 + 2] = (rand() - 0.5) * 0.08;
       }
       const gl = this.gl;
@@ -695,11 +700,13 @@ export class AtlasCoreEngine {
       const expand = smooth(0.04 + i * 0.05, 0.36 + i * 0.05, boot);
       const m = mul(mul(model, r.tilt), mul(rotZ(r.phase), scaleM(r.radius * (0.15 + 0.85 * expand))));
       gl.uniformMatrix4fv(this.u(rp, "uModel"), false, m);
-      gl.uniform1f(this.u(rp, "uAlpha"), r.alpha * ringIn * (0.8 + 0.25 * c.ring / 2.8) * (1 + c.energy * 0.6));
+      gl.uniform1f(this.u(rp, "uAlpha"), r.alpha * 2.2 * ringIn * (0.8 + 0.25 * c.ring / 2.8) * (1 + c.energy * 0.6));
       gl.uniform1f(this.u(rp, "uDash"), r.dash);
       gl.uniform1f(this.u(rp, "uArc"), r.arc);
       gl.uniform1f(this.u(rp, "uArcStart"), r.phase * 0.7);
       gl.uniform3fv(this.u(rp, "uColor"), r.color);
+      gl.drawArrays(gl.LINE_STRIP, 0, this.ringSegments + 1);
+      gl.uniformMatrix4fv(this.u(rp, "uModel"), false, mul(m, scaleM(1.004)));
       gl.drawArrays(gl.LINE_STRIP, 0, this.ringSegments + 1);
     });
     // Screen-facing scan rings: start-up outlines and thinking/responding scanning waves.
@@ -734,6 +741,7 @@ export class AtlasCoreEngine {
     gl.uniform1f(this.u(pp, "uWaveR"), this.wave.r);
     gl.uniform1f(this.u(pp, "uWaveAmp"), this.wave.amp * (boot < 1 ? 0 : 1));
     gl.uniform1f(this.u(pp, "uBright"), c.bright);
+    gl.uniform1f(this.u(pp, "uLogoPhase"), this.logoPhase());
     gl.bindVertexArray(this.vaos.particle);
     gl.drawArrays(gl.POINTS, 0, Math.floor(this.particleCount * this.drawFraction));
 
@@ -746,7 +754,7 @@ export class AtlasCoreEngine {
     const radiusPx = Math.min(this.width, this.height) * 0.62;
     gl.uniform2f(this.u(gp, "uCenter"), cx, cy);
     gl.uniform2f(this.u(gp, "uRadius"), (radiusPx / this.width) * 2, (radiusPx / this.height) * 2);
-    const ignite = smooth(0, 0.08, boot) * (boot < 0.15 ? 1.6 : 1);
+    const ignite = smooth(0, 0.08, boot) * (boot < 0.15 ? 1.6 : 1) * (1 - 0.72 * this.logoPhase());
     gl.uniform1f(this.u(gp, "uIntensity"), c.center * ignite * (1 + 0.08 * Math.sin(this.t * 1.7)));
     gl.uniform1f(this.u(gp, "uTime"), this.t);
     gl.uniform1f(this.u(gp, "uAmber"), c.amber);

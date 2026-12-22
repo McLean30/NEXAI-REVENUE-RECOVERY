@@ -2,16 +2,20 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AtlasCoreEngine, AtlasVisualState } from "./core-engine";
-import styles from "./atlas.module.css";
+import { consumeBoot, restoreBoot } from "./atlas-visual-context";
+import { styles } from "./atlas-styles";
 
 /**
  * The intelligence core. The WebGL engine is a separate chunk, loaded only
- * here (so no other page pays for it), started after mount, paused when hidden
- * and fully released on unmount. If WebGL2 is unavailable or anything fails,
- * a lightweight CSS rendition is shown; Atlas itself is unaffected.
+ * here (so no other page pays for it), started when Atlas is shown, paused when
+ * hidden or off-screen and fully released (context, buffers, listeners) when
+ * Atlas is left. A fresh canvas is made for every engine: Next keeps visited
+ * pages mounted but hidden, so the same component can be shown again later.
+ * If WebGL2 is unavailable or anything fails, a lightweight CSS rendition is
+ * shown; Atlas itself is unaffected.
  */
-export function AtlasCore({ state, compact, boot }: { state: AtlasVisualState; compact: boolean; boot: boolean }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+export function AtlasCore({ state, compact }: { state: AtlasVisualState; compact: boolean }) {
+  const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<AtlasCoreEngine | null>(null);
   const [mode, setMode] = useState<"loading" | "webgl" | "fallback">("loading");
   const latest = useRef({ state, compact });
@@ -19,9 +23,18 @@ export function AtlasCore({ state, compact, boot }: { state: AtlasVisualState; c
 
   useEffect(() => {
     let cancelled = false;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const host = hostRef.current;
+    if (!host) return;
+    // Start-up: only when Atlas is entered from elsewhere (decided each time Atlas is shown).
+    const boot = consumeBoot();
+    const shownAt = performance.now();
+    const env = host.closest<HTMLElement>("[data-atlas-env]");
+    if (env) env.dataset.boot = boot ? "1" : "0";
+    host.dataset.bootPlayed = boot ? "1" : "0";
     const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const canvas = document.createElement("canvas");
+    canvas.className = styles.coreCanvas;
+    host.prepend(canvas);
     import("./core-engine")
       .then(({ AtlasCoreEngine, webgl2Available }) => {
         if (cancelled) return;
@@ -34,17 +47,20 @@ export function AtlasCore({ state, compact, boot }: { state: AtlasVisualState; c
         setMode("webgl");
       })
       .catch(() => { if (!cancelled) setMode("fallback"); });
-    return () => { cancelled = true; engineRef.current?.dispose(); engineRef.current = null; };
-    // The engine is created once per mount; state changes are pushed below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      cancelled = true;
+      if (boot && performance.now() - shownAt < 50) restoreBoot();
+      engineRef.current?.dispose();
+      engineRef.current = null;
+      canvas.remove();
+    };
   }, []);
 
   useEffect(() => { engineRef.current?.setState(state); }, [state]);
   useEffect(() => { engineRef.current?.setCompact(compact); }, [compact]);
 
   return (
-    <div className={styles.coreWrap} data-mode={mode} data-state={state} data-compact={compact ? "1" : "0"} aria-hidden>
-      <canvas ref={canvasRef} className={styles.coreCanvas} />
+    <div ref={hostRef} className={styles.coreWrap} data-mode={mode} data-state={state} data-compact={compact ? "1" : "0"} aria-hidden>
       {mode === "fallback" && (
         <div className={styles.fallback}>
           <span className={styles.fbHalo} />

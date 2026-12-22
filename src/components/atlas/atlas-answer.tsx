@@ -1,7 +1,7 @@
 import { AlertTriangle, CircleHelp, Lightbulb, MessageSquareQuote, PoundSterling, ShieldCheck, Target } from "lucide-react";
 import { formatMinor, MONEY_KIND_LABELS, type AtlasResponse } from "@/lib/atlas/contract";
 import { cn } from "@/lib/utils";
-import styles from "./visual/atlas.module.css";
+import { styles } from "./visual/atlas-styles";
 
 type Tone = "rose" | "amber" | "sky" | "slate";
 const PRIORITY_TONE: Record<string, Tone> = { urgent: "rose", high: "amber", medium: "sky", low: "slate" };

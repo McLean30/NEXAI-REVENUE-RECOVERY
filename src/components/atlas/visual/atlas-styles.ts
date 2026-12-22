@@ -1,0 +1,4 @@
+/** Class names for the Atlas visual stylesheet (atlas-visual.css; all prefixed "ax-"). */
+const names = ["answer", "content", "answerTitle", "atmosphere", "bubble", "button", "buttonPrimary", "chip", "chipStrong", "composer", "coreCanvas", "coreWrap", "description", "enter", "env", "eyebrow", "fallback", "fbCore", "fbHalo", "fbRings", "footnote", "ghostButton", "grid", "header", "history", "historyItem", "label", "money", "muted", "panel", "panelTitle", "pulseDot", "sectionLabel", "select", "skeleton", "stage", "status", "step", "strong", "suggested", "summaryLink", "tag", "textarea", "tile", "tileTitle", "title", "titleSub", "vignette", "warn", "wordmark", "wordmarkSub", "wordmarkText"] as const;
+type Name = (typeof names)[number];
+export const styles = Object.fromEntries(names.map((n) => [n, `ax-${n}`])) as Record<Name, string>;

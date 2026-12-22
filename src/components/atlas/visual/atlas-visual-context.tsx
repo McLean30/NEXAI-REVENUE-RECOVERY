@@ -21,11 +21,14 @@ export const useAtlasVisual = () => use(AtlasVisualContext);
    (or on a fresh page load), never for re-renders or moves between Atlas
    conversations. Module state survives client-side navigation. */
 let enteredFromElsewhere = true;
+export function peekBoot(): boolean { return enteredFromElsewhere; }
 export function consumeBoot(): boolean {
   const b = enteredFromElsewhere;
   enteredFromElsewhere = false;
   return b;
 }
+/** Give the start-up back if the core was torn down straight away (e.g. React's development double mount). */
+export function restoreBoot() { enteredFromElsewhere = true; }
 export function noteAtlasUnmounted() {
   window.setTimeout(() => { if (!window.location.pathname.startsWith("/atlas")) enteredFromElsewhere = true; }, 150);
 }
