@@ -132,6 +132,10 @@ export async function proxy(request: NextRequest) {
   if (SMS_MACHINE_PATHS.has(pathname) && request.method === "POST" && process.env.NRR_SMS_INBOUND_ENABLED === "true") {
     return response;
   }
+  // Recipient unsubscribe (signed link; the route verifies it): no session, POST only.
+  if (pathname.startsWith("/api/unsubscribe/") && request.method === "POST") {
+    return response;
+  }
 
   // API routes answer with JSON (they also verify staff access themselves).
   if (!signedIn && pathname.startsWith("/api/")) {

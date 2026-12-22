@@ -14,8 +14,8 @@ interface Summary { enabled?: boolean; paused?: boolean; approved_at?: string | 
  * Email campaign delivery: one Brevo campaign (first name only per recipient) or
  * individually personalised emails (verified history; one email each). Owner/admin.
  */
-export function IndividualDelivery({ campaignId, mode, summary, fingerprint, canManage, serverEnabled }:
-  { campaignId: string; mode: Mode; summary: Summary | null; fingerprint: string | null; canManage: boolean; serverEnabled: boolean }) {
+export function IndividualDelivery({ campaignId, mode, summary, fingerprint, canManage, serverEnabled, unsubscribeReady = false }:
+  { campaignId: string; mode: Mode; summary: Summary | null; fingerprint: string | null; canManage: boolean; serverEnabled: boolean; unsubscribeReady?: boolean }) {
   const { run, pending } = useAction();
   const [value, setValue] = useState<Mode>(mode);
   const counts = summary?.counts ?? {};
@@ -24,6 +24,7 @@ export function IndividualDelivery({ campaignId, mode, summary, fingerprint, can
   const finalN = summary?.final_recipients ?? 0;
   const blockers = [
     !serverEnabled && "The server switch NRR_PERSONALISED_CAMPAIGN_EMAIL_ENABLED is off.",
+    !unsubscribeReady && "Unsubscribe links aren't configured (NRR_PUBLIC_BASE_URL, NRR_UNSUBSCRIBE_SECRET).",
     summary && !summary.enabled && "The database switch (personal_email_config) is off.",
     summary?.paused && "Campaign email is paused (emergency stop).",
     mode === "individual_personalised" && !approvedCurrent && "Not approved as it is now.",
@@ -33,7 +34,7 @@ export function IndividualDelivery({ campaignId, mode, summary, fingerprint, can
       <p className="text-sm text-muted">
         A Brevo campaign can only personalise the first name per recipient: Brevo keeps one shared contact per email address, so per-client history can&apos;t be stored there safely.
         Individually personalised emails are rendered here from each customer&apos;s verified history and sent one by one (Brevo transactional): exactly the text previewed below,
-        with an unsubscribe line. Each costs one transactional email in Brevo.
+        with its own unsubscribe link. Each costs one transactional email in Brevo.
       </p>
       {canManage && !started ? (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">

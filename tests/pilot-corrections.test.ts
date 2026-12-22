@@ -174,7 +174,7 @@ describe("Individually personalised campaign emails", () => {
     if (!r.ok) return;
     expect(r.subject).toBe("Your quote from Example Heating");
     expect(r.text).toMatch(/^Hi Sarah,\n\nWe sent you a quote for your new boiler installation in March\. Are you still looking/);
-    expect(r.text).toMatch(/reply with UNSUBSCRIBE\.$/);
+    expect(r.text).toMatch(/unsubscribe here: \[personal unsubscribe link\] \(or reply with UNSUBSCRIBE\)\.$/);
     expect(r.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(r.sourceId).toBe("quotation:q-1");
   });
@@ -218,3 +218,37 @@ describe("Atlas: one token, several specialists, one run", () => {
     expect((await handleAtlasBoundary("customer", post("customer-intelligence", tok), { env: ON, toolDb: { rpc } })).status).toBe(401);
   });
 });
+
+describe("Recipient-specific unsubscribe links", async () => {
+  const { signUnsubscribe, verifyUnsubscribe, unsubscribeConfig, unsubscribeUrls, listUnsubscribeHeaders } = await import("@/lib/campaigns/unsubscribe");
+  const SECRET = "u".repeat(40);
+  it("signs one send; tampering, other ids, other kinds or other secrets fail", () => {
+    const t = signUnsubscribe("campaign", K1, SECRET);
+    expect(verifyUnsubscribe(t, SECRET)).toEqual({ kind: "campaign", id: K1 });
+    expect(verifyUnsubscribe(t.replace(K1, KB), SECRET)).toBeNull();
+    expect(verifyUnsubscribe("f" + t.slice(1), SECRET)).toBeNull();
+    expect(verifyUnsubscribe(t, "x".repeat(40))).toBeNull();
+    expect(verifyUnsubscribe(t.slice(0, -1) + (t.endsWith("A") ? "B" : "A"), SECRET)).toBeNull();
+    expect(verifyUnsubscribe("not-a-token", SECRET)).toBeNull();
+    expect(verifyUnsubscribe(signUnsubscribe("followup", K1, SECRET), SECRET)).toEqual({ kind: "followup", id: K1 });
+  });
+  it("needs an https base URL and a long secret (plain http only for a local test server)", () => {
+    expect(unsubscribeConfig({})).toBeNull();
+    expect(unsubscribeConfig({ NRR_UNSUBSCRIBE_SECRET: "short", NRR_PUBLIC_BASE_URL: "https://nrr.example" })).toBeNull();
+    expect(unsubscribeConfig({ NRR_UNSUBSCRIBE_SECRET: SECRET, NRR_PUBLIC_BASE_URL: "http://nrr.example" })).toBeNull();
+    expect(unsubscribeConfig({ NRR_UNSUBSCRIBE_SECRET: SECRET, NRR_PUBLIC_BASE_URL: "https://nrr.example/" })).toEqual({ secret: SECRET, baseUrl: "https://nrr.example" });
+    expect(unsubscribeConfig({ NRR_UNSUBSCRIBE_SECRET: SECRET, NRR_PUBLIC_BASE_URL: "http://127.0.0.1:3200" })?.baseUrl).toBe("http://127.0.0.1:3200");
+  });
+  it("one-click headers (RFC 8058) and a working link in the email", () => {
+    const cfg = unsubscribeConfig({ NRR_UNSUBSCRIBE_SECRET: SECRET, NRR_PUBLIC_BASE_URL: "https://nrr.example" })!;
+    const u = unsubscribeUrls(cfg, "campaign", K1);
+    expect(u.page).toMatch(/^https:\/\/nrr\.example\/u\/c[0-9a-f-]{36}\.[A-Za-z0-9_-]{32}$/);
+    expect(u.oneClick).toBe(u.page.replace("/u/", "/api/unsubscribe/"));
+    expect(listUnsubscribeHeaders(u.oneClick, "replies@client.example")).toEqual({ "List-Unsubscribe": `<${u.oneClick}>, <mailto:replies@client.example?subject=unsubscribe>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+    const ctx = parseContext({ ok: true, missing: [], client_id: CA, customer_id: K1, business_name: "Example Heating", first_name: "Sarah", basis: "first_name", history: null, source_id: `contact:${K1}` });
+    const r = renderIndividualEmail({ subject: "Hello", template: "Hi {{first_name}}, a quick note.", ctx, clientId: CA, contactId: K1, now: NOW, unsubscribeUrl: u.page });
+    expect(r.ok && r.text).toContain(`unsubscribe here: ${u.page} (or reply with UNSUBSCRIBE).`);
+    expect(r.ok && r.html).toContain(`<a href="${u.page}">${u.page}</a>`);
+  });
+});
+

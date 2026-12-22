@@ -163,6 +163,24 @@ begin
   perform pg_temp.ck('summary refused for another client', pg_temp.raises(format('select public.nrr_personal_email_summary(%L)', campb), 'not found'));
   perform pg_temp.as_su();
 
+  -- ------------------------------------------------------------ 2b. Recipient-specific unsubscribe
+  perform pg_temp.ck('unsubscribe needs the integration secret', pg_temp.raises(format('select public.nrr_unsubscribe(''wrong-wrong-wrong-wrong-wrong-wrong-12'', ''campaign'', %L, true)', s1), 'not permitted'));
+  perform pg_temp.ck('unsubscribe closed to API roles until activation', not has_function_privilege('anon', 'public.nrr_unsubscribe(text, text, uuid, boolean, text)', 'execute'));
+  j := public.nrr_unsubscribe(sec, 'campaign', s1, false, 'link');
+  perform pg_temp.ck('viewing the link changes nothing (shows the business only)', j ->> 'status' = 'found' and j ->> 'business_name' = 'Clyde Boilers' and not (j ? 'email')
+    and not exists (select 1 from public.nrr_contact_suppressions where client_id = ca and email = 'shared@pc.test'), j::text);
+  j := public.nrr_unsubscribe(sec, 'campaign', s1, true, 'one_click');
+  perform pg_temp.ck('one-click unsubscribe suppresses immediately, for that client only', j ->> 'status' = 'unsubscribed'
+    and exists (select 1 from public.nrr_contact_suppressions where client_id = ca and email = 'shared@pc.test' and lifted_at is null and reason = 'unsubscribed' and channel = 'email')
+    and not exists (select 1 from public.nrr_contact_suppressions where client_id = cb and email = 'shared@pc.test'), j::text);
+  perform pg_temp.ck('repeat clicks are harmless', public.nrr_unsubscribe(sec, 'campaign', s1, true, 'link') ->> 'status' = 'already_unsubscribed'
+    and (select count(*) from public.nrr_contact_suppressions where client_id = ca and email = 'shared@pc.test') = 1);
+  perform pg_temp.ck('the unsubscribed customer leaves every campaign audience of that client', not exists (select 1 from nrr_private.campaign_final_recipients(camp) where contact_id = k3));
+  perform pg_temp.ck('unsubscribe is audited', exists (select 1 from public.nrr_audit_events where action = 'unsubscribe_link' and entity_id = s1::text));
+  perform pg_temp.ck('an unknown reference does nothing', public.nrr_unsubscribe(sec, 'campaign', gen_random_uuid(), true, 'link') ->> 'status' = 'not_found'
+    and public.nrr_unsubscribe(sec, 'followup', gen_random_uuid(), true, 'link') ->> 'status' = 'not_found');
+  perform pg_temp.ck('unknown kind refused', pg_temp.raises(format('select public.nrr_unsubscribe(%L, ''sms'', %L, true)', sec, s1), 'Unknown unsubscribe kind'));
+
   -- ------------------------------------------------------------ 3. SMS plan limits hold across batches
   update public.nrr_provider_limits set daily_limit = 3, period_limit = 100, period_start_day = 1 where provider = 'textbee';
   insert into public.nrr_sms_campaigns (id, client_id, name, body) values (gen_random_uuid(), ca, 'Batches', 'Hi STOP') returning id into msg;
@@ -175,6 +193,18 @@ begin
   perform pg_temp.ck('a further batch is refused: splitting can''t exceed the allowance', pg_temp.raises(format(
     'with b as (insert into public.nrr_sms_batches (client_id, sms_campaign_id, request_id, batch_no, recipient_count, simulation) values (%L, %L, gen_random_uuid(), 3, 1, false) returning id) insert into public.nrr_sms_messages (client_id, sms_campaign_id, batch_id, contact_id, phone_e164, body, status) select %L, %L, b.id, %L, ''+447700900799'', ''Hi'', ''queued'' from b',
     ca, msg, ca, msg, k4), 'allowance reached'));
+  -- NRR 07 per-recipient ids: accepted without a Textbee id is uncertain; a bare "accepted" batch proves nothing.
+  perform pg_temp.as_user(u_owner);
+  j := public.nrr_sms_record_submission((select id from public.nrr_sms_batches where sms_campaign_id = msg and batch_no = 1), 'partially_accepted', 'test', 1,
+    jsonb_build_array(jsonb_build_object('customer_id', k1, 'phone_number', '+447700900711', 'status', 'accepted', 'provider_message_id', 'tb-0001'),
+                      jsonb_build_object('customer_id', k2, 'phone_number', '+447700900712', 'status', 'accepted', 'provider_message_id', null)));
+  perform pg_temp.ck('accepted with its Textbee id: accepted; without: uncertain (batch uncertain, never resent)',
+    (select status from public.nrr_sms_messages where sms_campaign_id = msg and contact_id = k1) = 'accepted'
+    and (select status from public.nrr_sms_messages where sms_campaign_id = msg and contact_id = k2) = 'uncertain' and j ->> 'status' = 'uncertain', j::text);
+  j := public.nrr_sms_record_submission((select id from public.nrr_sms_batches where sms_campaign_id = msg and batch_no = 2), 'accepted', 'test', 1, null);
+  perform pg_temp.ck('a whole-batch "accepted" without per-recipient ids is uncertain', (select status from public.nrr_sms_messages where sms_campaign_id = msg and contact_id = k3) = 'uncertain'
+    and j ->> 'status' = 'uncertain', j::text);
+  perform pg_temp.as_su();
   update public.nrr_provider_limits set daily_limit = null, period_limit = null, period_start_day = null where provider = 'textbee';
 
   -- ------------------------------------------------------------ 4. Atlas tool token: several specialists, one run; expiry

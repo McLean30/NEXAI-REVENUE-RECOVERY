@@ -71,11 +71,14 @@ export async function sendIndividualBatchAction(input: unknown): Promise<Result<
   }
   const { brevoApiKey } = await import("@/lib/brevo/api");
   if (!brevoApiKey()) return fail("disabled", "BREVO_API_KEY isn't configured. Nothing was sent.");
+  const { unsubscribeConfig, unsubscribeUrls, listUnsubscribeHeaders } = await import("@/lib/campaigns/unsubscribe");
+  const unsub = unsubscribeConfig();
+  if (!unsub) return fail("disabled", "Unsubscribe links aren't configured (NRR_PUBLIC_BASE_URL and NRR_UNSUBSCRIBE_SECRET). Promotional email is never sent without one. Nothing was sent.");
   const supabase = await db();
   const { data: c } = await supabase.from("nrr_campaigns").select("id, client_id, subject, email_body, personalisation_basis, sender_email, reply_to, nrr_clients(business_name)").eq("id", p.data.campaignId).maybeSingle();
   if (!c) return fail("not_found", "Campaign not found.");
   if (!c.sender_email || !c.reply_to) return fail("invalid", "The campaign has no verified sender and reply-to address yet.");
-  const { individualFingerprint, renderIndividualEmail, listUnsubscribeFor, INDIVIDUAL_BATCH } = await import("@/lib/campaigns/individual-email");
+  const { individualFingerprint, renderIndividualEmail, INDIVIDUAL_BATCH } = await import("@/lib/campaigns/individual-email");
   const fp = individualFingerprint({ id: c.id, subject: c.subject ?? "", template: c.email_body ?? "", basis: c.personalisation_basis });
   const { data: claim, error } = await supabase.rpc("nrr_personal_email_claim", { p_campaign_id: c.id, p_fingerprint: fp, p_limit: INDIVIDUAL_BATCH });
   if (error) return dbFail(error, "Couldn't start the batch.");
@@ -89,14 +92,15 @@ export async function sendIndividualBatchAction(input: unknown): Promise<Result<
   const { sendTransactional } = await import("@/lib/live/brevo-transactional");
   const now = new Date();
   for (const r of rows) {
-    const out = renderIndividualEmail({ subject: c.subject ?? "", template: c.email_body ?? "", ctx: contexts.get(r.contact_id.toLowerCase()) ?? null, clientId: c.client_id, contactId: r.contact_id, now });
+    const links = unsubscribeUrls(unsub, "campaign", r.send_id);
+    const out = renderIndividualEmail({ subject: c.subject ?? "", template: c.email_body ?? "", ctx: contexts.get(r.contact_id.toLowerCase()) ?? null, clientId: c.client_id, contactId: r.contact_id, now, unsubscribeUrl: links.page });
     if (!out.ok) {
       await supabase.rpc("nrr_personal_email_finish", { p_send_id: r.send_id, p_outcome: "withdrawn", p_provider_message_id: null, p_rendered_sha256: null, p_source_id: null, p_error: `Not sent: ${out.reason}` });
       rep.withdrawn++; rep.reasons.push(out.reason); continue;
     }
     const ctx = contexts.get(r.contact_id.toLowerCase())!;
     const sent = await sendTransactional({ requestId: r.request_id, to: r.email, toName: ctx.first_name, senderEmail: c.sender_email, senderName: c.nrr_clients?.business_name ?? ctx.business_name ?? "",
-      replyTo: c.reply_to, subject: out.subject, text: out.text, tags: ["nrr-campaign", "nrr-individual"], listUnsubscribe: listUnsubscribeFor(c.reply_to) });
+      replyTo: c.reply_to, subject: out.subject, text: out.text, html: out.html, tags: ["nrr-campaign", "nrr-individual"], headers: listUnsubscribeHeaders(links.oneClick, c.reply_to) });
     await supabase.rpc("nrr_personal_email_finish", { p_send_id: r.send_id, p_outcome: sent.outcome, p_provider_message_id: sent.outcome === "accepted" ? sent.messageId : null,
       p_rendered_sha256: out.sha256, p_source_id: out.sourceId, p_error: sent.outcome === "accepted" ? null : sent.error });
     if (sent.outcome === "accepted") rep.accepted++; else if (sent.outcome === "failed") rep.failed++; else rep.uncertain++;

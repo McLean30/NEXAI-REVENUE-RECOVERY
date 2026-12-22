@@ -4,6 +4,16 @@
 -- Recheck history and individual-send records are lost; replies and campaigns stay.
 -- =============================================================================
 begin;
+do $$
+declare r record;
+begin
+  for r in select definition from nrr_private.replaced_functions where migration = '20261225120000' loop
+    execute r.definition;
+  end loop;
+end;
+$$;
+delete from nrr_private.replaced_functions where migration = '20261225120000';
+drop function if exists public.nrr_unsubscribe(text, text, uuid, boolean, text);
 drop function if exists public.nrr_personal_email_summary(uuid);
 drop function if exists public.nrr_personal_email_reconcile(uuid, text, text);
 drop function if exists public.nrr_personal_email_finish(uuid, text, text, text, text, text);

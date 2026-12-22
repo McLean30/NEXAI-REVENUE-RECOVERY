@@ -346,3 +346,122 @@ revoke all on function public.nrr_set_delivery_mode(uuid, text), public.nrr_pers
   public.nrr_personal_email_finish(uuid, text, text, text, text, text), public.nrr_personal_email_reconcile(uuid, text, text), public.nrr_personal_email_summary(uuid) from public, anon;
 grant execute on function public.nrr_set_delivery_mode(uuid, text), public.nrr_personal_email_approve(uuid, text, int), public.nrr_personal_email_claim(uuid, text, int),
   public.nrr_personal_email_finish(uuid, text, text, text, text, text), public.nrr_personal_email_reconcile(uuid, text, text), public.nrr_personal_email_summary(uuid) to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 4. Recipient-specific unsubscribe for promotional emails NRR sends itself
+--    (individually personalised campaign emails and follow-up emails). The link
+--    is signed by the server (NRR_UNSUBSCRIBE_SECRET); this function only acts
+--    on the referenced send, and suppresses that email for THAT client only.
+-- -----------------------------------------------------------------------------
+create function public.nrr_unsubscribe(p_secret text, p_kind text, p_ref uuid, p_apply boolean, p_method text default 'link') returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_client uuid; v_email text; v_business text; v_already boolean; v_campaign text;
+begin
+  perform nrr_private.check_integration_secret(p_secret);
+  if p_kind = 'campaign' then
+    select s.client_id, lower(s.email), c.business_name, coalesce(camp.name, 'campaign') into v_client, v_email, v_business, v_campaign
+    from public.nrr_campaign_recipient_sends s join public.nrr_clients c on c.id = s.client_id left join public.nrr_campaigns camp on camp.id = s.campaign_id
+    where s.id = p_ref and s.status in ('claimed', 'accepted', 'uncertain', 'reconciled_sent');
+  elsif p_kind = 'followup' then
+    select a.client_id, lower(k.email), c.business_name, 'follow-up' into v_client, v_email, v_business, v_campaign
+    from public.nrr_followup_attempts a join public.nrr_contacts k on k.id = a.contact_id and k.client_id = a.client_id join public.nrr_clients c on c.id = a.client_id
+    where a.id = p_ref and a.channel = 'email';
+  else raise exception 'Unknown unsubscribe kind' using errcode = '22023';
+  end if;
+  if v_client is null or v_email is null then return jsonb_build_object('status', 'not_found'); end if;
+  v_already := exists (select 1 from public.nrr_contact_suppressions x where x.client_id = v_client and x.lifted_at is null
+                       and x.channel in ('email', 'all') and lower(x.email) = v_email);
+  if not p_apply or v_already then
+    return jsonb_build_object('status', case when v_already then 'already_unsubscribed' else 'found' end, 'business_name', v_business);
+  end if;
+  insert into public.nrr_contact_suppressions (client_id, email, reason, source, channel, notes)
+  values (v_client, v_email, 'unsubscribed', 'manual', 'email',
+          left(format('Recipient used the unsubscribe link (%s) in a %s email.', case when p_method = 'one_click' then 'one-click' else 'link' end, v_campaign), 1000))
+  on conflict do nothing;
+  perform nrr_private.audit(v_client, 'suppression', p_ref::text, 'unsubscribe_link', format('Unsubscribed by the recipient (%s).', case when p_method = 'one_click' then 'one-click' else 'link' end), '{}'::jsonb);
+  return jsonb_build_object('status', 'unsubscribed', 'business_name', v_business);
+end;
+$$;
+revoke all on function public.nrr_unsubscribe(text, text, uuid, boolean, text) from public, anon, authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 5. NRR 07 per-recipient results (pre-pilot correction): an accepted text needs
+--    its own Textbee message id (NRR 07 now looks them up); without one it is
+--    "uncertain" (never resent; reconciled on the phone). The old definition is
+--    saved and restored by the rollback.
+-- -----------------------------------------------------------------------------
+insert into nrr_private.replaced_functions (migration, signature, definition)
+select '20261225120000', p.oid::regprocedure::text, pg_get_functiondef(p.oid)
+from pg_proc p where p.oid = 'public.nrr_sms_record_submission(uuid, text, text, integer, jsonb)'::regprocedure
+on conflict (migration, signature) do nothing;
+create or replace function public.nrr_sms_record_submission(p_batch_id uuid, p_outcome text, p_note text, p_accepted int, p_results jsonb default null)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  b public.nrr_sms_batches; r jsonb; m public.nrr_sms_messages; v_status text; v_match text; v_seen uuid[] := '{}';
+  v_acc int := 0; v_fail int := 0; v_unknown int := 0; v_final text;
+begin
+  select * into b from public.nrr_sms_batches where id = p_batch_id for update;
+  if b.id is null then raise exception 'Batch not found' using errcode = 'P0002'; end if;
+  if not nrr_private.can_manage_client(b.client_id) then raise exception 'Not permitted for this client' using errcode = '42501'; end if;
+  if p_outcome not in ('simulated', 'accepted', 'partially_accepted', 'rejected', 'disabled', 'failed', 'uncertain') then raise exception 'Invalid outcome' using errcode = '22023'; end if;
+  if b.status not in ('prepared', 'submitted') then return jsonb_build_object('status', b.status, 'unchanged', true); end if;
+  if p_results is not null and jsonb_typeof(p_results) <> 'array' then raise exception 'Invalid results' using errcode = '22023'; end if;
+
+  if p_outcome in ('rejected', 'disabled', 'failed') and coalesce(jsonb_array_length(p_results), 0) = 0 then
+    -- Refused before sending: release the recipients so a corrected run can include them.
+    update public.nrr_sms_batches set status = p_outcome, response_note = left(p_note, 300), accepted_count = 0,
+      submitted_at = coalesce(submitted_at, now()), resolved_at = now() where id = b.id;
+    delete from public.nrr_sms_messages where batch_id = b.id;
+    update public.nrr_sms_campaigns set state = 'failed' where id = b.sms_campaign_id;
+    return jsonb_build_object('status', p_outcome);
+  end if;
+
+  if p_outcome = 'simulated' then
+    update public.nrr_sms_messages set status = 'simulated', status_at = now() where batch_id = b.id;
+    v_final := 'simulated';
+  else
+    -- (Pre-pilot correction) A batch "accepted" without a per-recipient list proves nothing per recipient:
+    -- every recipient falls through to "uncertain" below and is never resent.
+    for r in select * from jsonb_array_elements(coalesce(p_results, '[]')) loop
+      select * into m from public.nrr_sms_messages
+      where batch_id = b.id and contact_id::text = (r ->> 'customer_id') and phone_e164 = (r ->> 'phone_number');
+      v_status := lower(coalesce(r ->> 'status', 'unknown'));
+      if m.id is null then v_match := 'unmatched';
+      elsif m.id = any(v_seen) then v_match := 'duplicate';
+      elsif m.provider_message_id is not null and r ->> 'provider_message_id' is not null and m.provider_message_id <> r ->> 'provider_message_id' then v_match := 'conflict';
+      else v_match := 'matched'; end if;
+      insert into public.nrr_sms_provider_results (batch_id, client_id, message_id, claimed_customer_id, claimed_phone, provider_message_id, provider_status, match_status)
+      values (b.id, b.client_id, m.id, left(r ->> 'customer_id', 100), left(r ->> 'phone_number', 40), left(r ->> 'provider_message_id', 200), left(v_status, 40), v_match);
+      if v_match = 'matched' then
+        v_seen := v_seen || m.id;
+        update public.nrr_sms_messages set
+          -- (Pre-pilot correction) Accepted needs that recipient's Textbee message id (NRR 07's lookup); without it: uncertain.
+          status = case when v_status in ('accepted', 'queued', 'sent') and nullif(btrim(r ->> 'provider_message_id'), '') is null and m.provider_message_id is null then 'uncertain'
+                        when v_status in ('accepted', 'queued', 'sent') then 'accepted' when v_status in ('rejected', 'invalid') then 'rejected'
+                        when v_status in ('failed', 'error') then 'failed' else 'uncertain' end,
+          provider_message_id = case when v_status in ('accepted', 'queued', 'sent') then coalesce(provider_message_id, left(r ->> 'provider_message_id', 200)) else provider_message_id end,
+          status_at = now()
+        where id = m.id;
+      elsif v_match = 'conflict' then
+        update public.nrr_sms_messages set status = 'uncertain', status_at = now() where id = m.id;
+        v_seen := v_seen || m.id;
+      end if;
+    end loop;
+    -- No (usable) result for a recipient: it may or may not have been sent.
+    update public.nrr_sms_messages set status = 'uncertain', status_at = now() where batch_id = b.id and not (id = any(v_seen)) and status in ('queued');
+    select count(*) filter (where status = 'accepted'), count(*) filter (where status in ('failed', 'rejected')), count(*) filter (where status = 'uncertain')
+      into v_acc, v_fail, v_unknown from public.nrr_sms_messages where batch_id = b.id;
+    v_final := case when v_unknown > 0 then 'uncertain' when v_acc > 0 and v_fail > 0 then 'partially_accepted' when v_acc > 0 then 'accepted' else 'failed' end;
+    if p_outcome = 'uncertain' then v_final := 'uncertain'; end if;
+  end if;
+
+  update public.nrr_sms_batches set status = v_final, response_note = left(p_note, 300), accepted_count = case when v_final = 'simulated' then p_accepted else v_acc end,
+    submitted_at = coalesce(submitted_at, now()), resolved_at = case when v_final = 'uncertain' then null else now() end
+  where id = b.id;
+  update public.nrr_sms_campaigns set state = case when v_final = 'uncertain' then 'uncertain' when v_final = 'failed' then 'failed' else 'sending' end,
+    paused_reason = case when v_final = 'uncertain' then 'Some recipients have no confirmed result from the SMS gateway. Check the phone before doing anything else.' else paused_reason end
+  where id = b.sms_campaign_id;
+  return jsonb_build_object('status', v_final, 'accepted', v_acc, 'failed', v_fail, 'uncertain', v_unknown);
+end;
+$$;
+

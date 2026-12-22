@@ -13,6 +13,8 @@ import { sendWebPush, type PushSender } from "@/lib/push/sender";
 import { readSmsConfig } from "@/lib/sms/config";
 import { providerFor, type SmsProvider } from "@/lib/sms/provider";
 import { sendTransactional } from "./brevo-transactional";
+import { htmlWithUnsubscribeLink, unsubscribeFooter } from "@/lib/campaigns/individual-email";
+import { listUnsubscribeHeaders, unsubscribeConfig, unsubscribeUrls } from "@/lib/campaigns/unsubscribe";
 import { liveConfig } from "./config";
 import { runAndWait } from "./make-run";
 import { parseContext, personalisationJson, renderPersonalised, splitCore, textProblems, type VerifiedContext } from "@/lib/personalisation/render";
@@ -117,9 +119,20 @@ export async function dispatchFollowupAttempt(attemptId: string, d: DispatchDeps
     if (!he) return { status: "blocked", reason: `Held for personalisation review: ${rendered.reason}` };
     out = { outcome: "failed", error: `Not sent: ${rendered.reason}` };
   } else if (b.channel === "email") {
-    const r = await sendTransactional({ requestId: attemptId, to: b.to, toName: ctx!.first_name, senderEmail: b.sender, senderName: b.client_name, replyTo: null, subject: b.subject ?? "",
-      text: rendered.text, tags: ["nrr-followup"] }, { env, fetchImpl: d.fetchImpl });
-    out = r.outcome === "accepted" ? { outcome: "accepted", id: r.messageId } : { outcome: r.outcome, error: r.error };
+    // Follow-up emails are promotional: each carries its own unsubscribe link and one-click header, or isn't sent.
+    const unsub = unsubscribeConfig(env);
+    if (!unsub) {
+      const reason = "Unsubscribe links aren't configured (NRR_PUBLIC_BASE_URL, NRR_UNSUBSCRIBE_SECRET).";
+      const { error: he } = await d.db.rpc("nrr_followup_dispatch_hold", { p_secret: cfg.secret, p_attempt_id: attemptId, p_reason: reason });
+      if (!he) return { status: "blocked", reason: `Held: ${reason}` };
+      out = { outcome: "failed", error: `Not sent: ${reason}` };
+    } else {
+      const links = unsubscribeUrls(unsub, "followup", attemptId);
+      const text = rendered.text + unsubscribeFooter(b.client_name ?? ctx!.business_name ?? "", links.page);
+      const r = await sendTransactional({ requestId: attemptId, to: b.to, toName: ctx!.first_name, senderEmail: b.sender, senderName: b.client_name, replyTo: null, subject: b.subject ?? "",
+        text, html: htmlWithUnsubscribeLink(text, links.page), tags: ["nrr-followup"], headers: listUnsubscribeHeaders(links.oneClick, null) }, { env, fetchImpl: d.fetchImpl });
+      out = r.outcome === "accepted" ? { outcome: "accepted", id: r.messageId } : { outcome: r.outcome, error: r.error };
+    }
   } else {
     const provider = d.sms ?? providerFor(readSmsConfig(env), env, d.fetchImpl);
     const r = await sendSingleSms({ requestId: attemptId, clientId: b.client_id, campaignRef: b.sms_campaign_id ?? b.sequence_id, conversationId: null, customerId: b.customer_id,

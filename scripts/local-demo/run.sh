@@ -78,9 +78,19 @@ case "$URL" in *supabase.co*|*supabase.com*) echo "Refusing: hosted Supabase URL
 
 # NRR_DEMO_PROD=1 serves a production build (next build + next start) instead of next dev.
 if [ "${NRR_DEMO_PROD:-}" = "1" ]; then NEXT_CMD="npx next build > $STATE/build.log 2>&1 && npx next start -p 3200"; MODE_ENV=production; else NEXT_CMD="npx next dev -p 3200"; MODE_ENV=development; fi
+# NRR_DEMO_UNSUBSCRIBE_TEST=1: throwaway LOCAL secrets so the recipient unsubscribe page and one-click
+# endpoint can be exercised end to end against the local database (nothing leaves the machine).
+EXTRA=()
+if [ "${NRR_DEMO_UNSUBSCRIBE_TEST:-}" = "1" ]; then
+  INT_SECRET=$(openssl rand -hex 24); UNSUB_SECRET=$(openssl rand -hex 24)
+  su postgres -c "psql -q -d nrr_local_demo -c \"update nrr_private.integration_config set secret_sha256 = encode(sha256(convert_to('$INT_SECRET', 'UTF8')), 'hex')\"" >/dev/null
+  su postgres -c "psql -q -d nrr_local_demo -f $(pwd)/scripts/db/live-integration-grant-service-functions.sql" >/dev/null
+  printf '%s\n%s\n' "$INT_SECRET" "$UNSUB_SECRET" > "$STATE/unsubscribe-test.secrets"; chmod 600 "$STATE/unsubscribe-test.secrets"
+  EXTRA=(NRR_INTEGRATION_DB_SECRET="$INT_SECRET" NRR_UNSUBSCRIBE_SECRET="$UNSUB_SECRET" NRR_PUBLIC_BASE_URL="http://127.0.0.1:3200")
+fi
 ( cd "$WT" && env -i PATH="$PATH" HOME="$HOME" NODE_ENV=$MODE_ENV NEXT_TELEMETRY_DISABLED=1 \
   NEXT_PUBLIC_SUPABASE_URL="$URL" NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$ANON" \
-  NRR_OWNER_EMAIL="$OWNER_EMAIL" NRR_LOGIN_THROTTLE_SECRET="$THROTTLE" \
+  NRR_OWNER_EMAIL="$OWNER_EMAIL" NRR_LOGIN_THROTTLE_SECRET="$THROTTLE" "${EXTRA[@]}" \
   bash -c "$NEXT_CMD" > "$STATE/next.log" 2>&1 & echo $! > "$STATE/next.pid" )
 
 cat > "$STATE/credentials.txt" <<EOF

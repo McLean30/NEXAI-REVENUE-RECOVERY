@@ -243,7 +243,8 @@ describe("Atlas conversation_assist (NRR 10)", () => {
 });
 
 describe("follow-up dispatch personalisation", () => {
-  const ENV = { NRR_INTEGRATION_DB_SECRET: SECRET, NRR_FOLLOWUP_DISPATCH_ENABLED: "true", BREVO_API_KEY: "fictional-brevo-key-0123456789abcdef" };
+  const ENV = { NRR_INTEGRATION_DB_SECRET: SECRET, NRR_FOLLOWUP_DISPATCH_ENABLED: "true", BREVO_API_KEY: "fictional-brevo-key-0123456789abcdef",
+    NRR_UNSUBSCRIBE_SECRET: "fictional-unsubscribe-secret-0123456789ab", NRR_PUBLIC_BASE_URL: "https://nrr.example" };
   const ctx = (o: Record<string, unknown> = {}) => ({ ok: true, missing: [], client_id: CID, customer_id: RID, business_name: "Clyde Boilers", first_name: "John", basis: "completed_service",
     history: { type: "completed_service", description: "boiler service", date: "2025-03-14", source_id: "job:1" }, source_id: "job:1", ...o });
   const begin = (personalisation: unknown, body_template = "Hi {{first_name}}, {{history_sentence}}. Shall we book this year's?") => () => ({
@@ -255,7 +256,19 @@ describe("follow-up dispatch personalisation", () => {
     const r = await dispatchFollowupAttempt(RID, { db, env: ENV, fetchImpl: f as unknown as typeof fetch, now: () => new Date("2026-12-22T12:00:00Z") });
     expect(r.status).toBe("accepted");
     const sent = JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body));
-    expect(sent.textContent).toBe("Hi John, we completed your boiler service last March. Shall we book this year's?");
+    expect(sent.textContent).toMatch(/^Hi John, we completed your boiler service last March\. Shall we book this year's\?\n\n--\nYou're receiving this because you're a customer of Clyde Boilers\. To stop these emails, unsubscribe here: https:\/\/nrr\.example\/u\/f/);
+    expect(sent.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+    expect(sent.headers["List-Unsubscribe"]).toMatch(/^<https:\/\/nrr\.example\/api\/unsubscribe\/f/);
+    expect(sent.htmlContent).toMatch(/<a href="https:\/\/nrr\.example\/u\/f/);
+  });
+  it("no unsubscribe link configured: the email step is held, never sent", async () => {
+    const f = vi.fn();
+    const { NRR_UNSUBSCRIBE_SECRET: _drop, ...noUnsub } = ENV;
+    void _drop;
+    const db = fakeDb({ nrr_followup_dispatch_begin: begin(ctx()), nrr_followup_dispatch_hold: () => ({ status: "held" }) });
+    const r = await dispatchFollowupAttempt(RID, { db, env: noUnsub, fetchImpl: f as unknown as typeof fetch, now: () => new Date("2026-12-22T12:00:00Z") });
+    expect(r).toMatchObject({ status: "blocked", reason: expect.stringMatching(/Unsubscribe links aren't configured/) });
+    expect(f).not.toHaveBeenCalled();
   });
   it("missing facts or a bad template: held for review, nothing sent", async () => {
     for (const [p, tpl] of [[ctx({ ok: false, missing: ["no_first_name"], first_name: null, reason: "No first name on the customer record." }), undefined],

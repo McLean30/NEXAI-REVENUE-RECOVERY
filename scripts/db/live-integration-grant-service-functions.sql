@@ -23,6 +23,6 @@ end $$;
 do $$ begin
   if to_regprocedure('public.nrr_reply_recheck_result(text, uuid, uuid, text, text, text, text)') is not null then
     grant execute on function public.nrr_reply_dispatch_candidate(text, uuid, text, text), public.nrr_reply_recheck_due(text, int, uuid),
-      public.nrr_reply_recheck_result(text, uuid, uuid, text, text, text, text) to anon;
+      public.nrr_reply_recheck_result(text, uuid, uuid, text, text, text, text), public.nrr_unsubscribe(text, text, uuid, boolean, text) to anon;
   end if;
 end $$;

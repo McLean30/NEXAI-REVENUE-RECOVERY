@@ -15,6 +15,7 @@
  */
 import { createHash } from "node:crypto";
 import { renderPersonalised, type VerifiedContext } from "@/lib/personalisation/render";
+import { textToSafeHtml } from "@/lib/live/nrr13";
 
 export const INDIVIDUAL_BATCH = 10;
 
@@ -23,22 +24,32 @@ export function individualFingerprint(c: { id: string; subject: string; template
   return createHash("sha256").update(JSON.stringify(["nrr-individual-v1", c.id, c.subject, c.template, c.basis])).digest("hex");
 }
 
-/** Unsubscribe wording every individual email carries (Brevo adds no unsubscribe link to transactional mail). */
-export function unsubscribeFooter(businessName: string): string {
-  return `\n\n--\nYou're receiving this because you're a customer of ${businessName}. To stop these emails, reply with UNSUBSCRIBE.`;
+/** Where a preview shows the per-recipient link (each real email gets its own signed link). */
+export const UNSUBSCRIBE_PLACEHOLDER = "[personal unsubscribe link]";
+
+/** Unsubscribe wording every individual email carries: a working link plus the reply option. */
+export function unsubscribeFooter(businessName: string, unsubscribeUrl: string | null): string {
+  return `\n\n--\nYou're receiving this because you're a customer of ${businessName}. To stop these emails, unsubscribe here: ${unsubscribeUrl ?? UNSUBSCRIBE_PLACEHOLDER} (or reply with UNSUBSCRIBE).`;
 }
 
-export type IndividualRender = { ok: true; subject: string; text: string; sha256: string; sourceId: string } | { ok: false; reason: string };
+export type IndividualRender = { ok: true; subject: string; text: string; html: string; sha256: string; sourceId: string } | { ok: false; reason: string };
 
-export function renderIndividualEmail(i: { subject: string; template: string; ctx: VerifiedContext | null; clientId: string; contactId: string; now: Date }): IndividualRender {
+/** Escaped HTML with the unsubscribe URL as a real link (the URL is NRR's own: https + signed token only). */
+export function htmlWithUnsubscribeLink(text: string, unsubscribeUrl: string | null): string {
+  const html = textToSafeHtml(text);
+  if (!unsubscribeUrl || !/^https?:\/\/[A-Za-z0-9.:/_-]+$/.test(unsubscribeUrl)) return html;
+  return html.split(unsubscribeUrl).join(`<a href="${unsubscribeUrl}">${unsubscribeUrl}</a>`);
+}
+
+export function renderIndividualEmail(i: { subject: string; template: string; ctx: VerifiedContext | null; clientId: string; contactId: string; now: Date; unsubscribeUrl?: string | null }): IndividualRender {
   const opts = { expectedClientId: i.clientId, expectedCustomerId: i.contactId, kind: "campaign" as const, now: i.now };
   const body = renderPersonalised(i.template, i.ctx, opts);
   if (!body.ok) return { ok: false, reason: body.reason };
   const subject = renderPersonalised(i.subject, i.ctx, opts);
   if (!subject.ok) return { ok: false, reason: `Subject: ${subject.reason}` };
   if (/[\r\n]/.test(subject.text) || subject.text.length > 200) return { ok: false, reason: "The subject must be one line of at most 200 characters." };
-  const text = body.text + unsubscribeFooter(i.ctx!.business_name!);
-  return { ok: true, subject: subject.text, text, sha256: createHash("sha256").update(text).digest("hex"), sourceId: body.sourceId };
+  const text = body.text + unsubscribeFooter(i.ctx!.business_name!, i.unsubscribeUrl ?? null);
+  return { ok: true, subject: subject.text, text, html: htmlWithUnsubscribeLink(text, i.unsubscribeUrl ?? null), sha256: createHash("sha256").update(text).digest("hex"), sourceId: body.sourceId };
 }
 
 export function listUnsubscribeFor(replyTo: string | null): string | null {

@@ -14,6 +14,10 @@ export interface TransactionalEmail {
   requestId: string; to: string; toName: string | null; senderEmail: string; senderName: string; replyTo: string | null; subject: string; text: string; tags: string[];
   /** Optional List-Unsubscribe value (e.g. "<mailto:replies@…?subject=unsubscribe>"). */
   listUnsubscribe?: string | null;
+  /** Extra headers (e.g. List-Unsubscribe + List-Unsubscribe-Post for one-click). They win over listUnsubscribe. */
+  headers?: Record<string, string>;
+  /** HTML body; defaults to the escaped text. */
+  html?: string;
 }
 export type TransactionalOutcome = { outcome: "accepted"; messageId: string } | { outcome: "failed" | "uncertain"; errorCode: string; error: string };
 
@@ -31,8 +35,8 @@ export async function sendTransactional(m: TransactionalEmail, opts: { env?: Rec
         sender: { email: m.senderEmail, name: m.senderName.slice(0, 70) },
         to: [{ email: m.to, ...(m.toName ? { name: m.toName.slice(0, 70) } : {}) }],
         ...(m.replyTo ? { replyTo: { email: m.replyTo } } : {}),
-        subject: m.subject.slice(0, 200), textContent: m.text, htmlContent: textToSafeHtml(m.text),
-        tags: m.tags.slice(0, 5), headers: { "X-NRR-Request-Id": m.requestId, ...(m.listUnsubscribe ? { "List-Unsubscribe": m.listUnsubscribe.slice(0, 500) } : {}) },
+        subject: m.subject.slice(0, 200), textContent: m.text, htmlContent: m.html ?? textToSafeHtml(m.text),
+        tags: m.tags.slice(0, 5), headers: { "X-NRR-Request-Id": m.requestId, ...(m.listUnsubscribe ? { "List-Unsubscribe": m.listUnsubscribe.slice(0, 500) } : {}), ...(m.headers ?? {}) },
       }),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000), cache: "no-store", redirect: "error",
     });

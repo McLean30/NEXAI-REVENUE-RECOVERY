@@ -5,7 +5,8 @@ export const ACCESS_DENIED_PATH = "/access-denied";
 const PUBLIC_PATHS = [SIGN_IN_PATH, ACCESS_DENIED_PATH];
 /** Static PWA files with no private content: they must load before sign-in (install, offline page, service worker). */
 const PUBLIC_FILES = ["/sw.js", "/manifest.webmanifest", "/offline.html"];
-const PUBLIC_PREFIXES = ["/icons/", "/brand/"];
+/** /u/: the recipient-facing unsubscribe confirmation page (shows a confirmation; changes nothing on GET). */
+const PUBLIC_PREFIXES = ["/icons/", "/brand/", "/u/"];
 
 export function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
