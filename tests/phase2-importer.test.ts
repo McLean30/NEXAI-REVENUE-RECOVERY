@@ -212,7 +212,8 @@ describe("cleaning and validation", () => {
     expect(a.every((c) => c.target !== "__ignore")).toBe(true);
     const v = validateRows(headers, rows, targetsFrom(a), TODAY, { dateOrder: "dmy" });
     expect(v.summary).toMatchObject({ totalRows: 100, valid: 100, review: 0, duplicate: 0, rejected: 0, consentRecorded: 25, unknownEligibility: 75, missingPhone: 0 });
-    expect(v.rows[0].record?.phone).toBe("+447700900001");
+    // The file's "Mobile" column holds UK mobiles: stored as the SMS mobile number.
+    expect(v.rows[0].record?.mobile).toBe("+447700900001");
   });
 
   it("missing and inconsistent columns: problems are flagged, values never invented", () => {
@@ -243,9 +244,10 @@ describe("cleaning and validation", () => {
     expect(codes(8)).toContain("suspected_duplicate"); // same name and phone, different email
     expect(codes(9)).toContain("duplicate_reference"); // A-101 reused by someone else
     expect(v.rows.find((r) => r.rowNumber === 11)!.status).toBe("duplicate"); // phone-only repeat
-    expect(v.summary).toMatchObject({ duplicate: 3, conflictingDuplicates: 1, suspectedDuplicates: 1, duplicateReferences: 1, phoneOnly: 1 });
+    // The "Mobile" column is the SMS mobile, so the email-less row is "mobile only" (reviewed the same way as "phone only").
+    expect(v.summary).toMatchObject({ duplicate: 3, conflictingDuplicates: 1, suspectedDuplicates: 1, duplicateReferences: 1, phoneOnly: 0, mobileOnly: 1 });
     // The kept first rows are unchanged.
-    expect(v.rows.find((r) => r.rowNumber === 5)!.record).toMatchObject({ first_name: "Katie", phone: "+447700900203" });
+    expect(v.rows.find((r) => r.rowNumber === 5)!.record).toMatchObject({ first_name: "Katie", mobile: "+447700900203" });
   });
 
   it("eligibility evidence stays conservative", () => {

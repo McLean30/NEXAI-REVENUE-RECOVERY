@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyseColumns, targetsFrom } from "@/lib/contacts/mapping";
+import { analyseColumns, analyseDateFormats, targetsFrom } from "@/lib/contacts/mapping";
 import { checkMapping, suggestMapping } from "@/lib/contacts/fields";
 import { isUkMobileE164, normalisePhone, parseMoneyToPence, smsNumberFor } from "@/lib/contacts/normalise";
 import { contactImportRowSchema, normalisePostcode, validateRows } from "@/lib/contacts/validate";
@@ -70,9 +70,40 @@ describe("column recognition for phone and mobile headings", () => {
     expect(m).toEqual(["email", "mobile", "phone"]);
   });
 
-  it("keeps a single phone column as the telephone (existing behaviour)", () => {
+  it("suggests a single column of UK mobiles as the SMS mobile, not the telephone", () => {
     const rows = [["a@x.example", "07700 900111"], ["b@x.example", "07700 900112"]];
-    expect(targetsFrom(analyseColumns(["Email", "Mobile"], rows))).toEqual(["email", "phone"]);
+    expect(targetsFrom(analyseColumns(["Email", "Mobile"], rows))).toEqual(["email", "mobile"]);
+    expect(targetsFrom(analyseColumns(["Email", "Mobile number"], rows))).toEqual(["email", "mobile"]);
+    expect(targetsFrom(analyseColumns(["Email", "Phone"], rows))).toEqual(["email", "mobile"]);
+    expect(targetsFrom(analyseColumns(["Email", "Contact number"], rows))).toEqual(["email", "mobile"]);
+  });
+
+  it("keeps landlines, and numbers named as a landline or telephone, as the telephone", () => {
+    const landlines = [["a@x.example", "0141 496 0001"], ["b@x.example", "020 7946 0112"]];
+    expect(targetsFrom(analyseColumns(["Email", "Phone"], landlines))).toEqual(["email", "phone"]);
+    const mobiles = [["a@x.example", "07700 900111"], ["b@x.example", "07700 900112"]];
+    expect(targetsFrom(analyseColumns(["Email", "Telephone"], mobiles))).toEqual(["email", "phone"]);
+    expect(targetsFrom(analyseColumns(["Email", "Landline"], mobiles))).toEqual(["email", "phone"]);
+    const both = [["a@x.example", "07700 900111", "0141 496 0001"], ["b@x.example", "07700 900112", "020 7946 0112"]];
+    expect(targetsFrom(analyseColumns(["Email", "Mobile", "Telephone"], both))).toEqual(["email", "mobile", "phone"]);
+  });
+
+  it("suggests service dates as the last service date, not the last purchase date", () => {
+    const rows = [["a@x.example", "Boiler service", "14/02/2024"], ["b@x.example", "Repair", "03/11/2023"]];
+    for (const header of ["Last service date", "Last Service Date", "Service date", "Date of last service", "Last serviced", "Service completed"]) {
+      expect(targetsFrom(analyseColumns(["Email", "Last completed service", header], rows))).toEqual(["email", "last_completed_service", "last_service_date"]);
+    }
+    const both = [["a@x.example", "10/01/2024", "14/02/2024"], ["b@x.example", "09/09/2023", "03/11/2023"]];
+    expect(targetsFrom(analyseColumns(["Email", "Last purchase date", "Last service date"], both))).toEqual(["email", "last_purchase_date", "last_service_date"]);
+    // Purchases, visits and invoices are still the last purchase date; "next service" is the due date.
+    expect(targetsFrom(analyseColumns(["Email", "Last visit"], rows.map((r) => [r[0], r[2]])))).toEqual(["email", "last_purchase_date"]);
+    expect(targetsFrom(analyseColumns(["Email", "Next service due"], rows.map((r) => [r[0], r[2]])))).toEqual(["email", "next_service_due"]);
+  });
+
+  it("checks service dates for ambiguous day/month order", () => {
+    const rows = [["a@x.example", "03/04/2024"], ["b@x.example", "05/06/2023"]];
+    const mapping = targetsFrom(analyseColumns(["Email", "Last service date"], rows));
+    expect(analyseDateFormats(["Email", "Last service date"], rows, mapping)).toMatchObject({ columns: ["Last service date"], needsDecision: true });
   });
 
   it("accepts a file whose only contact column is a mobile", () => {

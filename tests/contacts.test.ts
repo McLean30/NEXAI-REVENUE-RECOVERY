@@ -10,8 +10,9 @@ const TODAY = new Date("2026-11-25T12:00:00Z");
 
 describe("column mapping suggestions", () => {
   it("maps a trades-style export", () => {
+    // A service date is the last service date, not the last purchase date.
     expect(suggestMapping(["Customer Name", "Email", "Last Job", "Service Date"])).toEqual([
-      "full_name", "email", "previous_service", "last_purchase_date",
+      "full_name", "email", "previous_service", "last_service_date",
     ]);
   });
   it("maps a retail-style export", () => {

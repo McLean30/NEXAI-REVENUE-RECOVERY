@@ -112,10 +112,13 @@ function headerCandidates(header: string): { field: ContactFieldKey; strength: "
   partial("postcode", /(postcode|postalcode|zip)/);
   partial("next_service_due", /(next|due).*(service|visit|due|renewal|inspection)|(service|renewal|inspection)due/);
   partial("quote_reference", /(quote|quotation|estimate)/);
-  partial("phone", /(phone|mobile|tel(?!l)|landline|cell)/);
+  partial("mobile", /(mobile|cell|^mob|sms|textnumber)/);
+  partial("phone", /(phone|tel(?!l)|landline)/);
   partial("last_marketing_contact_date", /(last|recent).*(email|marketing|contact|campaign)/);
   partial("consent_date", /(consent|optin|subscri).*(date|on|when)/);
-  partial("last_purchase_date", /(last|previous|latest|recent).*(date|visit|purchase|service|job|order|invoice|booking|appointment|work)|(visit|purchase|service|job|order|invoice|booking|appointment)date/);
+  // A completed service has its own field; "next service"/"service due" is the next due date (above).
+  partial("last_service_date", /^(?!.*(next|due)).*(service.*(date|on|when|completed)|(last|previous|latest|recent).*service|serviced)/);
+  partial("last_purchase_date", /^(?!.*service).*((last|previous|latest|recent).*(date|visit|purchase|job|order|invoice|booking|appointment|work)|(visit|purchase|job|order|invoice|booking|appointment)date)/);
   partial("marketing_consent", /(consent|optin|optout|subscri|gdpr|permission|marketing)/);
   partial("previous_service", /(service|product|job|work|treatment|purchase|item)/);
   partial("previous_category", /(category|division|department|trade)/);
@@ -165,7 +168,11 @@ export function analyseColumns(headers: string[], rows: string[][]): ColumnAnaly
     const byContent: Partial<Record<ContentKind, ContactFieldKey>> = { email: "email", phone: "phone" };
     const f = byContent[c.kind];
     if (f && !cands.some((x) => x.col === c.index && x.field === f)) cands.push({ col: c.index, field: f, score: 70, reason: "the values" });
-    if (c.kind === "date" && !START_DATE.test(n) && !MONEY_HEADER.test(n) && /(last|job|work|visit|service|purchase|order|invoice|booking)/.test(n)
+    if (c.kind === "date" && !START_DATE.test(n) && !MONEY_HEADER.test(n) && /service/.test(n) && !/(next|due)/.test(n)
+        && !cands.some((x) => x.col === c.index && x.field === "last_service_date")) {
+      cands.push({ col: c.index, field: "last_service_date", score: 72, reason: "the values are dates and the name says service" });
+    }
+    if (c.kind === "date" && !START_DATE.test(n) && !MONEY_HEADER.test(n) && !/service/.test(n) && /(last|job|work|visit|purchase|order|invoice|booking)/.test(n)
         && !cands.some((x) => x.col === c.index && x.field === "last_purchase_date")) {
       cands.push({ col: c.index, field: "last_purchase_date", score: 72, reason: "the values are dates and the name suggests past work" });
     }
@@ -233,6 +240,9 @@ export function analyseColumns(headers: string[], rows: string[][]): ColumnAnaly
         c.notes.push("\"Job\" columns sometimes hold dates instead of descriptions. The values here are text, so this is treated as the work done.");
       }
     }
+    if (c.target === "mobile" && !c.notes.some((x) => /SMS/.test(x))) {
+      c.notes.push("Stored as the SMS mobile number. Having a mobile never means the customer can be sent texts: SMS permission is recorded separately.");
+    }
     if (c.ambiguous && c.confidence === "high") c.confidence = "medium";
   }
   return cols;
@@ -250,12 +260,24 @@ function mobileShare(values: string[]): number {
 /**
  * A file with both a mobile column and a landline column: the mobile goes to
  * "Mobile number (SMS)" and the landline to "Telephone", so neither is lost.
- * A single phone column stays "Telephone" (UK mobiles in it can still be
- * used for SMS once the customer is eligible).
+ * A single generic number column whose values are mobiles goes to "Mobile
+ * number (SMS)". A mobile never means the customer can be sent texts: SMS
+ * eligibility is recorded separately.
  */
 function splitMobileAndLandline(cols: ColumnAnalysis[], sample: string[][]) {
   if (cols.some((c) => c.target === "mobile")) return;
   const phoneCols = cols.filter((c) => c.kind === "phone" && (c.target === "phone" || c.target === "__ignore"));
+  if (phoneCols.length === 1 && phoneCols[0].target === "phone") {
+    // One number column that holds mobiles (and isn't named as a landline): it's the SMS mobile.
+    const only = phoneCols[0];
+    const n = normaliseHeader(only.header);
+    if (!/(landline|home|work|office|tel(?!l))/.test(n) && mobileShare(sample.map((r) => String(r[only.index] ?? "").trim())) >= 0.8) {
+      only.target = "mobile";
+      only.confidence = "medium";
+      only.notes = ["Suggested as the SMS mobile number: the values are mobile numbers. Choose \"Telephone\" if this isn't the number for texts."];
+    }
+    return;
+  }
   if (phoneCols.length < 2) return;
   const shares = phoneCols.map((c) => ({ c, share: mobileShare(sample.map((r) => String(r[c.index] ?? "").trim())), mobileName: MOBILE_HEADER.test(normaliseHeader(c.header)) }));
   const mobile = shares.filter((x) => x.share >= 0.8).sort((a, b) => Number(b.mobileName) - Number(a.mobileName) || b.share - a.share)[0];
@@ -291,7 +313,7 @@ export interface DateFormatAnalysis {
   examples: string[];
 }
 
-const DATE_FIELDS: ContactFieldKey[] = ["last_purchase_date", "consent_date", "last_marketing_contact_date", "sms_consent_date", "next_service_due"];
+const DATE_FIELDS: ContactFieldKey[] = ["last_purchase_date", "consent_date", "last_marketing_contact_date", "sms_consent_date", "next_service_due", "last_service_date"];
 
 /** Look at every mapped date column: are dates like 03/04/2025 present, and which reading do other dates support? */
 export function analyseDateFormats(headers: string[], rows: string[][], mapping: ColumnTarget[]): DateFormatAnalysis {

@@ -13,7 +13,7 @@ import { Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/form-controls";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, formatPence } from "@/lib/format";
 import {
   CONTACT_FIELDS, FIELD_BY_KEY, IMPORT_BATCH_SIZE, MAX_COLUMNS, MAX_FILE_BYTES, MAX_ROWS, checkMapping, type ColumnTarget,
 } from "@/lib/contacts/fields";
@@ -895,21 +895,39 @@ function MappingRow({
   );
 }
 
-const PREVIEW_KEYS = ["email", "phone", "first_name", "last_name", "customer_reference", "previous_service", "last_purchase_date", "eligibility_status"] as const;
+/** Shown for every row (as before), with the SMS mobile beside the telephone. */
+const PREVIEW_KEYS = ["email", "phone", "mobile", "first_name", "last_name", "customer_reference", "previous_service", "last_purchase_date", "eligibility_status"] as const;
 const PREVIEW_LABELS: Record<(typeof PREVIEW_KEYS)[number], string> = {
-  email: "Email", phone: "Telephone", first_name: "First name", last_name: "Last name", customer_reference: "Reference",
+  email: "Email", phone: "Telephone", mobile: "Mobile (SMS)", first_name: "First name", last_name: "Last name", customer_reference: "Reference",
   previous_service: "Previous service", last_purchase_date: "Last purchase", eligibility_status: "Eligibility on import",
 };
+/** Shown when a column is mapped to them, so correctly mapped values never look blank. */
+const MAPPED_PREVIEW: { key: keyof NonNullable<ValidatedRow["record"]>; label: string; from: ColumnTarget[]; format?: (v: unknown) => string }[] = [
+  { key: "last_completed_service", label: "Last completed service", from: ["last_completed_service"] },
+  { key: "last_service_date", label: "Last service date", from: ["last_service_date"] },
+  { key: "next_service_due", label: "Next service due", from: ["next_service_due"] },
+  { key: "postcode", label: "Postcode", from: ["postcode"] },
+  { key: "historical_value_pence", label: "Customer value", from: ["customer_value"], format: (v) => (typeof v === "number" ? formatPence(v) : "") },
+  { key: "quote_refs", label: "Quotation references", from: ["quote_reference"], format: (v) => (Array.isArray(v) ? v.join(", ") : "") },
+  { key: "sms_eligibility_status", label: "SMS eligibility on import", from: ["mobile", "phone", "sms_marketing_consent"] },
+];
 
-function StoredFields({ row }: { row: ValidatedRow }) {
+function StoredFields({ row, mapping }: { row: ValidatedRow; mapping: ColumnTarget[] }) {
   if (!row.record) return <p className="text-sm text-[#a3261d]">This row can&apos;t be imported: {row.issues.map((i) => ISSUE_LABELS[i.code]).join("; ")}</p>;
-  const extra = Object.keys(row.record.additional_fields);
+  const record = row.record;
+  const extra = Object.keys(record.additional_fields);
+  const lines: { key: string; label: string; value: string }[] = [
+    ...PREVIEW_KEYS.map((k) => ({ key: k, label: PREVIEW_LABELS[k], value: String(record[k] ?? "").replaceAll("_", " ") })),
+    ...MAPPED_PREVIEW.filter((f) => f.from.some((t) => mapping.includes(t))).map((f) => ({
+      key: f.key, label: f.label, value: f.format ? f.format(record[f.key]) : String(record[f.key] ?? "").replaceAll("_", " "),
+    })),
+  ];
   return (
     <dl className="space-y-1.5 text-sm">
-      {PREVIEW_KEYS.map((k) => (
-        <div key={k} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
-          <dt className="text-muted">{PREVIEW_LABELS[k]}</dt>
-          <dd className="truncate text-ink">{String(row.record![k] ?? "").replaceAll("_", " ") || <span className="text-muted">blank</span>}</dd>
+      {lines.map((l) => (
+        <div key={l.key} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
+          <dt className="text-muted">{l.label}</dt>
+          <dd className="truncate text-ink">{l.value || <span className="text-muted">blank</span>}</dd>
         </div>
       ))}
       {extra.length > 0 && <p className="text-xs text-muted">Also kept: {extra.slice(0, 5).join(", ")}{extra.length > 5 ? "…" : ""}</p>}
@@ -928,7 +946,7 @@ function MappedPreview({ table, mapping, order }: { table: Table; mapping: Colum
       <div className="grid gap-3 md:grid-cols-2">
         {sample.map((r) => (
           <div key={r.rowNumber} className="rounded-2xl border border-line bg-surface p-3.5">
-            <StoredFields row={r} />
+            <StoredFields row={r} mapping={mapping} />
           </div>
         ))}
       </div>
@@ -944,7 +962,7 @@ function BeforeAfterCard({ headers, mapping, raw, row }: { headers: string[]; ma
         <summary className="min-h-8 cursor-pointer py-1 text-xs font-medium text-brand-700">Show the original values</summary>
         <RawRowCard headers={headers.filter((_, i) => mapping[i] !== "__ignore")} row={raw.filter((_, i) => mapping[i] !== "__ignore")} />
       </details>
-      <StoredFields row={row} />
+      <StoredFields row={row} mapping={mapping} />
     </div>
   );
 }
