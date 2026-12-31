@@ -18,6 +18,7 @@ import "server-only";
 import { getExecution, makeApiConfig, runScenario, type ExecutionOutcome, type RunOutcome } from "@/lib/integrations/make-api";
 import { parseAtlasResponse, type AtlasRequest, type AtlasResponse } from "./contract";
 import type { AtlasFacts } from "./facts";
+import { factLinks, verifiedLink } from "./links";
 import { mockAtlas } from "./mock-provider";
 
 export const DEFAULT_ATLAS_SCENARIO_ID = 9299508;
@@ -67,9 +68,28 @@ export type AtlasRunStep =
   | { state: "uncertain"; reason: string };
 
 function fallback(req: AtlasRequest, facts: AtlasFacts, why: string): AtlasRunStep {
-  const r = mockAtlas(req, facts);
+  const r = tidyResponse(mockAtlas(req, facts), facts);
   r.warnings = [`The Atlas AI scenario didn't give a usable answer (${why}). This answer comes from the built-in rules.`, ...r.warnings].slice(0, 20);
   return { state: "fallback", provider: "mock", response: r, reason: why };
+}
+
+/** Normalise a warning for duplicate detection (case, punctuation and spacing ignored). */
+const warningKey = (w: string) => w.toLowerCase().replace(/[^a-z0-9£]+/g, " ").trim();
+
+/**
+ * Final checks on any answer before it is stored and shown: links only to
+ * records Atlas was given (or fixed section pages), and each warning once.
+ */
+export function tidyResponse(r: AtlasResponse, facts: Pick<AtlasFacts, "worklists"> | null): AtlasResponse {
+  const allowed = factLinks(facts);
+  const seen = new Set<string>();
+  const warnings = r.warnings.filter((w) => { const k = warningKey(w); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+  return {
+    ...r,
+    warnings,
+    recommendations: r.recommendations.map((x) => ({ ...x, link: verifiedLink(x.link, allowed) })),
+    opportunities: r.opportunities.map((x) => ({ ...x, link: verifiedLink(x.link, allowed) })),
+  };
 }
 
 /** Interpret one execution result. */
@@ -86,7 +106,7 @@ export function interpretExecution(ex: ExecutionOutcome, req: AtlasRequest, fact
       const parsed = parseAtlasResponse(extractAtlasOutput(ex.outputs), req);
       if (!parsed.ok) return fallback(req, facts, parsed.reason);
       if (ex.status === "WARNING") parsed.response.warnings = ["The Atlas AI scenario finished with warnings.", ...parsed.response.warnings].slice(0, 20);
-      return { state: "answered", provider: "make", response: parsed.response };
+      return { state: "answered", provider: "make", response: tidyResponse(parsed.response, facts) };
     }
   }
 }
@@ -122,19 +142,20 @@ export async function awaitAtlasExecution(executionId: string, req: AtlasRequest
   if (!cfg) return { state: "pending" };
   const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const deadline = Date.now() + (deps.waitMs ?? 30_000);
-  let delay = 1500;
+  // Check every 1–2.5 s: a finished answer is picked up within ~2 s instead of up to 5 s.
+  let delay = 1000;
   for (;;) {
     let step = interpretExecution(await getExecution(cfg, atlasScenarioId(env), executionId, { fetchImpl: deps.fetchImpl }), req, facts);
     if (step.state === "uncertain" && step.reason === "execution_not_found" && deps.notFoundGraceUntil && Date.now() < deps.notFoundGraceUntil) step = { state: "pending" };
     if (step.state !== "pending" || Date.now() + delay > deadline) return step;
     await sleep(delay);
-    delay = Math.min(delay * 1.5, 5000);
+    delay = Math.min(delay * 1.5, 2500);
   }
 }
 
 /** Mock-only path (Make not enabled). */
 export function askAtlasMock(req: AtlasRequest, facts: AtlasFacts): { provider: "mock"; response: AtlasResponse } {
-  return { provider: "mock", response: mockAtlas(req, facts) };
+  return { provider: "mock", response: tidyResponse(mockAtlas(req, facts), facts) };
 }
 
 export { fallback as atlasFallback };

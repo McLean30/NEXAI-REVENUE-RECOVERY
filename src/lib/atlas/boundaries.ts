@@ -6,6 +6,14 @@ import "server-only";
  *   POST /api/atlas/campaign-intelligence     campaign counts, reply triage counts
  *   POST /api/atlas/revenue-performance       quotations, recovered revenue, commission, Revenue Intelligence (integer pence)
  *   POST /api/atlas/operational-intelligence  SMS phone health, inbox workload, capacity and follow-up queues
+ *   POST /api/atlas/briefing-context          everything above in ONE call (for the morning briefing and
+ *                                             any question that spans specialists: one tool round-trip)
+ *
+ * Every response carries `metrics`: the one authoritative, labelled
+ * definition of each headline figure, identical whichever tool is called,
+ * so two specialists can't report different numbers for the same thing.
+ * Each specialist also gets its relevant `worklists`: the specific people
+ * and records needing attention (bounded; names only — see worklists.ts).
  *
  * DISABLED unless NRR_ATLAS_ENDPOINTS_ENABLED=true (returns 404).
  *
@@ -20,8 +28,9 @@ import "server-only";
  *     unfinished. Needs NRR_ATLAS_TOOLS_DB_SECRET and the database switch
  *     (scripts/db/activate-atlas-tools.sql, not run).
  *
- * Output is aggregate only — no names, emails, numbers or message text. A
- * value that couldn't be read is null, never 0. Money is integer GBP pence.
+ * Customers are identified by name only — never an email address, phone
+ * number, address or raw message text. A value that couldn't be read is
+ * null, never 0. Money is integer GBP pence, labelled potential or confirmed.
  */
 
 import { createClient } from "@supabase/supabase-js";
@@ -31,25 +40,46 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/data/supabase-clients";
 import { gatherAtlasFacts, type AtlasFacts } from "./facts";
 
-export type Boundary = "customer" | "campaign" | "revenue" | "operational";
+export type Boundary = "customer" | "campaign" | "revenue" | "operational" | "briefing";
 const NO_STORE = { "cache-control": "no-store" };
 const json = (status: number, body: Record<string, unknown>) => Response.json(body, { status, headers: NO_STORE });
 
+type Lists = NonNullable<AtlasFacts["worklists"]>;
+const lists = (f: Partial<AtlasFacts>, keys: (keyof Lists)[]) => {
+  const w = f.worklists;
+  if (!w) return null;
+  return Object.fromEntries([["generated_at", w.generated_at], ["limit_per_list", w.limit_per_list], ...keys.map((k) => [k, w[k] ?? null])]);
+};
+
+/** Customer Intelligence without its quotation subset figures (those are in metrics, clearly labelled). */
+const ciForCustomer = (ci: AtlasFacts["customerIntelligence"]) => {
+  if (!ci) return null;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { quotation, quotationValueMinor, ...rest } = ci;
+  return rest;
+};
+
 /** Minimal slice of the facts for each tool. */
 export function pickBoundary(b: Boundary, f: Partial<AtlasFacts>): Record<string, unknown> {
-  const base = { scope: f.scope ?? null, generated_at: f.generatedAt ?? null, units: { money: "GBP_minor" } };
+  const base = { scope: f.scope ?? null, generated_at: f.generatedAt ?? null, units: { money: "GBP_minor" }, metrics: f.metrics ?? null };
+  const ri = f.intelligence;
+  const operational = () => ({
+    sms: f.sms ?? null, replies: f.replies ?? null,
+    capacity: ri ? { tomorrow: ri.tomorrow, free_places_next_7_days: ri.freePlacesNext7 } : null,
+    follow_up: ri ? { awaiting_client_updates: ri.awaitingClientUpdates, completed_unpaid: ri.completedUnpaid, attribution_issues: ri.attributionIssues, price_review: ri.priceReview } : null,
+  });
   switch (b) {
-    case "customer": return { ...base, customers: f.customers ?? null, top_services: (f.topServices ?? []).slice(0, 8), customer_intelligence: f.customerIntelligence ?? null };
-    case "campaign": return { ...base, campaigns: f.campaigns ?? null, replies: f.replies ?? null };
-    case "revenue": return { ...base, quotations: f.quotations ?? null, revenue: f.revenue ?? null, revenue_intelligence: f.intelligence ?? null };
-    case "operational": {
-      const ri = f.intelligence;
-      return {
-        ...base, sms: f.sms ?? null, replies: f.replies ?? null,
-        capacity: ri ? { tomorrow: ri.tomorrow, free_places_next_7_days: ri.freePlacesNext7 } : null,
-        follow_up: ri ? { awaiting_client_updates: ri.awaitingClientUpdates, completed_unpaid: ri.completedUnpaid, attribution_issues: ri.attributionIssues, price_review: ri.priceReview } : null,
-      };
-    }
+    case "customer": return { ...base, customers: f.customers ?? null, top_services: (f.topServices ?? []).slice(0, 8), customer_intelligence: ciForCustomer(f.customerIntelligence ?? null),
+      worklists: lists(f, ["dormant", "service_reminders", "high_value", "cross_sell"]) };
+    case "campaign": return { ...base, campaigns: f.campaigns ?? null, replies: f.replies ?? null, worklists: lists(f, ["leads_total", "leads", "follow_ups"]) };
+    case "revenue": return { ...base, quotations: f.quotations ?? null, revenue: f.revenue ?? null, revenue_intelligence: f.intelligence ?? null,
+      worklists: lists(f, ["quotations", "lost_quotations", "unpaid_jobs", "high_value"]) };
+    case "operational": return { ...base, ...operational(), worklists: lists(f, ["leads_total", "leads", "follow_ups", "diary"]) };
+    case "briefing": return {
+      ...base, customers: f.customers ?? null, quotations: f.quotations ?? null, campaigns: f.campaigns ?? null,
+      revenue_intelligence: f.intelligence ?? null, ...operational(), customer_intelligence: ciForCustomer(f.customerIntelligence ?? null),
+      worklists: f.worklists ?? null,
+    };
   }
 }
 

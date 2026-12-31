@@ -24,7 +24,7 @@ const facts = (over: Partial<Facts> = {}): Facts => ({
   replies: { unread: 3, urgent: 1, interested: 5, callbacks: 2, awaitingHandover: 1, followUpDue: 2 },
   campaigns: { emailDrafts: 2, smsCampaigns: 1 },
   revenue: { entries: 0, confirmedMinor: null, commissionEarnedMinor: null, commissionReceivedMinor: null, commissionOutstandingMinor: null, historicalMinor: null, historicalKnownCustomers: 0 },
-  sms: { devices: 1, criticalOrOffline: true, lastHeartbeatAt: null },
+  sms: { devices: 1, authorised: 1, reporting: 1, criticalOrOffline: true, lastHeartbeatAt: null },
   topServices: [{ label: "Boiler service", count: 60 }],
   ...over,
 });

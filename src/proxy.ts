@@ -67,7 +67,7 @@ const RELAY_PATHS = new Set(["/api/inbound/relay/reply", "/api/inbound/relay/cla
 /** SMS machine endpoints (Make NRR 08/09/09B): signed requests, closed unless NRR_SMS_INBOUND_ENABLED=true. */
 const SMS_MACHINE_PATHS = new Set(["/api/sms/inbound", "/api/sms/delivery", "/api/sms/device-health"]);
 /** Atlas specialist endpoints: Make tool calls carry a single-request bearer token (checked in the route). */
-const ATLAS_TOOL_PATHS = new Set(["/api/atlas/customer-intelligence", "/api/atlas/campaign-intelligence", "/api/atlas/revenue-performance", "/api/atlas/operational-intelligence"]);
+const ATLAS_TOOL_PATHS = new Set(["/api/atlas/customer-intelligence", "/api/atlas/campaign-intelligence", "/api/atlas/revenue-performance", "/api/atlas/operational-intelligence", "/api/atlas/briefing-context"]);
 const relayKeySet = () => (process.env.NRR_RELAY_API_KEY ?? "").length >= 43;
 
 export async function proxy(request: NextRequest) {

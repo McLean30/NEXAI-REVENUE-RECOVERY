@@ -27,12 +27,14 @@ function AButton({ primary, loading, icon, children, className, disabled, ...res
 }
 
 export function AtlasWorkspace({
-  clients, conversations, activeId, messages, isAdmin, providerLabel, suggested = null, focus = null,
+  clients, conversations, activeId, messages, isAdmin, providerLabel, suggested = null, focus = null, pendingRun = null,
 }: {
   clients: { id: string; businessName: string }[];
   conversations: AtlasConversationSummary[];
   activeId: string | null;
   messages: AtlasMessageView[];
+  /** A request in this conversation Atlas is still working on (checked for automatically). */
+  pendingRun?: string | null;
   isAdmin: boolean;
   providerLabel: string;
   /** A quick action suggested by the page that linked here; shown first and highlighted (never run automatically). */
@@ -46,8 +48,17 @@ export function AtlasWorkspace({
   const [scope, setScope] = useState<string>(clients[0]?.id ?? (isAdmin ? "all" : ""));
   const [text, setText] = useState("");
   const [pending, setPending] = useState<string | null>(null);
-  const [slowRun, setSlowRun] = useState<string | null>(null);
+  const [slowRun, setSlowRun] = useState<string | null>(pendingRun);
   const [checking, setChecking] = useState(false);
+  /** After this many automatic checks (about 4 minutes) the page stops and offers a manual check. */
+  const [autoChecks, setAutoChecks] = useState(0);
+  const MAX_AUTO_CHECKS = 20;
+  // Opening another conversation that has a request in progress picks it up too.
+  const [seenPending, setSeenPending] = useState(pendingRun);
+  if (pendingRun !== seenPending) {
+    setSeenPending(pendingRun);
+    if (pendingRun) { setSlowRun(pendingRun); setAutoChecks(0); }
+  }
   const [, startTransition] = useTransition();
   const active = conversations.find((c) => c.id === activeId) ?? null;
   const clientName = (cid: string | null) => (cid === null ? "All clients" : clients.find((c) => c.id === cid)?.businessName ?? "Client");
@@ -121,20 +132,32 @@ export function AtlasWorkspace({
     startTransition(() => router.refresh());
   }
 
-  async function checkSlow() {
+  // Reads the answer of the run already started — never starts it again — so checking
+  // automatically is safe: each check waits up to ~12 s on the server for Make to finish.
+  async function checkSlow(manual = false) {
     if (!slowRun) return;
     setChecking(true);
     const r = await checkAtlasRunAction(slowRun);
     setChecking(false);
     if (!r.ok) {
-      if (r.code === "finished") setSlowRun(null);
-      toast({ tone: r.code === "finished" ? "success" : "error", title: r.code === "finished" ? "Already answered" : "No answer yet", description: r.message });
-      startTransition(() => router.refresh());
-      return;
+      if (r.code === "finished") { setSlowRun(null); startTransition(() => router.refresh()); return; }
+      if (manual || r.code !== "uncertain") {
+        setSlowRun(null);
+        toast({ tone: "error", title: "No answer", description: r.message });
+        startTransition(() => router.refresh());
+        return;
+      }
     }
-    if (r.data.status === "answered") { setSlowRun(null); startTransition(() => router.refresh()); }
-    else toast({ tone: "success", title: "Atlas is still working", description: "Check again in a moment. The question won't be sent twice." });
+    if (r.ok && r.data.status === "answered") { setSlowRun(null); setAutoChecks(0); startTransition(() => router.refresh()); return; }
+    if (manual) { setAutoChecks(0); toast({ tone: "success", title: "Atlas is still working", description: "It'll keep checking. The question won't be sent twice." }); }
+    else setAutoChecks((n) => n + 1);
   }
+  useEffect(() => {
+    if (!slowRun || checking || autoChecks >= MAX_AUTO_CHECKS) return;
+    const t = window.setTimeout(() => { void checkSlow(); }, autoChecks === 0 ? 300 : 1500);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slowRun, checking, autoChecks]);
 
   return (
     <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
@@ -217,8 +240,10 @@ export function AtlasWorkspace({
             {slowRun && !pending && (
               <li className={cn(styles.panel, styles.status)} aria-live="polite">
                 <span className={styles.pulseDot} aria-hidden />
-                <span className="flex-1">Atlas is taking longer than usual. Your question won&apos;t be sent twice.</span>
-                <AButton loading={checking} onClick={checkSlow}>Check for answer</AButton>
+                <span className="flex-1">{autoChecks < MAX_AUTO_CHECKS
+                  ? "Atlas is still working — the answer will appear here automatically. Your question won't be sent twice."
+                  : "Atlas is taking much longer than usual. Your question won't be sent twice."}</span>
+                {autoChecks >= MAX_AUTO_CHECKS && <AButton loading={checking} onClick={() => checkSlow(true)}>Check for answer</AButton>}
               </li>
             )}
             {pending && (

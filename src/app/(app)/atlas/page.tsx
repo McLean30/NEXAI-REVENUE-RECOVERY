@@ -7,7 +7,7 @@ import { AtlasEnvironment, AtlasNotice, AtlasWorkspaceSkeleton } from "@/compone
 import { requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
 import { listClientOptions } from "@/lib/data/contacts";
-import { getAtlasMessages, listAtlasConversations } from "@/lib/data/atlas";
+import { getAtlasMessages, getPendingAtlasRun, listAtlasConversations } from "@/lib/data/atlas";
 import { atlasMakeEnabled } from "@/lib/atlas/provider";
 
 export const metadata: Metadata = { title: "Atlas" };
@@ -40,13 +40,14 @@ async function Live({ searchParams }: { searchParams: PageProps<"/atlas">["searc
   }
   const requested = typeof params.c === "string" ? params.c : null;
   const activeId = requested && conversations.some((c) => c.id === requested) ? requested : null;
-  const messages = activeId ? await getAtlasMessages(activeId) : [];
+  const [messages, pendingRun] = activeId ? await Promise.all([getAtlasMessages(activeId), getPendingAtlasRun(activeId)]) : [[], null];
   return (
     <AtlasWorkspace
       clients={clients.filter((c) => !c.archived).map((c) => ({ id: c.id, businessName: c.businessName }))}
       conversations={conversations}
       activeId={activeId}
       messages={messages}
+      pendingRun={pendingRun}
       isAdmin={staff.role === "owner" || staff.role === "admin"}
       suggested={typeof params.ask === "string" && QUICK_ACTIONS.some((q) => q.type === params.ask) ? params.ask : null}
       focus={focusFor(params)}

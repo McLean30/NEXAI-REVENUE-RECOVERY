@@ -41,3 +41,20 @@ export async function getAtlasMessages(conversationId: string): Promise<AtlasMes
     return { id: m.id, role: m.role, content: m.content, createdAt: m.created_at, provider: m.provider, response: parsed?.success ? parsed.data : null };
   });
 }
+
+/**
+ * A request in this conversation that Atlas is still working on (started in the last
+ * 15 minutes, no answer yet), so the page can keep checking for it after a reload or
+ * after navigating away. Only ever read; the request is never started again.
+ */
+export async function getPendingAtlasRun(conversationId: string): Promise<string | null> {
+  if (!isUuid(conversationId)) return null;
+  await requireStaff();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = (await createSupabaseServerClient()) as any;
+  const since = new Date(Date.now() - 15 * 60_000).toISOString();
+  const { data, error } = await supabase.from("nrr_atlas_runs").select("request_id").eq("conversation_id", conversationId)
+    .eq("status", "pending").not("execution_id", "is", null).gte("started_at", since).order("started_at", { ascending: false }).limit(1);
+  if (error) return null;
+  return (data?.[0]?.request_id as string | undefined) ?? null;
+}

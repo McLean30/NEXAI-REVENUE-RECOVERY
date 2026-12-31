@@ -8,7 +8,7 @@ import { IS_LIVE_MODE } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/data/supabase-clients";
 import { ATLAS_REQUEST_TYPES, type AtlasRequest, type AtlasResponse } from "@/lib/atlas/contract";
-import { gatherAtlasFacts } from "@/lib/atlas/facts";
+import { fitSnapshot, gatherAtlasFacts } from "@/lib/atlas/facts";
 import { EXECUTION_REGISTRATION_GRACE_MS, askAtlasMock, atlasFallback, atlasMakeEnabled, atlasScenarioId, awaitAtlasExecution, startAtlasExecution, type AtlasRunStep } from "@/lib/atlas/provider";
 
 /*
@@ -87,6 +87,9 @@ async function settle(supabase: any, req: AtlasRequest, step: AtlasRunStep): Pro
   return { ok: true, data: { status: "answered", response: step.response, provider: step.provider } };
 }
 
+/** How long one "check for the answer" call keeps checking Make before returning (the page checks again automatically). */
+const CHECK_WAIT_MS = 12_000;
+
 export async function askAtlasAction(input: unknown): Promise<Result<AskResult>> {
   const s = await session();
   if (!s.ok) return s;
@@ -114,10 +117,10 @@ export async function askAtlasAction(input: unknown): Promise<Result<AskResult>>
   // Facts are read as this operator (Row Level Security), before anything is started.
   // Explaining one record: the id travels in the message; it is read through RLS like everything else.
   const focusId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(p.data.message)?.[0] ?? null;
-  const facts = await gatherAtlasFacts(supabase, conv.client_id, new Date(), {
+  const facts = fitSnapshot(await gatherAtlasFacts(supabase, conv.client_id, new Date(), {
     opportunityId: p.data.requestType === "explain_opportunity" ? focusId : null,
     contactId: p.data.requestType === "explain_customer" ? (p.data.customerId ?? focusId) : null,
-  });
+  }));
   const toolToken = useMake ? randomBytes(32).toString("base64url") : undefined;
   if (useMake) {
     // Record the run BEFORE starting it: one active run per conversation, so a double click or a retry can't start a second execution.
@@ -161,7 +164,7 @@ export async function checkAtlasRunAction(requestId: unknown): Promise<Result<As
   if (typeof requestId !== "string" || !isUuid(requestId)) return fail("invalid", "Invalid request.");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createSupabaseServerClient()) as any;
-  const { data: run } = await supabase.from("nrr_atlas_runs").select("request_id, conversation_id, client_id, execution_id, status, started_at").eq("request_id", requestId).maybeSingle();
+  const { data: run } = await supabase.from("nrr_atlas_runs").select("request_id, conversation_id, client_id, execution_id, status, started_at, facts").eq("request_id", requestId).maybeSingle();
   if (!run) return fail("not_found", "That request wasn't found.");
   if (run.status === "completed" || run.status === "failed") return fail("finished", "This answer is already in the conversation.");
   if (!run.execution_id) return fail("uncertain", "Atlas may or may not have started this request, so there's nothing to check. Ask again if no answer appears.");
@@ -171,9 +174,11 @@ export async function checkAtlasRunAction(requestId: unknown): Promise<Result<As
     request_id: run.request_id, conversation_id: run.conversation_id, operator_id: s.staff.userId, client_id: run.client_id,
     campaign_id: null, customer_id: null, request_type: q.request_type, message: q.content, simulation_mode: true,
   };
-  const facts = await gatherAtlasFacts(supabase, run.client_id);
+  // The facts snapshot taken when the question was asked: the same figures Atlas was given,
+  // and no second round of database reads on every check. Gathered again only if missing.
+  const facts = (run.facts && typeof run.facts === "object" && run.facts.scope ? run.facts : null) ?? await gatherAtlasFacts(supabase, run.client_id);
   const startedMs = run.started_at ? Date.parse(run.started_at) : NaN;
-  return settle(supabase, req, await awaitAtlasExecution(run.execution_id, req, facts, { waitMs: 8_000,
+  return settle(supabase, req, await awaitAtlasExecution(run.execution_id, req, facts, { waitMs: CHECK_WAIT_MS,
     notFoundGraceUntil: Number.isFinite(startedMs) ? startedMs + EXECUTION_REGISTRATION_GRACE_MS : undefined }));
 }
 

@@ -79,6 +79,13 @@ export const MONEY_KINDS = [
   "historical_revenue", "outstanding_quotation_value", "estimated_opportunity_value", "confirmed_recovered_revenue",
   "commission_earned", "commission_received", "commission_outstanding",
 ] as const;
+/** Money that is possible, not received: shown apart from confirmed figures. */
+export const POTENTIAL_MONEY_KINDS = new Set<string>(["outstanding_quotation_value", "estimated_opportunity_value"]);
+/** Questions about money: the only answers that show the financial summary panel (plus the morning briefing). */
+export const FINANCIAL_REQUEST_TYPES = new Set<string>([
+  "morning_briefing", "losing_revenue", "outstanding_quotations", "recovered_revenue", "outstanding_commission", "highest_value_quotes",
+  "unpaid_completed_jobs", "commission_this_month", "overdue_settlements", "campaigns_by_revenue", "explain_month", "top_opportunities", "overdue_quotes",
+]);
 export type MoneyKind = (typeof MONEY_KINDS)[number];
 export const MONEY_KIND_LABELS: Record<MoneyKind, string> = {
   historical_revenue: "Historical revenue",
@@ -130,6 +137,9 @@ const withPence = <T extends z.ZodTypeAny>(schema: T) =>
     return o;
   }, schema);
 
+/** A dashboard path for the record this item is about (checked against the facts before it is shown). */
+const link = z.string().max(200).nullable().default(null);
+
 const recommendation = z.object({
   title: z.string().min(1).max(200),
   detail: z.string().max(2000),
@@ -138,6 +148,7 @@ const recommendation = z.object({
   evidence: z.array(z.string().max(400)).max(10).default([]),
   requires_human_review: z.boolean().default(true),
   value: money.nullable().default(null),
+  link,
 });
 
 const opportunity = z.object({
@@ -148,6 +159,7 @@ const opportunity = z.object({
   customer_count: z.number().int().min(0).nullable().default(null),
   value: money.nullable().default(null),
   evidence: z.array(z.string().max(400)).max(10).default([]),
+  link,
 });
 
 const suggestedAction = z.object({

@@ -146,6 +146,8 @@ This document lists exactly what each existing scenario must send or return. Whe
 
 ## 5. NRR 10 — Atlas (9299508) and tools 10A–10D
 
+> **January 2027:** endpoint responses now carry authoritative `metrics` and named `worklists`, there is a combined `/api/atlas/briefing-context` endpoint, and answers may include `link`. Routing and agent changes: [atlas-intelligence-2027-01.md](atlas-intelligence-2027-01.md).
+
 **Trigger:** NRR runs the on-demand scenario through the Make API (§0). There is no webhook.
 
 **Start Scenario inputs.** **Required change in Make (not done):** these must exist as scenario inputs with these names.

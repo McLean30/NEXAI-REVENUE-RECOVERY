@@ -5,15 +5,16 @@
  * adapter is enabled, and in tests.
  */
 
-import { moneyFigure, type AtlasRequest, type AtlasResponse, type MoneyFigure } from "./contract";
-import { DORMANT_MONTHS, type AtlasFacts } from "./facts";
+import { FINANCIAL_REQUEST_TYPES, moneyFigure, type AtlasRequest, type AtlasResponse, type MoneyFigure } from "./contract";
+import type { AtlasFacts } from "./facts";
+import type { AtlasWorklists, LeadItem, OpportunityItem, QuotationItem } from "./worklists";
 import { formatMoney } from "@/lib/revenue/money";
 
 const gbp = (pence: number | null) => (pence === null ? "an unknown amount" : formatMoney(pence, { whole: true }));
 
 type FullRec = AtlasResponse["recommendations"][number];
-type Rec = Omit<FullRec, "value"> & { value?: FullRec["value"] };
-type Opp = AtlasResponse["opportunities"][number];
+type Rec = Omit<FullRec, "value" | "link"> & { value?: FullRec["value"]; link?: string | null };
+type Opp = Omit<AtlasResponse["opportunities"][number], "link"> & { link?: string | null };
 
 /** Unknown counts read as "an unknown number of", never 0. */
 const n = (x: number | null) => (x === null ? "an unknown number of" : x.toLocaleString("en-GB"));
@@ -61,6 +62,127 @@ function missing(f: AtlasFacts): string[] {
   return m;
 }
 
+/** "N customers have had no purchase, service or job for 12+ months" — the authoritative definition. */
+function dormantText(f: AtlasFacts): { count: number | null; text: string; evidence: string } {
+  const m = f.metrics?.dormant_customers;
+  const count = m?.value ?? f.customers?.dormant ?? null;
+  const months = m?.threshold_months;
+  return {
+    count,
+    text: `${plural(count, "customer")} ${count === 1 ? "has" : "have"} had no purchase, service or completed job for ${months ? `${months} months` : "the client's dormancy period"} or more`,
+    evidence: m?.history_unknown ? `${plural(m.history_unknown, "customer")} with no recorded history are not counted as dormant.` : "From each customer's purchase, service and job history.",
+  };
+}
+
+const who_ = (x: { customer: string | null }) => x.customer ?? "A customer (name not recorded)";
+const toPriority = (score: number): Rec["priority"] => (score >= 100 ? "urgent" : score >= 50 ? "high" : score >= 25 ? "medium" : "low");
+const potentialFigure = (v: { amount_minor: number | null } | null, kind: "outstanding_quotation_value" | "estimated_opportunity_value", basis: string) =>
+  v && v.amount_minor !== null ? moneyFigure(kind, v.amount_minor, basis) : null;
+
+/** Named recommendations from the worklists — the people and records themselves, with reasons and a next step. */
+export const named = {
+  lead: (l: LeadItem): Rec => ({
+    title: `${who_(l)}${l.interest ? ` — ${l.interest}` : ""}`.slice(0, 200),
+    detail: `${l.reasons.join(". ")}.${l.latest_reply?.summary ? ` Latest reply: “${l.latest_reply.summary}”` : ""} Next step: ${l.next_action}`.slice(0, 2000),
+    priority: toPriority(l.attention_score), confidence: "high",
+    evidence: [`Qualification: ${(l.qualification_status ?? "not recorded").replace(/_/g, " ")}`, `Handover: ${(l.handover_status ?? "not ready").replace(/_/g, " ")}`,
+      ...(l.history?.previous_service ? [`Previous service: ${l.history.previous_service}`] : [])].slice(0, 10),
+    requires_human_review: true,
+    value: potentialFigure(l.value, "outstanding_quotation_value", "Their outstanding quotation (not yet won)"),
+    link: l.link,
+  }),
+  quote: (q: QuotationItem): Rec => ({
+    title: `${who_(q)} — quotation ${q.reference}${q.service ? ` (${q.service})` : ""}`.slice(0, 200),
+    detail: `${q.reasons.join(". ")}. Next step: ${q.next_action}`.slice(0, 2000),
+    priority: q.expires_on && q.reasons.some((r) => r.startsWith("Expires")) ? "high" : "medium", confidence: "high", evidence: [`Stage: ${q.stage.replace(/_/g, " ")}`],
+    requires_human_review: true, value: potentialFigure(q.value, "outstanding_quotation_value", "This quotation (not yet won)"), link: q.link,
+  }),
+  opp: (o: OpportunityItem): Rec => ({
+    title: `${who_(o)}${o.service ? ` — ${o.service}` : ""}`.slice(0, 200),
+    detail: `${o.rationale} Next step: ${o.next_action}`.slice(0, 2000),
+    priority: !o.can_contact ? "low" : o.priority >= 70 ? "high" : o.priority >= 40 ? "medium" : "low", confidence: "medium",
+    evidence: o.can_contact ? ["Contact checks passed when last scanned"] : [`Can't be contacted: ${o.protections.join(", ")}`],
+    requires_human_review: true, value: potentialFigure(o.value, "estimated_opportunity_value", "Scanner estimate (potential)"), link: o.link,
+  }),
+};
+
+function namedFor(t: string, w: AtlasWorklists | null | undefined): Rec[] {
+  if (!w) return [];
+  const top = <T,>(xs: T[] | null, k = 5) => (xs ?? []).slice(0, k);
+  switch (t) {
+    case "priority_leads": return top(w.leads, 8).map(named.lead);
+    case "outstanding_quotations": case "highest_value_quotes": return top(w.quotations).map(named.quote);
+    case "overdue_quotes": case "price_review": return [...top(w.quotations, 3).map(named.quote), ...top(w.lost_quotations, 3).map(named.opp)];
+    case "dormant_customers": return top(w.dormant).map(named.opp);
+    case "high_value_dormant": return top((w.dormant ?? []).filter((o) => o.type === "high_value_dormant")).map(named.opp);
+    case "service_reminders": return top(w.service_reminders).map(named.opp);
+    case "cross_selling": return top(w.cross_sell).map(named.opp);
+    case "top_opportunities": return top(w.high_value).map(named.opp);
+    case "fill_diary": case "fill_tomorrow": case "spare_appointments":
+      return top(w.diary).map((d) => ({
+        title: `${d.date}${d.start_time ? ` ${d.start_time}` : ""} — ${d.service ?? "appointment"} (${plural(d.free_places, "free place")})`,
+        detail: `${d.suggested_customers.length ? `Best matches: ${d.suggested_customers.map((c) => `${c.first_name ?? "a customer"} (${c.reasons.slice(0, 2).join("; ") || "matched"})`).join(", ")}. ` : ""}Next step: ${d.next_action}`,
+        priority: "medium", confidence: "medium", evidence: [], requires_human_review: true,
+        value: potentialFigure(d.value, "estimated_opportunity_value", "If every free place is filled (estimate)"), link: d.link,
+      }));
+    case "unpaid_completed_jobs":
+      return top(w.unpaid_jobs).map((j) => ({ title: `${who_(j)} — ${j.service ?? "job"}`, detail: `${j.reasons.join(". ")}. Next step: ${j.next_action}`, priority: "high", confidence: "high", evidence: [], requires_human_review: true,
+        value: potentialFigure(j.value, "estimated_opportunity_value", j.value?.label ?? "Not yet paid"), link: j.link }));
+    case "awaiting_client_updates":
+      return top((w.follow_ups ?? []).filter((x) => x.kind === "handover")).map((x) => ({ title: `${who_(x)} — handed over`, detail: `${x.reason}. Next step: ${x.next_action}`, priority: "medium", confidence: "high", evidence: [], requires_human_review: true, link: x.link }));
+    default: return [];
+  }
+}
+
+/**
+ * The morning briefing: today's priorities by name, then money, diary,
+ * reminders and follow-ups, then genuine issues and next steps. Concise;
+ * a warning appears once, technical detail goes to supporting evidence.
+ */
+function briefing(f: AtlasFacts, who: string, b: Bag, set: (summary: string, analysis: string, priority?: AtlasResponse["priority"]) => void) {
+  const w = f.worklists;
+  const m = f.metrics;
+  const leads = w?.leads ?? [];
+  const lines: string[] = [];
+  if (leads.length) lines.push(`${plural(w?.leads_total ?? leads.length, "lead")} need attention — start with ${leads.slice(0, 3).map(who_).join(", ")}.`);
+  const q = m?.outstanding_quotations;
+  if (q?.count) lines.push(`${plural(q.count, "outstanding quotation")} worth ${gbp(q.value_minor)} (potential, not yet won).`);
+  const free = (w?.diary ?? []).reduce((n2, d) => n2 + d.free_places, 0);
+  if (free) lines.push(`${plural(free, "free appointment place")} in the next two weeks.`);
+  const conf = m?.confirmed_revenue_this_month.value_minor ?? null;
+  if (conf !== null) lines.push(`Confirmed revenue this month: ${gbp(conf)}.`);
+  set(`Good morning. ${lines.length ? lines.join(" ") : `Nothing urgent is showing for ${who}.`}`, "");
+
+  // 1. Today's priorities: the people.
+  const leadRecs = leads.slice(0, 3).map(named.lead);
+  b.recs.push(...leadRecs);
+  if (leadRecs.some((r) => r.priority === "urgent")) set(`Good morning. ${lines.join(" ")}`, "", "urgent");
+  // 2. Quotations worth chasing.
+  b.recs.push(...(w?.quotations ?? []).slice(0, 2).map(named.quote));
+  // 3. Diary.
+  const slot = (w?.diary ?? [])[0];
+  if (slot) b.recs.push(namedFor("fill_diary", { ...w!, diary: [slot] })[0]);
+  // 4. Service reminders and reactivation.
+  const dt = dormantText(f);
+  const due = (m?.service_reminders_overdue.value ?? 0) + (m?.service_reminders_due.value ?? 0);
+  if (due > 0 || (dt.count ?? 0) > 0) {
+    const first = [...(w?.service_reminders ?? []).slice(0, 1), ...(w?.dormant ?? []).slice(0, 1)].map(who_).join(" and ");
+    b.recs.push({ title: "Service reminders and reactivation", detail: `${plural(m?.service_reminders_overdue.value ?? 0, "customer")} overdue and ${plural(m?.service_reminders_due.value ?? 0, "customer")} due a service; ${dt.text}.${first ? ` For example ${first}.` : ""} Review them in Customer Intelligence before any campaign.`, priority: "medium", confidence: "high", evidence: [dt.evidence], requires_human_review: true, link: "/customer-intelligence" });
+  }
+  // 5. Follow-ups.
+  const fu = w?.follow_ups ?? [];
+  if (fu.length) b.recs.push({ title: `${plural(fu.length, "follow-up")} due`, detail: fu.slice(0, 3).map((x) => `${who_(x)}: ${x.reason}`).join("; ") + ".", priority: "medium", confidence: "high", evidence: [], requires_human_review: true, link: fu[0].link });
+  // 6. Genuine operational issues, once each.
+  const ph = m?.sms_phones;
+  if (ph?.status === "needs_attention") b.warnings.push("The SMS phone needs attention (offline, paused or reporting a problem).");
+  else if (ph?.status === "not_checked") b.evidence.push("The SMS phone hasn't reported a status check yet, so its health is unknown.");
+  if (f.customerIntelligence && !f.customerIntelligence.lastScanAt) b.warnings.push("No opportunity scan has run yet: run one from Customer Intelligence.");
+  // 7. Next steps.
+  if (leads.length) b.actions.push({ label: `Open ${who_(leads[0])}'s conversation`, kind: "review_leads", requires_human_review: true });
+  if ((w?.quotations ?? []).length) b.actions.push({ label: "Review outstanding quotations", kind: "review_quotations", requires_human_review: true });
+  if (slot) b.actions.push({ label: "Review free appointments", kind: "review_diary", requires_human_review: true });
+}
+
 export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
   const who = f.scope.clientName ?? (f.scope.clientCount === 1 ? "your client" : `your ${plural(f.scope.clientCount, "client")}`);
   const c = f.customers;
@@ -88,6 +210,10 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
 
   switch (req.request_type) {
     case "morning_briefing": {
+      if (f.worklists) {
+        briefing(f, who, { recs, opps, evidence, warnings, actions }, (s2, a2, p2) => { summary = s2; analysis = a2; if (p2) priority = p2; });
+        break;
+      }
       summary = `Good morning. Here is where things stand for ${who}.`;
       urgentFirst();
       if (f.replies && f.replies.unread > 0) recs.push({ title: "Read new replies", detail: `${plural(f.replies.unread, "unread reply", "unread replies")}.`, priority: "high", confidence: "high", evidence: [], requires_human_review: true });
@@ -106,7 +232,7 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     }
     case "losing_revenue": {
       summary = `Possible revenue leaks for ${who}, from the data available.`;
-      if (c && (c.dormant ?? 0) > 0) opps.push({ title: "Dormant customers", description: `${plural(c.dormant, "customer")} haven't bought in over ${DORMANT_MONTHS} months.`, priority: "high", confidence: "medium", customer_count: c.dormant, value: null, evidence: [`Last purchase date before the ${DORMANT_MONTHS}-month cut-off`] });
+      { const d = dormantText(f); if ((d.count ?? 0) > 0) opps.push({ title: "Dormant customers", description: `${d.text}.`, priority: "high", confidence: "medium", customer_count: d.count, value: null, evidence: [d.evidence] }); }
       if (f.quotations && f.quotations.outstanding > 0) opps.push({ title: "Unconverted quotations", description: `${plural(f.quotations.outstanding, "quotation")} still outstanding.`, priority: "high", confidence: "high", customer_count: null, value: moneyFigure("outstanding_quotation_value", f.quotations.valueMinor), evidence: [] });
       if (f.replies && f.replies.unread + f.replies.followUpDue > 0) opps.push({ title: "Replies waiting", description: `${n(f.replies.unread)} unread and ${n(f.replies.followUpDue)} follow-ups due — interested customers can go cold.`, priority: "high", confidence: "high", customer_count: null, value: null, evidence: [] });
       if (c && (c.serviceOverdue ?? 0) > 0) opps.push({ title: "Overdue services", description: `${plural(c.serviceOverdue, "customer")} are past their next service date.`, priority: "medium", confidence: "high", customer_count: c.serviceOverdue, value: null, evidence: [] });
@@ -114,12 +240,13 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
       break;
     }
     case "dormant_customers": {
-      summary = c ? `${plural(c.dormant, "customer")} of ${who} haven't bought in over ${DORMANT_MONTHS} months.` : "Customer data isn't available.";
-      if (c && (c.dormant ?? 0) > 0) {
-        opps.push({ title: "Win back dormant customers", description: "A reactivation campaign to eligible dormant customers.", priority: "high", confidence: "medium", customer_count: c.dormant, value: null, evidence: [] });
+      const d = dormantText(f);
+      summary = c ? `${d.text} (${who}).` : "Customer data isn't available.";
+      if ((d.count ?? 0) > 0) {
+        opps.push({ title: "Win back dormant customers", description: "A reactivation campaign to eligible dormant customers, starting with the highest-priority people below.", priority: "high", confidence: "medium", customer_count: d.count, value: null, evidence: [d.evidence], link: "/customer-intelligence/reactivation" });
         actions.push({ label: "Review a dormant-customer segment", kind: "review_segment", requires_human_review: true });
       }
-      if (c && (c.unknownLastPurchase ?? 0) > 0) warnings.push(`${plural(c.unknownLastPurchase, "customer")} have no last purchase date, so they can't be judged dormant or not.`);
+      if (f.metrics?.dormant_customers.history_unknown) evidence.push(d.evidence);
       break;
     }
     case "outstanding_quotations": {
@@ -181,7 +308,9 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
       if (!f.sms) analysis = "SMS isn't set up in this database.";
       else if (f.sms.devices === 0) analysis = "No SMS phone is registered.";
       else if (f.sms.criticalOrOffline) { warnings.push("The SMS phone needs attention."); priority = "high"; actions.push({ label: "Check SMS Health", kind: "check_device", requires_human_review: true }); }
+      else if (f.sms.reporting === 0) { analysis = `${plural(f.sms.devices, "SMS phone")} registered (${n(f.sms.authorised)} authorised for sending), but none has reported a status check yet, so its health is unknown — not offline.`; actions.push({ label: "Check SMS Health", kind: "check_device", requires_human_review: true }); }
       else analysis = `SMS phone last reported at ${f.sms.lastHeartbeatAt ?? "an unknown time"}.`;
+      if (f.metrics?.sms) { const s2 = f.metrics.sms; evidence.push(`${n(s2.with_mobile)} customers have a mobile number; ${n(s2.approved_for_sms)} are approved for SMS (${n(s2.awaiting_review)} awaiting review, ${n(s2.ineligible)} ineligible, ${n(s2.not_assessed)} not assessed).`); }
       break;
     }
     case "cross_selling": {
@@ -284,14 +413,21 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     }
   }
 
+  // The people and records themselves come first, ahead of the general advice.
+  if (req.request_type !== "morning_briefing") {
+    const people = namedFor(req.request_type, f.worklists);
+    if (people.length) recs.unshift(...people);
+    else if (f.worklists && req.request_type === "priority_leads" && (f.worklists.leads ?? []).length === 0) analysis = analysis || "No open conversation needs attention right now.";
+  }
+
   return {
     request_id: req.request_id,
     conversation_id: req.conversation_id,
     client_id: req.client_id,
     summary,
     analysis,
-    recommendations: recs.map((r) => ({ ...r, value: r.value ?? null })),
-    opportunities: opps,
+    recommendations: recs.slice(0, 20).map((r) => ({ ...r, value: r.value ?? null, link: r.link ?? null })),
+    opportunities: opps.slice(0, 20).map((o) => ({ ...o, link: o.link ?? null })),
     suggested_actions: actions,
     suggested_message: suggested,
     priority,
@@ -299,7 +435,8 @@ export function mockAtlas(req: AtlasRequest, f: AtlasFacts): AtlasResponse {
     missing_information: missing(f),
     requires_human_review: true,
     warnings,
-    financials: financials(f),
+    // Money panels only where money is the question (or the briefing).
+    financials: FINANCIAL_REQUEST_TYPES.has(req.request_type) ? financials(f) : [],
   };
 }
 

@@ -1,10 +1,16 @@
 /**
- * The facts Atlas may reason over: aggregate counts and sums only (no
- * customer names, emails or numbers), read as the signed-in user so Row Level
+ * The facts Atlas may reason over, read as the signed-in user so Row Level
  * Security limits them to clients that user can see. Unknown = null.
+ *
+ *  - Aggregate counts and sums, plus `metrics`: ONE authoritative, labelled
+ *    definition of each headline figure, so every specialist (and the
+ *    built-in rules) report the same number for the same thing.
+ *  - `worklists` (see worklists.ts): bounded lists of the specific people and
+ *    records that need attention — names only, never emails or numbers.
  */
 
 import { addDays, londonIsoDate, monthBounds } from "@/lib/revenue/dates";
+import { gatherWorklists, type AtlasWorklists } from "./worklists";
 
 export interface AtlasFacts {
   scope: { clientId: string | null; clientName: string | null; clientCount: number };
@@ -33,12 +39,46 @@ export interface AtlasFacts {
     historicalMinor: number | null;
     historicalKnownCustomers: number;
   } | null;
-  sms: { devices: number; criticalOrOffline: boolean | null; lastHeartbeatAt: string | null } | null;
+  /** criticalOrOffline is null when no phone has ever reported (unknown, not "offline"). */
+  sms: { devices: number; authorised: number; reporting: number; criticalOrOffline: boolean | null; lastHeartbeatAt: string | null } | null;
   topServices: { label: string; count: number }[];
   /** Revenue Intelligence (Stage 4). Absent/null when those tables aren't in this database. Aggregates only. */
   intelligence?: IntelligenceFacts | null;
   /** Customer Intelligence (Stage 4 Build 2). Null when not in this database. No names or contact details. */
   customerIntelligence?: CustomerIntelligenceFacts | null;
+  /** The authoritative headline figures, each with its definition. Use these in preference to any other count. */
+  metrics?: AtlasMetrics;
+  /** The specific people and records needing attention (bounded; names only). */
+  worklists?: AtlasWorklists | null;
+}
+
+export interface Metric { value: number | null; definition: string }
+export interface MoneyMetric { count: number | null; value_minor: number | null; unit: "GBP_minor"; basis: "potential" | "confirmed"; definition: string }
+
+/**
+ * Authoritative figures. Where two numbers measure different things they are
+ * separate, clearly named entries — never two values for one label.
+ */
+export interface AtlasMetrics {
+  customers_total: Metric;
+  /** Customers whose most recent purchase, service or completed job is at least `threshold_months` old. */
+  dormant_customers: Metric & { threshold_months: number | null; long_dormant: number | null; long_threshold_months: number | null; history_unknown: number | null };
+  high_value_dormant_customers: Metric;
+  service_reminders_due: Metric;
+  service_reminders_overdue: Metric;
+  /** Every quotation still open with the customer. THE outstanding quotation figure. */
+  outstanding_quotations: MoneyMetric & { expiring_30_days: number | null };
+  /** The subset of quotations the Customer Intelligence scan has flagged for follow-up. Never "outstanding quotations". */
+  quotation_follow_up_opportunities: MoneyMetric;
+  /** Scanner estimates for reactivation, cross-sell and leads. Potential only. */
+  estimated_opportunities: MoneyMetric;
+  confirmed_revenue_this_month: MoneyMetric;
+  commission_this_month: MoneyMetric;
+  commission_outstanding: MoneyMetric;
+  email_eligible_customers: Metric;
+  sms: { with_mobile: number | null; approved_for_sms: number | null; awaiting_review: number | null; ineligible: number | null; not_assessed: number | null; definition: string };
+  sms_phones: { registered: number | null; authorised: number | null; reporting: number | null; status: "no_phone" | "not_checked" | "healthy" | "needs_attention" | "unknown"; last_heartbeat_at: string | null; definition: string };
+  leads_needing_attention: Metric;
 }
 
 export interface CiOpportunityFact {
@@ -119,15 +159,13 @@ export const DORMANT_MONTHS = 18;
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Sb = any;
 
-const missingTable = (e: { code?: string } | null) => e?.code === "42P01" || e?.code === "PGRST205" || e?.code === "42703" || e?.code === "PGRST204" || e?.code === "PGRST202";
-
 async function count(q: Sb): Promise<number | null> {
   const { count: n, error } = await q;
   if (error) return null;
   return n ?? 0;
 }
 
-/** Gather facts for one client (or every visible client when clientId is null). */
+/** Gather facts for one client (or every visible client when clientId is null). Independent reads run in parallel. */
 export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, now = new Date(), focus: { opportunityId?: string | null; contactId?: string | null } = {}): Promise<AtlasFacts> {
   const scoped = (q: Sb) => (clientId ? q.eq("client_id", clientId) : q);
   const head = (table: string) => scoped(supabase.from(table).select("id", { count: "exact", head: true }));
@@ -138,100 +176,51 @@ export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, no
 
   const clientsQ = clientId ? supabase.from("nrr_clients").select("id, business_name").eq("id", clientId) : supabase.from("nrr_clients").select("id, business_name").neq("status", "archived");
   const { data: clients } = await clientsQ;
+  const clientNames = new Map<string, string>(((clients ?? []) as { id: string; business_name: string }[]).map((c) => [c.id, c.business_name]));
 
-  const [total, emailEligible, dormant, unknownLast] = await Promise.all([
-    count(head("nrr_contacts")),
-    count(head("nrr_contacts").eq("eligibility_status", "verified_eligible")),
-    count(head("nrr_contacts").lt("last_purchase_date", cutoff.toISOString().slice(0, 10))),
-    count(head("nrr_contacts").is("last_purchase_date", null)),
+  const [
+    [total, emailEligible, dormantByPurchase, unknownLast, smsEligible, withMobile, dueSoon, overdue, smsPending, smsIneligible, smsUnknown],
+    quotations, replies, emailDrafts, smsCampaigns, revenue, sms, topServices, intelligence, customerIntelligence, worklists, audits,
+  ] = await Promise.all([
+    Promise.all([
+      count(head("nrr_contacts")),
+      count(head("nrr_contacts").eq("eligibility_status", "verified_eligible")),
+      count(head("nrr_contacts").lt("last_purchase_date", cutoff.toISOString().slice(0, 10))),
+      count(head("nrr_contacts").is("last_purchase_date", null)),
+      count(head("nrr_contacts").eq("sms_eligibility_status", "verified_eligible")),
+      count(head("nrr_contacts").not("mobile_e164", "is", null)),
+      count(head("nrr_contacts").gte("next_service_due", today).lte("next_service_due", in30)),
+      count(head("nrr_contacts").lt("next_service_due", today)),
+      count(head("nrr_contacts").eq("sms_eligibility_status", "pending_review")),
+      count(head("nrr_contacts").eq("sms_eligibility_status", "ineligible")),
+      count(head("nrr_contacts").eq("sms_eligibility_status", "unknown")),
+    ]),
+    gatherQuotationTotals(supabase, clientId, today, in30),
+    gatherReplyCounts(supabase, clientId),
+    count(head("nrr_campaigns").eq("status", "draft")),
+    count(head("nrr_sms_campaigns").not("state", "in", "(completed,cancelled)")),
+    gatherLegacyRevenue(supabase, clientId),
+    gatherSmsPhones(supabase),
+    gatherTopServices(supabase, clientId),
+    gatherIntelligence(supabase, clientId, now).catch(() => null),
+    gatherCustomerIntelligence(supabase, clientId, now, focus).catch(() => null),
+    gatherWorklists(supabase, clientId, clientNames, now).catch(() => null),
+    gatherAudits(supabase, clientId, [...clientNames.keys()]),
   ]);
-  const [smsEligible, withMobile, dueSoon, overdue] = await Promise.all([
-    count(head("nrr_contacts").eq("sms_eligibility_status", "verified_eligible")),
-    count(head("nrr_contacts").not("mobile_e164", "is", null)),
-    count(head("nrr_contacts").gte("next_service_due", today).lte("next_service_due", in30)),
-    count(head("nrr_contacts").lt("next_service_due", today)),
-  ]);
+
+  // Dormancy and service reminders: Customer Intelligence's definitions (all of each customer's
+  // history and the client's own settings) are authoritative. The older per-field counts
+  // (last purchase date only; a next-service date that imports rarely fill in) are used only
+  // when Customer Intelligence isn't available in this database.
+  const ci = customerIntelligence;
   const customers = total === null ? null : {
-    total, emailEligible, smsEligible, withMobile, dormant, unknownLastPurchase: unknownLast, serviceDueSoon: dueSoon, serviceOverdue: overdue,
+    total, emailEligible, smsEligible, withMobile,
+    dormant: audits ? audits.dormant : dormantByPurchase,
+    unknownLastPurchase: unknownLast,
+    serviceDueSoon: ci ? ci.serviceDue : dueSoon,
+    serviceOverdue: ci ? ci.serviceOverdue : overdue,
   };
-
-  let quotations: AtlasFacts["quotations"] = null;
-  {
-    const { data, error } = await scoped(supabase.from("nrr_quotations").select("amount_pence, expires_on").eq("status", "outstanding").limit(5000));
-    if (!error) {
-      const rows = (data ?? []) as { amount_pence: number | null; expires_on: string | null }[];
-      const known = rows.filter((r) => r.amount_pence !== null);
-      quotations = {
-        outstanding: rows.length,
-        withValue: known.length,
-        valueMinor: known.length ? known.reduce((s, r) => s + Number(r.amount_pence), 0) : null,
-        expiringSoon: rows.filter((r) => r.expires_on && r.expires_on >= today && r.expires_on <= in30).length,
-      };
-    } else if (!missingTable(error)) quotations = null;
-  }
-
-  let replies: AtlasFacts["replies"] = null;
-  {
-    const { data, error } = await supabase.rpc("nrr_inbox_counts", { p_client_id: clientId });
-    if (!error && data) {
-      const d = data as Record<string, number>;
-      replies = { unread: d.unread ?? 0, urgent: d.urgent ?? 0, interested: d.interested ?? 0, callbacks: d.callbacks ?? 0, awaitingHandover: d.awaiting_handover ?? 0, followUpDue: d.follow_up_due ?? 0 };
-    }
-  }
-
-  const emailDrafts = await count(head("nrr_campaigns").eq("status", "draft"));
-  const smsCampaigns = await count(head("nrr_sms_campaigns").not("state", "in", "(completed,cancelled)"));
-
-  let revenue: AtlasFacts["revenue"] = null;
-  {
-    const { data, error } = await scoped(supabase.from("nrr_revenue_entries").select("sale_amount_pence, commission_pence, payment_status").is("archived_at", null).limit(5000));
-    const { data: hist } = await scoped(supabase.from("nrr_contacts").select("historical_value_pence").not("historical_value_pence", "is", null).limit(10000));
-    if (!error) {
-      const rows = (data ?? []) as { sale_amount_pence: number; commission_pence: number; payment_status: string }[];
-      const confirmed = rows.filter((r) => ["verified", "invoiced", "paid"].includes(r.payment_status));
-      const paid = rows.filter((r) => r.payment_status === "paid");
-      const sum = (xs: typeof rows, k: "sale_amount_pence" | "commission_pence") => xs.reduce((s, r) => s + Number(r[k]), 0);
-      const h = ((hist ?? []) as { historical_value_pence: number }[]);
-      revenue = {
-        entries: rows.length,
-        confirmedMinor: confirmed.length ? sum(confirmed, "sale_amount_pence") : rows.length ? 0 : null,
-        commissionEarnedMinor: confirmed.length ? sum(confirmed, "commission_pence") : rows.length ? 0 : null,
-        commissionReceivedMinor: paid.length ? sum(paid, "commission_pence") : rows.length ? 0 : null,
-        commissionOutstandingMinor: confirmed.length ? sum(confirmed, "commission_pence") - sum(paid, "commission_pence") : rows.length ? 0 : null,
-        historicalMinor: h.length ? h.reduce((s, r) => s + Number(r.historical_value_pence), 0) : null,
-        historicalKnownCustomers: h.length,
-      };
-    }
-  }
-
-  let sms: AtlasFacts["sms"] = null;
-  {
-    const { data: devices, error } = await supabase.from("nrr_sms_devices").select("id, paused").limit(10);
-    if (!error && devices) {
-      let last: string | null = null;
-      let bad: boolean | null = devices.length ? false : null;
-      for (const d of devices as { id: string; paused: boolean }[]) {
-        const { data: chk } = await supabase.from("nrr_sms_device_checks").select("observed_at, online, sending_available").eq("device_id", d.id).order("observed_at", { ascending: false }).limit(1);
-        const k = chk?.[0];
-        if (k && (!last || k.observed_at > last)) last = k.observed_at;
-        if (!k || d.paused || k.online === false || k.sending_available === false) bad = true;
-      }
-      sms = { devices: devices.length, criticalOrOffline: bad, lastHeartbeatAt: last };
-    }
-  }
-
-  const topServices: AtlasFacts["topServices"] = [];
-  {
-    const { data } = await scoped(supabase.from("nrr_contacts").select("previous_service").not("previous_service", "is", null).limit(5000));
-    const m = new Map<string, number>();
-    for (const r of (data ?? []) as { previous_service: string }[]) m.set(r.previous_service, (m.get(r.previous_service) ?? 0) + 1);
-    topServices.push(...[...m.entries()].map(([label, n]) => ({ label, count: n })).sort((a, b) => b.count - a.count).slice(0, 8));
-  }
-
-  const intelligence = await gatherIntelligence(supabase, clientId, now).catch(() => null);
-  const customerIntelligence = await gatherCustomerIntelligence(supabase, clientId, now, focus).catch(() => null);
-
-  return {
+  const facts: AtlasFacts = {
     scope: { clientId, clientName: clientId ? (clients?.[0]?.business_name ?? null) : null, clientCount: clients?.length ?? 0 },
     generatedAt: now.toISOString(),
     customers, quotations, replies,
@@ -239,6 +228,159 @@ export async function gatherAtlasFacts(supabase: Sb, clientId: string | null, no
     revenue, sms, topServices,
     intelligence,
     customerIntelligence,
+    worklists,
+  };
+  facts.metrics = buildMetrics(facts, audits, { pending: smsPending, ineligible: smsIneligible, unknown: smsUnknown });
+  return facts;
+}
+
+async function gatherQuotationTotals(supabase: Sb, clientId: string | null, today: string, in30: string): Promise<AtlasFacts["quotations"]> {
+  const q = supabase.from("nrr_quotations").select("amount_pence, revised_amount_pence, expires_on").eq("status", "outstanding").limit(5000);
+  const { data, error } = await (clientId ? q.eq("client_id", clientId) : q);
+  if (error) return null;
+  const rows = (data ?? []) as { amount_pence: number | null; revised_amount_pence: number | null; expires_on: string | null }[];
+  // A revised price replaces the original one (the same rule as the quotation pages).
+  const val = (r: (typeof rows)[number]) => r.revised_amount_pence ?? r.amount_pence;
+  const known = rows.filter((r) => val(r) !== null);
+  return {
+    outstanding: rows.length,
+    withValue: known.length,
+    valueMinor: known.length ? known.reduce((s, r) => s + Number(val(r)), 0) : null,
+    expiringSoon: rows.filter((r) => r.expires_on && r.expires_on >= today && r.expires_on <= in30).length,
+  };
+}
+
+async function gatherReplyCounts(supabase: Sb, clientId: string | null): Promise<AtlasFacts["replies"]> {
+  const { data, error } = await supabase.rpc("nrr_inbox_counts", { p_client_id: clientId });
+  if (error || !data) return null;
+  const d = data as Record<string, number>;
+  return { unread: d.unread ?? 0, urgent: d.urgent ?? 0, interested: d.interested ?? 0, callbacks: d.callbacks ?? 0, awaitingHandover: d.awaiting_handover ?? 0, followUpDue: d.follow_up_due ?? 0 };
+}
+
+async function gatherLegacyRevenue(supabase: Sb, clientId: string | null): Promise<AtlasFacts["revenue"]> {
+  const scoped = (q: Sb) => (clientId ? q.eq("client_id", clientId) : q);
+  const [{ data, error }, { data: hist }] = await Promise.all([
+    scoped(supabase.from("nrr_revenue_entries").select("sale_amount_pence, commission_pence, payment_status").is("archived_at", null).limit(5000)),
+    scoped(supabase.from("nrr_contacts").select("historical_value_pence").not("historical_value_pence", "is", null).limit(10000)),
+  ]);
+  if (error) return null;
+  const rows = (data ?? []) as { sale_amount_pence: number; commission_pence: number; payment_status: string }[];
+  const confirmed = rows.filter((r) => ["verified", "invoiced", "paid"].includes(r.payment_status));
+  const paid = rows.filter((r) => r.payment_status === "paid");
+  const sum = (xs: typeof rows, k: "sale_amount_pence" | "commission_pence") => xs.reduce((s, r) => s + Number(r[k]), 0);
+  const h = ((hist ?? []) as { historical_value_pence: number }[]);
+  return {
+    entries: rows.length,
+    confirmedMinor: confirmed.length ? sum(confirmed, "sale_amount_pence") : rows.length ? 0 : null,
+    commissionEarnedMinor: confirmed.length ? sum(confirmed, "commission_pence") : rows.length ? 0 : null,
+    commissionReceivedMinor: paid.length ? sum(paid, "commission_pence") : rows.length ? 0 : null,
+    commissionOutstandingMinor: confirmed.length ? sum(confirmed, "commission_pence") - sum(paid, "commission_pence") : rows.length ? 0 : null,
+    historicalMinor: h.length ? h.reduce((s, r) => s + Number(r.historical_value_pence), 0) : null,
+    historicalKnownCustomers: h.length,
+  };
+}
+
+/**
+ * SMS phones. A phone that has never reported a heartbeat is "not checked"
+ * (criticalOrOffline null), not "offline": nothing is known about it yet.
+ */
+async function gatherSmsPhones(supabase: Sb): Promise<AtlasFacts["sms"]> {
+  const { data: devices, error } = await supabase.from("nrr_sms_devices").select("id, paused, authorised").limit(10);
+  if (error || !devices) return null;
+  const list = devices as { id: string; paused: boolean; authorised?: boolean | null }[];
+  const checks = await Promise.all(list.map(async (d) => {
+    const { data: chk } = await supabase.from("nrr_sms_device_checks").select("observed_at, online, sending_available").eq("device_id", d.id).order("observed_at", { ascending: false }).limit(1);
+    return chk?.[0] as { observed_at: string; online: boolean | null; sending_available: boolean | null } | undefined;
+  }));
+  let last: string | null = null;
+  let reporting = 0;
+  let bad = false;
+  list.forEach((d, i) => {
+    const k = checks[i];
+    if (k) {
+      reporting++;
+      if (!last || k.observed_at > last) last = k.observed_at;
+      if (d.paused || k.online === false || k.sending_available === false) bad = true;
+    } else if (d.paused) bad = true;
+  });
+  return {
+    devices: list.length, authorised: list.filter((d) => d.authorised === true).length, reporting,
+    criticalOrOffline: list.length === 0 ? null : bad ? true : reporting === 0 ? null : false,
+    lastHeartbeatAt: last,
+  };
+}
+
+async function gatherTopServices(supabase: Sb, clientId: string | null): Promise<AtlasFacts["topServices"]> {
+  const q = supabase.from("nrr_contacts").select("previous_service").not("previous_service", "is", null).limit(5000);
+  const { data } = await (clientId ? q.eq("client_id", clientId) : q);
+  const m = new Map<string, number>();
+  for (const r of (data ?? []) as { previous_service: string }[]) m.set(r.previous_service, (m.get(r.previous_service) ?? 0) + 1);
+  return [...m.entries()].map(([label, n]) => ({ label, count: n })).sort((a, b) => b.count - a.count).slice(0, 8);
+}
+
+interface AuditTotals { dormant: number; longDormant: number; highValueDormant: number; historyUnknown: number; thresholdMonths: number | null; longThresholdMonths: number | null; clients: number }
+
+/** The database audit's dormancy measures, summed over the clients in scope (at most 25 for "all clients"). */
+async function gatherAudits(supabase: Sb, clientId: string | null, visible: string[]): Promise<AuditTotals | null> {
+  const ids = clientId ? [clientId] : visible;
+  if (!ids.length || ids.length > 25) return null;
+  const results = await Promise.all(ids.map(async (id) => {
+    const { data, error } = await supabase.rpc("nrr_database_audit", { p_client_id: id });
+    return error || !data ? null : data as { measures?: Record<string, number>; settings?: Record<string, number> };
+  }));
+  if (results.some((r) => !r?.measures)) return null;
+  const sum = (k: string) => results.reduce((n, r) => n + Number(r!.measures![k] ?? 0), 0);
+  const same = (k: string) => { const v = new Set(results.map((r) => r!.settings?.[k] ?? null)); return v.size === 1 ? [...v][0] : null; };
+  return {
+    dormant: sum("dormant"), longDormant: sum("band_24_plus"), highValueDormant: sum("high_value_dormant"), historyUnknown: sum("band_unknown"),
+    thresholdMonths: same("emerging_dormant_months"), longThresholdMonths: same("long_dormant_months"), clients: ids.length,
+  };
+}
+
+export function buildMetrics(f: AtlasFacts, audits: AuditTotals | null, smsStatus: { pending: number | null; ineligible: number | null; unknown: number | null }): AtlasMetrics {
+  const c = f.customers;
+  const ci = f.customerIntelligence ?? null;
+  const ri = f.intelligence ?? null;
+  const q = f.quotations;
+  const months = audits?.thresholdMonths ?? null;
+  const potential = (count: number | null, value: number | null, definition: string): MoneyMetric => ({ count, value_minor: value, unit: "GBP_minor", basis: "potential", definition });
+  const confirmed = (value: number | null, definition: string): MoneyMetric => ({ count: null, value_minor: value, unit: "GBP_minor", basis: "confirmed", definition });
+  const phones = f.sms;
+  return {
+    customers_total: { value: c?.total ?? null, definition: "Customer records in the database." },
+    dormant_customers: {
+      value: audits ? audits.dormant : null,
+      threshold_months: months, long_dormant: audits ? audits.longDormant : null, long_threshold_months: audits?.longThresholdMonths ?? null,
+      history_unknown: audits ? audits.historyUnknown : null,
+      definition: audits
+        ? `Customers whose most recent purchase, service or completed job was ${months ?? "the client's setting of"} months ago or more (the client's dormancy setting). Customers with no recorded history are counted separately as history unknown, not as dormant.`
+        : "Not available: the database audit couldn't be read for this scope.",
+    },
+    high_value_dormant_customers: { value: audits ? audits.highValueDormant : null, definition: "Dormant customers whose recorded historical spend is at or above the client's high-value threshold." },
+    service_reminders_due: { value: ci ? ci.serviceDue : null, definition: "Open service-due opportunities found by the Customer Intelligence scan (from service history and the catalogue's service intervals)." },
+    service_reminders_overdue: { value: ci ? ci.serviceOverdue : null, definition: "Open service-overdue opportunities found by the Customer Intelligence scan." },
+    outstanding_quotations: {
+      ...potential(q?.outstanding ?? null, q?.valueMinor ?? null, "Every quotation still marked outstanding (not accepted, declined, lost, expired or withdrawn). Value uses the revised price where one is recorded. Potential revenue only — not won."),
+      expiring_30_days: q?.expiringSoon ?? null,
+    },
+    quotation_follow_up_opportunities: potential(ci ? ci.quotation : null, ci?.quotationValueMinor ?? null,
+      "The subset of quotations the Customer Intelligence scan has flagged for a follow-up (lost or expired quotations worth reviewing). This is NOT the outstanding quotation total."),
+    estimated_opportunities: potential(ci ? ci.open : null, ci?.estimatedOpportunityMinor ?? null, "Scanner estimates for reactivation, cross-sell and lead opportunities. Estimates only — potential, not confirmed."),
+    confirmed_revenue_this_month: confirmed(ri ? ri.revenueThisMonthMinor : null, "Verified, attributed payments received this calendar month (Jobs & Payments)."),
+    commission_this_month: confirmed(ri ? ri.commissionThisMonthMinor : null, "Commission earned this month on confirmed revenue (owners and admins only; otherwise not known)."),
+    commission_outstanding: confirmed(ri ? ri.commissionOutstandingMinor : null, "Commission earned but not yet received (owners and admins only)."),
+    email_eligible_customers: { value: c?.emailEligible ?? null, definition: "Customers verified as eligible for marketing email." },
+    sms: {
+      with_mobile: c?.withMobile ?? null, approved_for_sms: c?.smsEligible ?? null, awaiting_review: smsStatus.pending, ineligible: smsStatus.ineligible, not_assessed: smsStatus.unknown,
+      definition: "Having a mobile number is not permission: only customers approved for SMS (verified eligible) can be sent SMS. The rest are awaiting review, ineligible or not assessed.",
+    },
+    sms_phones: {
+      registered: phones?.devices ?? null, authorised: phones?.authorised ?? null, reporting: phones?.reporting ?? null,
+      status: !phones ? "unknown" : phones.devices === 0 ? "no_phone" : phones.criticalOrOffline === true ? "needs_attention" : phones.reporting === 0 ? "not_checked" : "healthy",
+      last_heartbeat_at: phones?.lastHeartbeatAt ?? null,
+      definition: "SMS phones registered for sending. A phone that has never reported a heartbeat is 'not checked' — its state is unknown, not offline.",
+    },
+    leads_needing_attention: { value: f.worklists?.leads_total ?? null, definition: `Open conversations that need a person (urgent, unread, waiting for an answer, follow-up or handover due), out of the 60 most recent; the top ${f.worklists?.limit_per_list ?? 8} are named in worklists.leads.` },
   };
 }
 
@@ -364,4 +506,20 @@ export async function gatherCustomerIntelligence(supabase: Sb, clientId: string 
     } : null };
   }
   return facts;
+}
+
+/** The stored snapshot must fit the database's 64 KB limit; this keeps it well under, trimming lists (never figures) if needed. */
+export const SNAPSHOT_MAX_CHARS = 56_000;
+export function fitSnapshot(f: AtlasFacts, max = SNAPSHOT_MAX_CHARS): AtlasFacts {
+  const size = (x: unknown) => JSON.stringify(x).length;
+  if (size(f) <= max || !f.worklists) return f;
+  const w = { ...f.worklists } as Record<string, unknown>;
+  const listKeys = Object.keys(w).filter((k) => Array.isArray(w[k]));
+  for (const keep of [5, 3, 1, 0]) {
+    for (const k of listKeys) w[k] = (f.worklists as unknown as Record<string, unknown[]>)[k]?.slice(0, keep) ?? null;
+    w.limit_per_list = keep;
+    const out = { ...f, worklists: w as unknown as AtlasWorklists };
+    if (size(out) <= max) return out;
+  }
+  return { ...f, worklists: null };
 }
