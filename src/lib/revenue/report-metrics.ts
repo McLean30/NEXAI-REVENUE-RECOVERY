@@ -91,7 +91,7 @@ export const RATE_ROWS: { key: keyof ReportSnapshot["rates"]; label: string; num
   { key: "email_reply_rate", label: "Email reply rate", numerator: "customers replied", denominator: "emails submitted" },
   { key: "interest_rate", label: "Interest rate", numerator: "interested", denominator: "customers who replied" },
   { key: "sms_delivery_rate", label: "Text delivery rate", numerator: "delivered", denominator: "texts with a final status" },
-  { key: "handover_to_paying", label: "Leads that became paid work", numerator: "paid", denominator: "leads passed over in the period" },
+  { key: "handover_to_paying", label: "Leads that became paid work", numerator: "paid", denominator: "leads passed over" },
 ];
 
 /** Older snapshots (before the rate correction) used a single reply_rate; read it as unavailable rather than guessing. */

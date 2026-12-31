@@ -17,18 +17,22 @@ const STATE_TONE: Record<ScenarioState, Tone> = {
 const countStates = (rows: ScenarioRow[]) => rows.reduce<Record<string, number>>((a, r) => ({ ...a, [r.state]: (a[r.state] ?? 0) + 1 }), {});
 
 const STATUS: Record<IntegrationCard["status"], { label: string; tone: Tone }> = {
-  ready: { label: "Ready", tone: "teal" }, simulation: { label: "Simulation", tone: "amber" }, off: { label: "Off", tone: "slate" },
+  ready: { label: "Configured, not verified", tone: "sky" }, simulation: { label: "Simulation", tone: "amber" }, off: { label: "Disabled", tone: "slate" },
   not_configured: { label: "Not configured", tone: "rose" }, paused: { label: "Paused", tone: "rose" }, not_ready: { label: "Database not ready", tone: "slate" },
 };
 const dt = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never");
 const input = "mt-1 block w-full rounded-xl border border-line px-3 py-2 text-sm";
 
-/** "Ready" only means configured. Green "Verified" needs a successful check in the last 24 hours and no failure since. */
+/**
+ * "Ready" only means configured. "Live and verified" needs a successful real operation or check in the last
+ * 7 days and no failure since; a newer failure shows "Failed". Settings or an active Make scenario alone
+ * never show as verified.
+ */
 function displayStatus(c: IntegrationCard, generatedAt: string): { label: string; tone: Tone } {
   if (c.status !== "ready") return STATUS[c.status];
   const ok = c.lastOk ? Date.parse(c.lastOk.at) : 0, bad = c.lastFail ? Date.parse(c.lastFail.at) : 0;
-  if (bad > ok) return { label: "Check failed", tone: "rose" };
-  if (ok && Date.parse(generatedAt) - ok < 24 * 3600_000) return { label: "Verified (last 24 h)", tone: "teal" };
+  if (bad > ok) return { label: "Failed (latest outcome)", tone: "rose" };
+  if (ok && Date.parse(generatedAt) - ok < 7 * 24 * 3600_000) return { label: "Live and verified", tone: "teal" };
   return { label: "Configured, not verified", tone: "sky" };
 }
 

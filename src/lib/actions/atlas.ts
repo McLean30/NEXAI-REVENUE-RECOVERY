@@ -9,7 +9,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/data/supabase-clients";
 import { ATLAS_REQUEST_TYPES, type AtlasRequest, type AtlasResponse } from "@/lib/atlas/contract";
 import { gatherAtlasFacts } from "@/lib/atlas/facts";
-import { askAtlasMock, atlasFallback, atlasMakeEnabled, atlasScenarioId, awaitAtlasExecution, startAtlasExecution, type AtlasRunStep } from "@/lib/atlas/provider";
+import { EXECUTION_REGISTRATION_GRACE_MS, askAtlasMock, atlasFallback, atlasMakeEnabled, atlasScenarioId, awaitAtlasExecution, startAtlasExecution, type AtlasRunStep } from "@/lib/atlas/provider";
 
 /*
  * Atlas actions. The server sets every trusted ID: the operator from the
@@ -151,7 +151,7 @@ export async function askAtlasAction(input: unknown): Promise<Result<AskResult>>
     return settle(supabase, req, atlasFallback(req, facts, run.reason));
   }
   await supabase.from("nrr_atlas_runs").update({ status: "pending", execution_id: run.executionId }).eq("request_id", requestId);
-  return settle(supabase, req, await awaitAtlasExecution(run.executionId, req, facts));
+  return settle(supabase, req, await awaitAtlasExecution(run.executionId, req, facts, { notFoundGraceUntil: Date.now() + EXECUTION_REGISTRATION_GRACE_MS }));
 }
 
 /** Fetch the result of a slow Atlas run. Only reads the existing execution; never starts another. */
@@ -161,7 +161,7 @@ export async function checkAtlasRunAction(requestId: unknown): Promise<Result<As
   if (typeof requestId !== "string" || !isUuid(requestId)) return fail("invalid", "Invalid request.");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createSupabaseServerClient()) as any;
-  const { data: run } = await supabase.from("nrr_atlas_runs").select("request_id, conversation_id, client_id, execution_id, status").eq("request_id", requestId).maybeSingle();
+  const { data: run } = await supabase.from("nrr_atlas_runs").select("request_id, conversation_id, client_id, execution_id, status, started_at").eq("request_id", requestId).maybeSingle();
   if (!run) return fail("not_found", "That request wasn't found.");
   if (run.status === "completed" || run.status === "failed") return fail("finished", "This answer is already in the conversation.");
   if (!run.execution_id) return fail("uncertain", "Atlas may or may not have started this request, so there's nothing to check. Ask again if no answer appears.");
@@ -172,7 +172,9 @@ export async function checkAtlasRunAction(requestId: unknown): Promise<Result<As
     campaign_id: null, customer_id: null, request_type: q.request_type, message: q.content, simulation_mode: true,
   };
   const facts = await gatherAtlasFacts(supabase, run.client_id);
-  return settle(supabase, req, await awaitAtlasExecution(run.execution_id, req, facts, { waitMs: 8_000 }));
+  const startedMs = run.started_at ? Date.parse(run.started_at) : NaN;
+  return settle(supabase, req, await awaitAtlasExecution(run.execution_id, req, facts, { waitMs: 8_000,
+    notFoundGraceUntil: Number.isFinite(startedMs) ? startedMs + EXECUTION_REGISTRATION_GRACE_MS : undefined }));
 }
 
 export async function archiveAtlasConversationAction(id: unknown): Promise<Result<null>> {

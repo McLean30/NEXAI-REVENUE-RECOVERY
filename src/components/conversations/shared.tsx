@@ -10,7 +10,7 @@ import { CLASSIFICATION_LABELS, isClassification } from "@/lib/conversations/cla
 export function RepliesTabs({ active, isAdmin, reviewCount }: { active: "leads" | "conversations" | "review"; isAdmin: boolean; reviewCount?: number }) {
   const tabs = [
     { key: "conversations", href: "/replies-leads/conversations", label: "Conversations" },
-    { key: "leads", href: "/replies-leads", label: "Leads" },
+    { key: "leads", href: "/replies-leads/leads", label: "Leads" },
     ...(isAdmin ? [{ key: "review", href: "/replies-leads/review", label: reviewCount ? `Review queue (${reviewCount})` : "Review queue" }] : []),
   ];
   return (

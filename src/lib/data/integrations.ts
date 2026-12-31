@@ -60,13 +60,23 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
     supabase.from("nrr_clients").select("id, business_name, handover_email, handover_email_verified_at").neq("status", "archived").order("business_name"),
   ]);
   const migrationApplied = !controls.error;
+  // Real outcomes, not settings: a successful end-to-end operation is the only evidence that an integration works.
+  const ev = await operationalEvidence(supabase, (workers.data ?? []) as any[], (aConv.data ?? []) as any[]);
   const pz = await supabase.from("nrr_campaigns").select("personalisation_basis").limit(1);
   const paused = new Map<string, boolean>(((controls.data ?? []) as any[]).map((c) => [c.key, c.paused]));
   const allPaused = paused.get("all") === true;
   const chk = (keys: string[]) => {
     const rows = ((checks.data ?? []) as any[]).filter((c) => keys.includes(c.integration));
     const ok = rows.find((r) => r.ok); const bad = rows.find((r) => !r.ok);
-    return { lastOk: ok ? { at: ok.checked_at, detail: ok.detail } : null, lastFail: bad ? { at: bad.checked_at, detail: bad.detail } : null };
+    let lastOk = ok ? { at: ok.checked_at as string, detail: ok.detail as string | null } : null;
+    let lastFail = bad ? { at: bad.checked_at as string, detail: bad.detail as string | null } : null;
+    // Merge the latest real operation (whichever is newer) with the manual test checks.
+    for (const k of keys) {
+      const e = ev[k];
+      if (e?.ok && (!lastOk || e.ok.at > lastOk.at)) lastOk = e.ok;
+      if (e?.fail && (!lastFail || e.fail.at > lastFail.at)) lastFail = e.fail;
+    }
+    return { lastOk, lastFail };
   };
   const s = sw.data ?? null;
   const card = (c: Omit<IntegrationCard, "paused" | "lastOk" | "lastFail"> & { checkKeys?: string[] }): IntegrationCard => {
@@ -87,10 +97,10 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
       outstanding: makeMissing, pauseKey: null, test: "make_nrr10", scenario: null, checkKeys: ["make_nrr10", "make_nrr09c", "make_nrr13"] }),
     card({ key: "m365", title: "Microsoft 365 replies (NRR 13)", status: emailMissing.length ? (cfg.email.scenarioId ? "off" : "not_configured") : "ready",
       mode: emailMissing.length ? "Simulation only" : "Live, human-approved replies", detail: cfg.email.mailbox ? `Sends as ${cfg.email.mailbox} in the customer's original thread.` : "Mailbox not set.",
-      outstanding: emailMissing, pauseKey: "email_replies", test: "make_nrr13", scenario: cfg.email.scenarioId ? String(cfg.email.scenarioId) : "not created yet", checkKeys: ["make_nrr13"] }),
+      outstanding: emailMissing, pauseKey: "email_replies", test: "make_nrr13", scenario: cfg.email.scenarioId ? String(cfg.email.scenarioId) : "not created yet", checkKeys: ["make_nrr13", "m365"] }),
     card({ key: "brevo", title: "Brevo", status: brevoApiKey() ? (process.env.NRR_CAMPAIGN_SENDING_ENABLED === "true" ? "ready" : "off") : "not_configured",
       mode: process.env.NRR_CAMPAIGN_SENDING_ENABLED === "true" ? "Campaign sending on" : "Campaign sending off", detail: `Campaigns (sendNow) and approved follow-up emails (transactional${cfg.followups ? ", on" : ", off"}).`,
-      outstanding: [...need(["BREVO_API_KEY"]), ...(process.env.NRR_CAMPAIGN_SENDING_ENABLED === "true" ? [] : ["NRR_CAMPAIGN_SENDING_ENABLED=true"])], pauseKey: "campaign_email", test: "brevo", scenario: null }),
+      outstanding: [...need(["BREVO_API_KEY"]), ...(process.env.NRR_CAMPAIGN_SENDING_ENABLED === "true" ? [] : ["NRR_CAMPAIGN_SENDING_ENABLED=true"])], pauseKey: "campaign_email", test: "brevo", scenario: null, checkKeys: ["brevo"] }),
     card({ key: "textbee", title: "Textbee SMS (NRR 07)", status: smsMissing.length ? (sms.enabled ? "simulation" : "off") : "ready", mode: sms.sendEnabled ? "Live sending switches on" : "Simulation",
       detail: limits.data?.daily_limit ? `Plan limits set: ${limits.data.daily_limit}/day, ${limits.data.period_limit}/period.` : "Plan limits unknown: live SMS is blocked until they are entered.",
       outstanding: smsMissing, pauseKey: "sms_replies", test: null, scenario: "webhook (NRR_MAKE_SMS_SEND_WEBHOOK_URL)" }),
@@ -102,7 +112,7 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
       mode: cfg.atlasAssist ? "AI answers with rules fallback" : "Local rules only", detail: "Advisory only: never sends, approves, books, changes suppressions, money or permissions.",
       outstanding: [...makeMissing, ...(process.env.NRR_ATLAS_MAKE_ENABLED === "true" ? [] : ["NRR_ATLAS_MAKE_ENABLED=true"]), ...(cfg.atlasAssist ? [] : ["NRR_ATLAS_ASSIST_MAKE_ENABLED=true"]),
         ...need(["NRR_ATLAS_TOOLS_DB_SECRET"]), ...(process.env.NRR_ATLAS_ENDPOINTS_ENABLED === "true" ? [] : ["NRR_ATLAS_ENDPOINTS_ENABLED=true"]), ...(s?.atlas_tools ? [] : ["Database: atlas_tool_config.enabled"])],
-      pauseKey: "atlas_make", test: "make_nrr10", scenario: "9299508", checkKeys: ["make_nrr10"] }),
+      pauseKey: "atlas_make", test: "make_nrr10", scenario: "9299508", checkKeys: ["make_nrr10", "atlas"] }),
     card({ key: "push", title: "Web push", status: vapid.ok ? (cfg.push ? "ready" : "off") : "not_configured", mode: cfg.push ? "Conversation alerts pushed" : "Alerts queued, not pushed",
       detail: "Generic lock-screen text only. Test alerts: Settings → Phone alerts.", outstanding: [...(vapid.ok ? [] : vapid.missing), ...(cfg.push ? [] : ["NRR_CONVERSATION_PUSH_ENABLED=true"]), ...need(["NRR_INTERNAL_API_SECRET"])],
       pauseKey: "web_push", test: "web_push", scenario: null }),
@@ -110,7 +120,7 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
       detail: "Daily scan, prospect clean-up (database); follow-up worker and alert dispatch (POST /api/internal/*).", outstanding: [...need(["NRR_INTERNAL_API_SECRET"]), "Scheduler entries (not created)"],
       pauseKey: "scheduled_jobs", test: null, scenario: null }),
     card({ key: "email_capture", title: "Email reply capture (NRR 06)", status: s?.inbound_capture === "true" && process.env.NRR_INBOUND_REPLIES_ENABLED === "true" ? "ready" : "off", mode: "Existing Production capture",
-      detail: "Captures campaign replies into Replies & Leads. Provider message ids are stored when NRR 06 sends them.", outstanding: [...need(["NRR_INBOUND_DB_SECRET", "NRR_RELAY_API_KEY"]), ...(process.env.NRR_INBOUND_REPLIES_ENABLED === "true" ? [] : ["NRR_INBOUND_REPLIES_ENABLED=true"])],
+      detail: "Captures campaign replies into Replies & Leads. Verified only by a captured email that has its text; an email captured without its text counts as a failure.", outstanding: [...need(["NRR_INBOUND_DB_SECRET", "NRR_RELAY_API_KEY"]), ...(process.env.NRR_INBOUND_REPLIES_ENABLED === "true" ? [] : ["NRR_INBOUND_REPLIES_ENABLED=true"])],
       pauseKey: "email_capture", test: null, scenario: null }),
     card({ key: "sms_capture", title: "SMS reply capture (NRR 08)", status: s?.sms_capture && sms.inboundEnabled ? "ready" : "off", mode: "Off until device filtering is verified",
       detail: "Shared numbers go to the review queue; an ambiguous STOP holds the number for every client.", outstanding: [...need(["NRR_SMS_DB_SECRET"]), ...(sms.inboundEnabled ? [] : ["NRR_SMS_INBOUND_ENABLED=true"])],
@@ -156,4 +166,39 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
     })),
     destinations: ((clients.data ?? []) as any[]).map((c) => ({ id: c.id, name: c.business_name, email: c.handover_email ?? null, verified: !!c.handover_email_verified_at })),
   };
+}
+
+type Evidence = Record<string, { ok: { at: string; detail: string | null } | null; fail: { at: string; detail: string | null } | null }>;
+
+/**
+ * The latest real outcome of each integration, read from the records it produces. A configured variable
+ * or an active Make scenario is never evidence on its own. Missing tables or columns (an older
+ * database) simply give no evidence.
+ */
+async function operationalEvidence(supabase: any, workerRows: any[], atlasRows: any[]): Promise<Evidence> {
+  const ev: Evidence = {};
+  const put = (key: string, ok: { at: string; detail: string | null } | null, fail: { at: string; detail: string | null } | null) => { ev[key] = { ok, fail }; };
+  const first = async (q: PromiseLike<{ data: any[] | null; error: unknown }>) => { try { const r = await q; return r.error ? null : (r.data?.[0] ?? null); } catch { return null; } };
+  const [capOk, capFail, m365Ok, m365Fail, campOk, campFail, smsOk, smsFail] = await Promise.all([
+    first(supabase.from("nrr_inbound_messages").select("captured_at").not("excerpt", "is", null).or("capture_warning.is.null,capture_warning.eq.body_repaired").order("captured_at", { ascending: false }).limit(1)),
+    first(supabase.from("nrr_inbound_messages").select("captured_at").eq("capture_warning", "body_unavailable").order("captured_at", { ascending: false }).limit(1)),
+    first(supabase.from("nrr_reply_dispatches").select("finished_at, created_at").eq("provider", "m365").in("status", ["accepted", "sent", "delivered", "reconciled_sent"]).order("created_at", { ascending: false }).limit(1)),
+    first(supabase.from("nrr_reply_dispatches").select("finished_at, created_at, status").eq("provider", "m365").in("status", ["failed", "uncertain"]).order("created_at", { ascending: false }).limit(1)),
+    first(supabase.from("nrr_campaigns").select("sent_at").eq("send_status", "sent").order("sent_at", { ascending: false }).limit(1)),
+    first(supabase.from("nrr_campaigns").select("updated_at").in("send_status", ["failed", "uncertain"]).order("updated_at", { ascending: false }).limit(1)),
+    first(supabase.from("nrr_sms_messages").select("status_at").in("status", ["sent", "delivered"]).order("status_at", { ascending: false }).limit(1)),
+    first(supabase.from("nrr_sms_messages").select("status_at").in("status", ["failed", "uncertain"]).order("status_at", { ascending: false }).limit(1)),
+  ]);
+  put("email_capture", capOk ? { at: capOk.captured_at, detail: "A campaign reply was captured with its text." } : null,
+    capFail ? { at: capFail.captured_at, detail: "An email was captured WITHOUT its text (NRR 06 sent no usable body)." } : null);
+  put("m365", m365Ok ? { at: m365Ok.finished_at ?? m365Ok.created_at, detail: "Microsoft 365 accepted a live reply." } : null,
+    m365Fail ? { at: m365Fail.finished_at ?? m365Fail.created_at, detail: `A live reply ended ${m365Fail.status}.` } : null);
+  put("brevo", campOk ? { at: campOk.sent_at, detail: "A campaign was sent through Brevo." } : null, campFail ? { at: campFail.updated_at, detail: "A campaign send failed or is uncertain." } : null);
+  put("textbee", smsOk ? { at: smsOk.status_at, detail: "A text was sent or delivered." } : null, smsFail ? { at: smsFail.status_at, detail: "A text failed or is uncertain." } : null);
+  const atlasOk = atlasRows.find((r) => r.status === "completed"), atlasFail = atlasRows.find((r) => r.status === "uncertain" || r.status === "failed");
+  put("atlas", atlasOk ? { at: atlasOk.created_at, detail: "NRR 10 answered an Atlas request." } : null, atlasFail ? { at: atlasFail.created_at, detail: `An Atlas request ended ${atlasFail.status}.` } : null);
+  const fw = workerRows.filter((w) => String(w.worker).startsWith("followup"));
+  const fwOk = fw.find((w) => w.status === "succeeded"), fwFail = fw.find((w) => w.status === "failed");
+  put("followup_workers", fwOk ? { at: fwOk.started_at, detail: "The follow-up worker completed a run." } : null, fwFail ? { at: fwFail.started_at, detail: "A follow-up worker run failed." } : null);
+  return ev;
 }

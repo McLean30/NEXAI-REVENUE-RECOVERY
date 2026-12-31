@@ -65,7 +65,7 @@ export async function updateLeadTriageAction(replyId: unknown, input: unknown): 
     return fail("error", "Couldn't save the change.");
   }
   if (!data?.length) return fail("not_found", "This reply no longer exists or you can't change it.");
-  revalidatePath("/replies-leads");
+  revalidatePath("/replies-leads", "layout");
   revalidatePath("/");
   return { ok: true };
 }

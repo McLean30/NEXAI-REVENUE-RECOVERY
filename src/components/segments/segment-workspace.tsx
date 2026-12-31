@@ -223,7 +223,7 @@ export function StaleNote({ s, canEdit }: { s: Pick<SavedSegment, "id" | "change
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
       {s.changedSince > 0 ? (
-        <span className="text-[#8a4b00]">{formatNumber(s.changedSince)} customer record{s.changedSince > 1 ? "s" : ""} added or changed since the last calculation.</span>
+        <span className="text-[#8a4b00]">These counts are a saved list{s.recalculatedAt ? ` from ${formatDate(s.recalculatedAt)}` : ""}; {formatNumber(s.changedSince)} customer record{s.changedSince > 1 ? "s have" : " has"} been added or changed since, so Customer Intelligence (which counts live) can differ. Recalculate to bring it up to date.</span>
       ) : (
         <span>Up to date{s.recalculatedAt ? ` · calculated ${formatDate(s.recalculatedAt)}` : ""}.</span>
       )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Bot, Check, ClipboardCheck, Handshake, Sparkles, StickyNote } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +29,55 @@ export function ThreadWorkspace({ thread, canEdit, isAdmin, now, live }: { threa
       <div id="qualify" className={card}><QualificationPanel thread={thread} canEdit={canEdit} /></div>
       <div id="handover" className={card}><HandoverPanel thread={thread} canEdit={canEdit} now={now} handoverLive={!!live?.handover} /></div>
       <div id="notes" className={card}><NotesPanel thread={thread} canEdit={canEdit} isAdmin={isAdmin} now={now} /></div>
+    </div>
+  );
+}
+
+const section = "group rounded-2xl border border-line bg-surface shadow-card";
+const summary = "flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-[15px] font-semibold text-navy [&::-webkit-details-marker]:hidden";
+
+/** A compact secondary panel (customer details, Atlas, qualification, handover, notes): one tap to open. */
+function Secondary({ id, title, hint, children }: { id: string; title: string; hint?: string; children: ReactNode }) {
+  return (
+    <details id={id} className={section}>
+      <summary className={summary}>
+        <span className="min-w-0"><span className="block">{title}</span>{hint && <span className="block truncate text-xs font-normal text-muted">{hint}</span>}</span>
+        <span aria-hidden className="text-muted transition-transform group-open:rotate-180">⌄</span>
+      </summary>
+      <div className="border-t border-line p-4">{children}</div>
+    </details>
+  );
+}
+
+/**
+ * The inbox thread: the customer's messages first, the reply composer directly below them,
+ * then compact secondary panels. On wide screens the panels sit in a right-hand column; it is
+ * one render positioned by the grid (no duplicated panels or state).
+ */
+export function ThreadInbox({ thread, canEdit, isAdmin, now, live, messages, details }: {
+  thread: Thread; canEdit: boolean; isAdmin: boolean; now: string; live?: LiveState | null; messages: ReactNode; details: ReactNode;
+}) {
+  const [inject, setInject] = useState<{ text: string; nonce: number } | null>(null);
+  const qualified = thread.qualificationStatus?.replace(/_/g, " ");
+  return (
+    <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_24rem] 2xl:items-start">
+      <div className="min-w-0 space-y-4">
+        {messages}
+        <div id="reply" className={card}><Composer thread={thread} canEdit={canEdit} inject={inject} live={live} /></div>
+      </div>
+      <aside aria-label="Customer, qualification, handover and notes" className="min-w-0 space-y-2 2xl:col-start-2 2xl:row-start-1">
+        <Secondary id="customer" title="Customer and actions" hint={[thread.customer.email, thread.customer.mobile].filter(Boolean).join(" · ") || undefined}>{details}</Secondary>
+        <Secondary id="assist" title="Atlas assistance" hint="Suggested reply and missing facts (you approve every word)">
+          <AssistPanel thread={thread} canEdit={canEdit} atlasMake={!!live?.atlasMake} onUse={(text) => { setInject({ text, nonce: Date.now() }); document.getElementById("reply")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />
+        </Secondary>
+        <Secondary id="qualify" title="Qualification" hint={qualified ? `Status: ${qualified}` : undefined}><QualificationPanel thread={thread} canEdit={canEdit} /></Secondary>
+        <Secondary id="handover" title={`Handover to ${thread.clientName}`} hint={`Status: ${thread.handoverStatus.replace(/_/g, " ")}`}>
+          <HandoverPanel thread={thread} canEdit={canEdit} now={now} handoverLive={!!live?.handover} />
+        </Secondary>
+        <Secondary id="notes" title="Internal notes and reminders" hint={thread.notes.length ? `${thread.notes.length} note${thread.notes.length === 1 ? "" : "s"}` : undefined}>
+          <NotesPanel thread={thread} canEdit={canEdit} isAdmin={isAdmin} now={now} />
+        </Secondary>
+      </aside>
     </div>
   );
 }

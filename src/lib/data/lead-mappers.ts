@@ -54,6 +54,8 @@ export interface InboundRow {
   /** Reply tracking: why a message couldn't be routed (absent before that database update). */
   routing_warning?: string | null;
   captured_at?: string | null;
+  /** 'body_unavailable' when the email's text wasn't captured; 'body_repaired' once it was recovered. */
+  capture_warning?: string | null;
 }
 
 export interface InboundItem {
@@ -63,6 +65,8 @@ export interface InboundItem {
   routingWarning?: string | null;
   /** When NRR stored it (used to tell "still being classified" from "classification didn't complete"). */
   capturedAt?: string | null;
+  /** The email's text wasn't captured (never shown as the customer's words, never analysed). */
+  textUnavailable?: boolean;
 }
 
 export function inboundFromRow(r: InboundRow): InboundItem {
@@ -74,5 +78,6 @@ export function inboundFromRow(r: InboundRow): InboundItem {
     status: r.status === "unmatched" ? "unmatched" : "pending_review", purgeAfter: r.purge_after,
     routingWarning: r.routing_warning ?? null,
     capturedAt: r.captured_at ?? null,
+    textUnavailable: r.capture_warning === "body_unavailable",
   };
 }

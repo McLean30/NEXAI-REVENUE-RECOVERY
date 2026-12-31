@@ -18,11 +18,15 @@ export async function runAndWait(cfg: MakeApiConfig, scenarioId: number, data: R
   const run = await runScenario(cfg, scenarioId, data, { fetchImpl: opts.fetchImpl });
   if (run.kind === "uncertain") return { kind: "uncertain", reason: run.reason };
   if (run.kind === "not_started") return { kind: "not_started", reason: run.reason, message: run.message };
-  return awaitExecution(cfg, scenarioId, run.executionId, opts);
+  // Just started: Make can answer "not found" until it has registered the execution.
+  return awaitExecution(cfg, scenarioId, run.executionId, { ...opts, notFoundGraceUntil: Date.now() + REGISTRATION_GRACE_MS });
 }
 
+/** How long after starting a run a "not found" execution still counts as starting (see awaitExecution). */
+export const REGISTRATION_GRACE_MS = 120_000;
+
 export async function awaitExecution(cfg: MakeApiConfig, scenarioId: number, executionId: string,
-  opts: { fetchImpl?: typeof fetch; waitMs?: number; sleep?: (ms: number) => Promise<void> } = {}): Promise<RunResult> {
+  opts: { fetchImpl?: typeof fetch; waitMs?: number; sleep?: (ms: number) => Promise<void>; notFoundGraceUntil?: number } = {}): Promise<RunResult> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const deadline = Date.now() + (opts.waitMs ?? 25_000);
   let delay = 1000;
@@ -30,7 +34,8 @@ export async function awaitExecution(cfg: MakeApiConfig, scenarioId: number, exe
     const ex = await getExecution(cfg, scenarioId, executionId, { fetchImpl: opts.fetchImpl });
     if (ex.kind === "finished") return { kind: "finished", executionId, outputs: ex.outputs, warning: ex.status === "WARNING" };
     if (ex.kind === "failed") return { kind: "failed", executionId, message: ex.error.message };
-    if (ex.kind === "not_found") return { kind: "uncertain", reason: "execution_not_found", executionId };
+    // A 404 straight after starting means "not registered yet"; after the grace period it is uncertain (never re-run).
+    if (ex.kind === "not_found" && !(opts.notFoundGraceUntil && Date.now() < opts.notFoundGraceUntil)) return { kind: "uncertain", reason: "execution_not_found", executionId };
     if (Date.now() + delay > deadline) return { kind: "pending", executionId };
     await sleep(delay);
     delay = Math.min(delay * 1.5, 4000);

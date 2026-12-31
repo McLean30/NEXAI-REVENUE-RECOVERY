@@ -93,7 +93,10 @@ describe("authenticated capture through the relay", () => {
     expect(await res.json()).toMatchObject({ ok: true, status: "captured", id: MSG_ID, message_key: KEY, needs_analysis: true,
       analysis_input: { business_name: "Example Plumbing", campaign_name: "Winter service", reply_text: CUSTOMER_TEXT, test_mode: true },
       routing: { client_matched: true, campaign_match: "reference", customer_match: "email", warning: null } });
-    expect(rpc).toHaveBeenCalledTimes(1);
+    // Capture, then the email's Internet Message-ID is stored (it is needed to reply in the same thread).
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc.mock.calls[1][0]).toBe("nrr_inbound_set_provider_ids");
+    expect(JSON.stringify(rpc.mock.calls[1][1])).not.toContain(RELAY_KEY);
     const [fn, args] = rpc.mock.calls[0];
     expect(fn).toBe("nrr_capture_inbound_reply");
     expect(args.p_secret).toBe(DB_SECRET);
@@ -126,7 +129,7 @@ describe("authenticated capture through the relay", () => {
     const { db, rpc } = mockDb({ data: { status: "captured", id: MSG_ID, message_key: KEY } });
     const res = await handleRelay("reply", relayReq(capture(), RELAY_KEY, { "x-nrr-signature": "v1=00", "x-nrr-timestamp": "1" }), deps(db));
     expect(res.status).toBe(200);
-    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["nrr_capture_inbound_reply", "nrr_inbound_set_provider_ids"]);
   });
   it("stays closed (404 disabled, nothing written) while NRR_INBOUND_REPLIES_ENABLED isn't true, even with a valid key", async () => {
     const { db, rpc } = mockDb({ data: {} });
@@ -165,7 +168,7 @@ describe("idempotency and message identity", () => {
   it("a repeated capture returns duplicate with the original id and key", async () => {
     const { db } = mockDb({ data: { status: "duplicate", id: MSG_ID, message_key: KEY, needs_analysis: false } });
     const res = await handleRelay("reply", relayReq(capture({ message_id: "reply-1@mail.example.test" })), deps(db));
-    expect(await res.json()).toEqual({ ok: true, status: "duplicate", id: MSG_ID, message_key: KEY, needs_analysis: false });
+    expect(await res.json()).toEqual({ ok: true, status: "duplicate", id: MSG_ID, message_key: KEY, needs_analysis: false, provider_ids_recorded: true });
   });
   it("a repeated classification returns duplicate with the existing lead", async () => {
     const { db } = mockDb({ data: { status: "duplicate", reply_id: "99999999-2222-4333-8444-555555555555" } });
@@ -220,7 +223,7 @@ describe("classification safety", () => {
 });
 
 describe("no automatic replies, no leaks", () => {
-  it("never makes a network call (no email, no reply, no webhook) and only calls the two fixed database functions", async () => {
+  it("never makes a network call (no email, no reply, no webhook) and only calls the fixed database functions", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const calls: string[] = [];
     const db = { rpc: vi.fn(async (fn: string) => { calls.push(fn); return fn === "nrr_capture_inbound_reply"
@@ -229,7 +232,7 @@ describe("no automatic replies, no leaks", () => {
     await handleRelay("reply", relayReq(capture()), deps(db));
     await handleRelay("classification", relayReq({ inbound_message_id: MSG_ID, message_key: KEY, analysis: SAFE }), deps(db));
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(calls).toEqual(["nrr_capture_inbound_reply", "nrr_record_inbound_classification"]);
+    expect(calls).toEqual(["nrr_capture_inbound_reply", "nrr_inbound_set_provider_ids", "nrr_record_inbound_classification"]);
   });
   it("logs carry no credentials, sender, headers or message text, including on refusals", async () => {
     const lines: string[] = [];

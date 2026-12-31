@@ -35,6 +35,13 @@ export function Composer({ thread, canEdit, inject, live }: { thread: Thread; ca
   const [source, setSource] = useState<"operator" | "atlas_suggestion">(initial?.source === "atlas_suggestion" ? "atlas_suggestion" : "operator");
   const sendKey = useRef<string | null>(null);
   const dirty = useRef(false);
+  // Saves run one at a time against the latest saved version. Autosave timers and the
+  // Save button used to start overlapping saves from a stale version (0 for a new draft),
+  // so the second save was refused as a conflict with the first, from the same tab.
+  // A conflict with another tab or device is still refused by the server.
+  const latest = useRef({ draft, body, subject, source, channel });
+  latest.current = { draft, body, subject, source, channel };
+  const inflight = useRef<Promise<DraftState | null> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const perm = thread.permission[channel];
 
@@ -47,13 +54,24 @@ export function Composer({ thread, canEdit, inject, live }: { thread: Thread; ca
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seenNonce]);
 
-  async function save(confirmChannelChange = false, ch: Channel = channel): Promise<DraftState | null> {
+  async function save(confirmChannelChange = false, ch?: Channel): Promise<DraftState | null> {
     if (!canEdit) return null;
-    setSaving("saving"); setError(null);
-    const r = await saveDraftAction({ conversationId: thread.id, expectedVersion: draft?.version ?? 0, channel: ch, subject: ch === "email" ? subject : null, body, source, confirmChannelChange });
-    if (!r.ok) { setSaving("error"); setError(r.message); return null; }
-    dirty.current = false; setDraft(r.data); setSaving("saved"); sendKey.current = null;
-    return r.data;
+    while (inflight.current) await inflight.current.catch(() => null);
+    const run = (async () => {
+      const cur = latest.current;
+      const useChannel = ch ?? cur.channel;
+      setSaving("saving"); setError(null);
+      const sent = { body: cur.body, subject: cur.subject };
+      const r = await saveDraftAction({ conversationId: thread.id, expectedVersion: cur.draft?.version ?? 0, channel: useChannel, subject: useChannel === "email" ? sent.subject : null, body: sent.body, source: cur.source, confirmChannelChange });
+      if (!r.ok) { setSaving("error"); setError(r.message); return null; }
+      // Edits made while this save was in flight are still unsaved.
+      dirty.current = latest.current.body !== sent.body || latest.current.subject !== sent.subject;
+      latest.current = { ...latest.current, draft: r.data };
+      setDraft(r.data); setSaving(dirty.current ? "idle" : "saved"); sendKey.current = null;
+      return r.data;
+    })();
+    inflight.current = run;
+    try { return await run; } finally { if (inflight.current === run) inflight.current = null; }
   }
   /** Greeting, verified first name and sign-off around the person's own words (checked; never sent until approved). */
   async function personalise() {
@@ -67,7 +85,7 @@ export function Composer({ thread, canEdit, inject, live }: { thread: Thread; ca
   }
   function schedule() {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => { if (dirty.current) void save(); }, 1200);
+    timer.current = setTimeout(() => { if (dirty.current) void save().then(() => { if (dirty.current) schedule(); }); }, 1200);
   }
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
@@ -83,7 +101,8 @@ export function Composer({ thread, canEdit, inject, live }: { thread: Thread; ca
 
   async function approve() {
     setBusy(true);
-    const d = dirty.current || !draft ? await save() : draft;
+    if (timer.current) clearTimeout(timer.current);
+    const d = dirty.current || !latest.current.draft ? await save() : (inflight.current ? await save() : latest.current.draft);
     if (!d) { setBusy(false); return; }
     const r = await approveReplyAction({ draftId: d.id, version: d.version, conversationId: thread.id });
     setBusy(false);

@@ -117,7 +117,7 @@ describe("POST /api/inbound/reply (NRR 06)", () => {
     const res = await handleInboundReply(signed("/api/inbound/reply", capture()), deps(db));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      ok: true, status: "captured", id: "m1", message_key: KEY, needs_analysis: true,
+      ok: true, status: "captured", id: "m1", message_key: KEY, needs_analysis: true, provider_ids_recorded: true,
       analysis_input: { ...ANALYSIS_INPUT, test_mode: true },
       routing: { client_matched: true, campaign_match: "reference", customer_match: "sender_email", warning: null },
     });
@@ -295,5 +295,48 @@ describe("campaign Reply-To straight to the capture inbox (client mailbox = capt
     for (const r of [`info+${tok}-nrr-xyz@nexai-digital.test`, `info+${tok}-other@nexai-digital.test`, `info+${tok}-nrr-a1b2c3d4e5f6@evil.test`, `info+nrr-a1b2c3d4e5f6@nexai-digital.test`]) {
       expect(routeTokenFrom({ recipients: [r] }, env)).toBeNull();
     }
+  });
+});
+
+describe("31 December 2026 fault: placeholder bodies and missing Microsoft ids", () => {
+  it("never treats a placeholder body as the customer's reply: stores it as text unavailable, not analysed", async () => {
+    for (const text of ["undefined", "null", " Undefined ", '"undefined"', "[object Object]", ""]) {
+      const { db, rpc } = mockDb({ data: { status: "captured", id: "m1", message_key: KEY, client_matched: true, needs_analysis: false, capture_warning: "body_unavailable" } });
+      const res = await handleInboundReply(signed("/api/inbound/reply", capture({ text })), deps(db));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body).toMatchObject({ status: "captured", capture_warning: "body_unavailable", needs_analysis: false });
+      expect(body).not.toHaveProperty("analysis_input");
+      const args = (rpc.mock.calls[0] as unknown as [string, { p_message: Record<string, unknown> }])[1].p_message;
+      expect(args).toMatchObject({ excerpt: "", body_status: "unavailable" });
+    }
+  });
+  it("uses the HTML body when the plain-text body is a placeholder", async () => {
+    const { db, rpc } = mockDb({ data: { status: "captured", id: "m1", message_key: KEY } });
+    await handleInboundReply(signed("/api/inbound/reply", capture({ text: "undefined", html: "<div>Yes please, <b>call me</b> tomorrow.</div>" })), deps(db));
+    const args = (rpc.mock.calls[0] as unknown as [string, { p_message: Record<string, unknown> }])[1].p_message;
+    expect(args.excerpt).toBe("Yes please, call me tomorrow.");
+    expect(args).not.toHaveProperty("body_status");
+  });
+  it("stores the Graph id, Internet Message-ID and conversation id, and never a placeholder as an id", async () => {
+    const { db, rpc } = mockDb({ data: { status: "captured", id: "m1", message_key: KEY } });
+    await handleInboundReply(signed("/api/inbound/reply", capture({ provider_message_id: "AAMkAGraphImmutable0001=", provider_conversation_id: "AAQkADconversation=" })), deps(db));
+    expect(rpc.mock.calls[1]).toEqual(["nrr_inbound_set_provider_ids", expect.objectContaining({
+      p_message_id: "m1", p_message_key: KEY, p_provider_message_id: "AAMkAGraphImmutable0001=", p_internet_message_id: "<reply-1@mail.example.test>", p_provider_conversation_id: "AAQkADconversation=" })]);
+    const p2 = mockDb({ data: { status: "captured", id: "m1", message_key: KEY } });
+    await handleInboundReply(signed("/api/inbound/reply", capture({ provider_message_id: "undefined", provider_conversation_id: "null" })), deps(p2.db));
+    expect(p2.rpc.mock.calls[1]).toEqual(["nrr_inbound_set_provider_ids", expect.objectContaining({ p_provider_message_id: null, p_provider_conversation_id: null, p_internet_message_id: "<reply-1@mail.example.test>" })]);
+  });
+  it("a repaired message (same email, now with its text) is reported as repaired, with no new phone alert", async () => {
+    const alert = vi.fn(async () => ({}));
+    const { db } = mockDb({ data: { status: "repaired", id: "m1", message_key: KEY, client_matched: true, needs_analysis: true, analysis_input: { business_name: "B", campaign_name: "C", reply_text: "Yes please" } } });
+    const res = await handleInboundReply(signed("/api/inbound/reply", capture()), { ...deps(db), alert, defer: (t) => { void t(); } });
+    expect(await res.json()).toMatchObject({ status: "repaired", needs_analysis: true, analysis_input: { reply_text: "Yes please" } });
+    expect(alert).not.toHaveBeenCalled();
+  });
+  it("refuses a placeholder Message-ID (it would merge unrelated emails)", async () => {
+    const { db, rpc } = mockDb({ data: {} });
+    expect((await handleInboundReply(signed("/api/inbound/reply", capture({ message_id: "undefined" })), deps(db))).status).toBe(400);
+    expect(rpc).not.toHaveBeenCalled();
   });
 });

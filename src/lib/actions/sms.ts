@@ -207,7 +207,7 @@ export async function assignInboundSmsAction(id: unknown, clientId: unknown): Pr
   const { data, error } = await (await db()).from("nrr_inbound_sms").update({ client_id: clientId }).eq("id", id).is("client_id", null).select("id");
   if (error) return dbFail(error, "Couldn't assign the SMS.");
   if (!data?.length) return fail("not_found", "This SMS has already been handled.");
-  revalidatePath("/replies-leads");
+  revalidatePath("/replies-leads", "layout");
   return { ok: true, data: undefined };
 }
 
@@ -219,7 +219,7 @@ export async function dismissInboundSmsAction(id: unknown): Promise<Result> {
   if (typeof id !== "string" || !isUuid(id)) return fail("invalid", "Invalid request.");
   const { error } = await (await db()).from("nrr_inbound_sms").update({ reviewed_at: new Date().toISOString() }).eq("id", id);
   if (error) return dbFail(error, "Couldn't update the SMS.");
-  revalidatePath("/replies-leads");
+  revalidatePath("/replies-leads", "layout");
   return { ok: true, data: undefined };
 }
 

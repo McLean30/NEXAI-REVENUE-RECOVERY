@@ -58,7 +58,7 @@ function runAfter(deps: InboundDeps, task: () => Promise<unknown>) {
   try { after(safe); } catch { void safe(); }
 }
 
-type Outcome = "disabled" | "not_configured" | "too_large" | "unauthenticated" | "bad_request" | "ignored" | "captured" | "duplicate"
+type Outcome = "disabled" | "not_configured" | "too_large" | "unauthenticated" | "bad_request" | "ignored" | "captured" | "duplicate" | "repaired"
   | "mailbox_paused" | "saved" | "ok" | "unknown_message" | "not_routed" | "dismissed" | "text_deleted" | "invalid_classification"
   | "refused_by_database" | "contains_contact_details" | "error";
 
@@ -90,6 +90,24 @@ export function verifyInboundSignature(secret: string, timestamp: string | null,
 /** Graph ids must look like Graph ids (base64url-ish, no spaces or markup). */
 const GRAPH_ID = /^[A-Za-z0-9+/=_-]{8,300}$/;
 
+export { isPlaceholderText } from "@/lib/conversations/placeholder";
+import { isPlaceholderText } from "@/lib/conversations/placeholder";
+
+/**
+ * The email's text: the plain-text body, or the HTML body as text, whichever is a
+ * real body. Null when neither is (the message is then stored as "text unavailable").
+ */
+export function emailBodyText(body: Record<string, unknown>): string | null {
+  const text = typeof body.text === "string" && body.text.length <= 200_000 ? body.text : null;
+  if (text !== null && !isPlaceholderText(text)) return text;
+  const html = typeof body.html === "string" && body.html.length <= 200_000 ? body.html : null;
+  if (html !== null && !isPlaceholderText(html)) {
+    const converted = htmlToText(html);
+    if (!isPlaceholderText(converted)) return converted;
+  }
+  return null;
+}
+
 /**
  * Microsoft 365 ids for a captured email. NRR 06 sends them as HTTP request
  * headers X-NRR-Microsoft-Message-Id and X-NRR-Microsoft-Conversation-Id
@@ -100,7 +118,7 @@ const GRAPH_ID = /^[A-Za-z0-9+/=_-]{8,300}$/;
 export function microsoftIds(reqHeaders: Headers, body: Record<string, unknown>): { messageId: string | null; conversationId: string | null } {
   const emailHeaders = normaliseHeaders(body.headers);
   const pick = (...vals: unknown[]) => {
-    for (const v of vals) { const t = typeof v === "string" ? v.trim() : ""; if (t && GRAPH_ID.test(t)) return t; }
+    for (const v of vals) { const t = typeof v === "string" ? v.trim() : ""; if (t && !isPlaceholderText(t) && GRAPH_ID.test(t)) return t; }
     return null;
   };
   return {
@@ -271,29 +289,35 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   const fromRaw = str(body.from, 320)?.trim().toLowerCase() ?? "";
   const from = recipientAddresses({ recipients: [fromRaw] })[0] ?? fromRaw;
   const subject = str(body.subject, 998) ?? "";
-  const fullText = str(body.text, 200_000) ?? (str(body.html, 200_000) ? htmlToText(body.html as string) : null);
+  // A missing or placeholder body is stored as "text unavailable" (never analysed), not refused:
+  // the email really arrived and a person should see it. The same email sent again with its text repairs it.
+  const fullText = emailBodyText(body);
   const headers = normaliseHeaders(body.headers);
-  if (!/^[a-z0-9_-]{1,40}$/.test(provider) || !messageId || !Number.isFinite(receivedMs) || fullText === null) return reply(400, "bad_request");
+  if (!/^[a-z0-9_-]{1,40}$/.test(provider) || !messageId || isPlaceholderText(messageId) || !Number.isFinite(receivedMs)) return reply(400, "bad_request");
 
   if (isAutomatedMessage({ subject, from, headers })) return reply(202, "ignored", { reason: "automated" });
   // The campaign reference is usually in the quoted original, so it is read before minimisation.
   const references = [headers["references"], headers["in-reply-to"]].filter((v): v is string => typeof v === "string").join(" ").slice(0, 5000);
   // Sources, most reliable first: a plus-addressed Reply-To (replies+nrr-<ref>@client...), the subject, threading headers, the quoted original.
   const recipientsText = recipientAddresses(body).join(" ");
-  const campaignRef = campaignRefFrom(body, [recipientsText, subject, references, fullText.slice(0, 50_000)]);
+  const campaignRef = campaignRefFrom(body, [recipientsText, subject, references, (fullText ?? "").slice(0, 50_000)]);
   const routeToken = routeTokenFrom(body, env, headers);
   // The watched mailbox is also an ordinary business inbox: mail that wasn't sent
   // to a client's forwarding address (no route token anywhere) is not a campaign
   // reply, so it is never stored or analysed. Nothing is written for it.
   if (!routeToken) return reply(202, "ignored", { reason: "not_a_tracked_reply" });
-  const m = minimiseReplyText(fullText);
-  if (!m.text) return reply(202, "ignored", { reason: "empty" });
+  // No real body at all (missing, or a placeholder such as "undefined"): stored as "text unavailable" for a person.
+  // A real body with no new words (only the quoted original) is still ignored, as before.
+  const bodyUnavailable = fullText === null;
+  const m = bodyUnavailable ? { text: "", redactions: 0 } : minimiseReplyText(fullText);
+  if (!bodyUnavailable && (!m.text || isPlaceholderText(m.text))) return reply(202, "ignored", { reason: "empty" });
 
   const { data, error } = await db.rpc("nrr_capture_inbound_reply", {
     p_secret: dbSecret,
     p_message: {
       message_key: messageKey(provider, messageId), provider, received_at: new Date(receivedMs).toISOString(),
-      sender_email: from, subject: subject.slice(0, 300), excerpt: m.text, redactions: m.redactions,
+      sender_email: from, subject: subject.slice(0, 300), excerpt: bodyUnavailable ? "" : m.text, redactions: m.redactions,
+      ...(bodyUnavailable ? { body_status: "unavailable" } : {}),
       ...(routeToken ? { route_token: routeToken } : {}),
       recipients: recipientAddresses(body),
       ...(campaignRef ? { campaign_ref: campaignRef } : {}),
@@ -302,12 +326,17 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   if (error) return dbRefusal("capture", error);
   const d = (data ?? {}) as Record<string, unknown>;
   if (d.status === "mailbox_paused") return reply(202, "mailbox_paused");
-  const status = d.status === "duplicate" ? "duplicate" : "captured";
-  // Microsoft 365 ids (NRR 06, optional): needed to thread a later one-to-one reply to this exact message.
+  const status = d.status === "duplicate" ? "duplicate" : d.status === "repaired" ? "repaired" : "captured";
+  // Microsoft 365 ids: needed to thread a later one-to-one reply to this exact message. Each id only fills a
+  // blank, so they are sent for duplicates and repairs too (an earlier attempt may have lacked them).
   const ids = microsoftIds(req.headers, body);
-  if (ids.messageId && typeof d.id === "string" && typeof d.message_key === "string") {
+  const internetId = typeof body.internet_message_id === "string" && !isPlaceholderText(body.internet_message_id) ? body.internet_message_id.trim().slice(0, 300)
+    : (str(body.message_id, 300)?.trim() || null);
+  let providerIdsRecorded: boolean | null = null;
+  if ((ids.messageId || internetId || ids.conversationId) && typeof d.id === "string" && typeof d.message_key === "string") {
     const { error: pe } = await db.rpc("nrr_inbound_set_provider_ids", { p_secret: dbSecret, p_message_id: d.id, p_message_key: d.message_key, p_provider_message_id: ids.messageId,
-      p_internet_message_id: str(body.message_id, 300), p_provider_conversation_id: ids.conversationId });
+      p_internet_message_id: internetId, p_provider_conversation_id: ids.conversationId });
+    providerIdsRecorded = !pe;
     if (pe) console.warn("[inbound] provider ids not recorded", { code: pe.code ?? "unknown" });
   }
   console.info("[inbound] message processed", { status, routed: d.client_matched === true || d.needs_analysis === true });
@@ -319,6 +348,8 @@ export async function handleInboundReply(req: Request, deps: InboundDeps = {}): 
   const input = d.needs_analysis === true ? nrr04Input(d.analysis_input) : null;
   return reply(200, status, {
     id: d.id ?? null,
+    ...(typeof d.capture_warning === "string" ? { capture_warning: d.capture_warning } : {}),
+    ...(providerIdsRecorded !== null ? { provider_ids_recorded: providerIdsRecorded } : {}),
     ...(typeof d.message_key === "string" ? { message_key: d.message_key } : {}),
     ...("needs_analysis" in d ? { needs_analysis: d.needs_analysis === true } : {}),
     ...(input ? { analysis_input: input } : {}),

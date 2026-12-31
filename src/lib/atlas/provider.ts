@@ -97,7 +97,16 @@ export interface MakeDeps {
   sleep?: (ms: number) => Promise<void>;
   /** How long to keep checking in this request before handing back "pending". */
   waitMs?: number;
+  /**
+   * Until this time (ms since epoch) a "not found" from Make means "not registered yet", not
+   * "doesn't exist": Make can answer 404 for an execution started a moment ago. Without this,
+   * the first check straight after starting turned most Atlas requests into "uncertain".
+   */
+  notFoundGraceUntil?: number;
 }
+
+/** How long after starting a run a "not found" execution is still treated as starting. */
+export const EXECUTION_REGISTRATION_GRACE_MS = 120_000;
 
 /** Start the scenario. The caller must have recorded the run first. */
 export async function startAtlasExecution(req: AtlasRequest, deps: MakeDeps & { toolToken?: string } = {}): Promise<RunOutcome> {
@@ -115,7 +124,8 @@ export async function awaitAtlasExecution(executionId: string, req: AtlasRequest
   const deadline = Date.now() + (deps.waitMs ?? 30_000);
   let delay = 1500;
   for (;;) {
-    const step = interpretExecution(await getExecution(cfg, atlasScenarioId(env), executionId, { fetchImpl: deps.fetchImpl }), req, facts);
+    let step = interpretExecution(await getExecution(cfg, atlasScenarioId(env), executionId, { fetchImpl: deps.fetchImpl }), req, facts);
+    if (step.state === "uncertain" && step.reason === "execution_not_found" && deps.notFoundGraceUntil && Date.now() < deps.notFoundGraceUntil) step = { state: "pending" };
     if (step.state !== "pending" || Date.now() + delay > deadline) return step;
     await sleep(delay);
     delay = Math.min(delay * 1.5, 5000);

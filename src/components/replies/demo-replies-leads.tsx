@@ -35,6 +35,7 @@ import {
   type LeadWorkspaceConfig,
 } from "./lead-workspace";
 import { cn } from "@/lib/utils";
+import { isPlaceholderText } from "@/lib/conversations/placeholder";
 import { INBOX_VIEWS, CLASSIFICATION_LABELS, PRIORITY_LABELS, matchesView, triageSort, type InboxView } from "@/lib/replies/triage";
 import { ChannelBadge, LeadTriagePanel, PRIORITY_TONES, SafetyBanner } from "./lead-triage";
 
@@ -315,7 +316,7 @@ export function DemoRepliesLeads({ segments, live }: { segments: string[]; live?
                             {[r.contact ? contactName(r.contact) : null, r.subject].filter(Boolean).join(" · ")}
                           </span>
                         )}
-                        <span className="mt-1.5 block truncate text-sm text-ink">{r.replyText}</span>
+                        <span className="mt-1.5 block truncate text-sm text-ink">{isPlaceholderText(r.replyText) ? "(email text not captured)" : r.replyText}</span>
                         <span className="mt-0.5 block truncate text-xs text-muted">
                           {r.status === "awaiting_review"
                             ? `Analysed ${formatDateTime(r.createdAt)} · awaiting review`
@@ -722,7 +723,7 @@ function ReplyDetail({ record: r, backend, canEdit, workspace, onDeleted, curren
 
       <Card>
         <CardHeader title={live ? "Customer reply" : "Fictional customer reply"} description={`${r.campaignName}${r.targetSegment ? ` · ${r.targetSegment}` : ""} · analysed ${formatDateTime(r.createdAt)}`} icon={<CircleUserRound className="size-[18px]" />} />
-        <CardBody><p className="rounded-lg bg-canvas/70 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="detail-reply">{r.replyText}</p></CardBody>
+        <CardBody><p className="rounded-lg bg-canvas/70 p-3 text-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]" data-testid="detail-reply">{isPlaceholderText(r.replyText) ? "The text of this email wasn’t captured, so this classification isn’t based on the customer’s words. Check the email in Outlook." : r.replyText}</p></CardBody>
       </Card>
 
       <CustomerPanel record={r} contact={contact} config={workspace} live={live} />
@@ -920,7 +921,9 @@ function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEd
                   {classificationState(m, loadedAt) === "classifying" && <Badge tone="slate" dot={false}>Being classified</Badge>}
                 </p>
                 {m.subject && <p className="text-sm font-semibold text-navy [overflow-wrap:anywhere]" data-testid="inbound-subject">{m.subject}</p>}
-                <p className="line-clamp-3 text-sm text-ink [overflow-wrap:anywhere]">{m.excerpt ?? <span className="text-muted">Text deleted (retention period ended).</span>}</p>
+                {m.textUnavailable
+                  ? <p role="note" className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">The text of this email wasn&apos;t captured, so it hasn&apos;t been analysed. Open it in Outlook; when it is captured again, its text appears here. Dismiss it if it isn&apos;t a customer reply.</p>
+                  : <p className="line-clamp-3 text-sm text-ink [overflow-wrap:anywhere]">{m.excerpt ?? <span className="text-muted">Text deleted (retention period ended).</span>}</p>}
                 {canEdit && (dismissing === m.id ? (
                   <div className="space-y-2">
                     <label htmlFor={reasonId} className="text-xs font-semibold text-navy">Why dismiss it?</label>
@@ -932,7 +935,7 @@ function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEd
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 gap-2 sm:flex">
-                    <Button size="sm" onClick={() => onAnalyse(m)} disabled={!m.excerpt} icon={<Bot className="size-4" aria-hidden />}>Analyse</Button>
+                    <Button size="sm" onClick={() => onAnalyse(m)} disabled={!m.excerpt || m.textUnavailable} icon={<Bot className="size-4" aria-hidden />}>Analyse</Button>
                     <Button size="sm" variant="secondary" onClick={() => setDismissing(m.id)}>Dismiss</Button>
                   </div>
                 ))}
@@ -952,7 +955,9 @@ function InboundQueue({ items, unmatched, unmatchedItems = [], clientName, canEd
                     {m.routingWarning && <Badge tone="amber" dot={false}>{ROUTING_WARNINGS[m.routingWarning] ?? "Not routed"}</Badge>}
                   </p>
                   {m.subject && <p className="text-sm font-semibold text-navy [overflow-wrap:anywhere]">{m.subject}</p>}
-                  <p className="line-clamp-3 text-sm text-ink [overflow-wrap:anywhere]">{m.excerpt ?? <span className="text-muted">Text deleted (retention period ended).</span>}</p>
+                  {m.textUnavailable
+                    ? <p role="note" className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">The text of this email wasn&apos;t captured, so it hasn&apos;t been analysed. Open it in Outlook; when it is captured again, its text appears here. Dismiss it if it isn&apos;t a customer reply.</p>
+                    : <p className="line-clamp-3 text-sm text-ink [overflow-wrap:anywhere]">{m.excerpt ?? <span className="text-muted">Text deleted (retention period ended).</span>}</p>}
                   {dismissing === m.id ? (
                     <div className="space-y-2">
                       <label htmlFor={`${reasonId}-u`} className="text-xs font-semibold text-navy">Why dismiss it?</label>
