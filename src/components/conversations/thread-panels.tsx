@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Bot, Check, ClipboardCheck, Handshake, Sparkles, StickyNote } from "lucide-react";
+import { Bot, Check, ChevronDown, ClipboardCheck, Handshake, Sparkles, StickyNote } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAction } from "@/components/revenue-intelligence/use-action";
@@ -42,7 +42,7 @@ function Secondary({ id, title, hint, children }: { id: string; title: string; h
     <details id={id} className={section}>
       <summary className={summary}>
         <span className="min-w-0"><span className="block">{title}</span>{hint && <span className="block truncate text-xs font-normal text-muted">{hint}</span>}</span>
-        <span aria-hidden className="text-muted transition-transform group-open:rotate-180">⌄</span>
+        <ChevronDown aria-hidden className="size-5 shrink-0 text-muted transition-transform group-open:rotate-180" />
       </summary>
       <div className="border-t border-line p-4">{children}</div>
     </details>
