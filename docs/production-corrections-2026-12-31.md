@@ -37,7 +37,7 @@ Body (JSON):
 
 | Field | Required | Source in Outlook / Graph | Notes |
 |-------|----------|---------------------------|-------|
-| `provider` | yes | constant `make-outlook` | Part of the duplicate key. Never change it once live. |
+| `provider` | yes | constant `make-microsoft365` (what Production NRR 06 sends today) | Part of the duplicate key. **Keep exactly this value.** Changing it would stop duplicate detection matching earlier emails. |
 | `message_id` | yes | `internetMessageId` (e.g. `<abc@mail.example>`) | The Internet Message-ID. A placeholder (`undefined`, `null`, empty) is refused with 400. |
 | `internet_message_id` | optional | `internetMessageId` | The same value. Accepted for clarity. |
 | `provider_message_id` | **add** | Graph `id` (immutable ID preferred) | Needed for threaded live replies (NRR 13 `reply_to_message_id`). |
