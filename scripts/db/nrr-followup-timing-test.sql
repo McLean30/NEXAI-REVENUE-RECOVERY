@@ -242,7 +242,8 @@ begin
   update public.nrr_integration_controls set paused = false, reason = null where key = 'followups';
   j := public.nrr_followup_service_due(sec, 50);
   perform pg_temp.ck('the scheduler rechecks a held customer once the other cooldown ends, and claims their step once', jsonb_array_length(j -> 'claimed') = 1
-    and exists (select 1 from public.nrr_followup_attempts where contact_id = k[7] and step_no = 1 and status = 'claimed'), j::text);
+    and exists (select 1 from public.nrr_followup_attempts where contact_id = k[7] and step_no = 1 and status = 'claimed')
+    and exists (select 1 from public.nrr_followup_enrolments where contact_id = k[7] and status = 'due' and held_reason is null), j::text);
   j := public.nrr_followup_service_due(sec, 50);
   perform pg_temp.ck('a repeated scheduler run claims nothing new', jsonb_array_length(j -> 'claimed') = 0 and (select count(*) from public.nrr_followup_attempts where contact_id = k[7]) = 1, j::text);
   perform pg_temp.ck('stopped and completed customers are never claimed', not exists (select 1 from public.nrr_followup_attempts where contact_id in (k[2], k[3], k[4], k[5], k[8])));

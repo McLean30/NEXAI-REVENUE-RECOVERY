@@ -603,6 +603,8 @@ begin
     insert into public.nrr_followup_attempts (enrolment_id, sequence_id, client_id, contact_id, step_no, channel, claim_key, status, checks)
     values (e.id, e.sequence_id, e.client_id, e.contact_id, e.next_step, st.channel, 'svc-' || replace(gen_random_uuid()::text, '-', ''), 'claimed', jsonb_build_object('claimed_by', 'service', 'at', now()))
     returning id into a;
+    -- A customer held earlier whose hold has cleared: due again (a hold recorded during dispatch is then kept).
+    update public.nrr_followup_enrolments set status = 'due', held_reason = null, updated_at = now() where id = e.id and status = 'held';
     out := out || jsonb_build_array(a);
   end loop;
   return jsonb_build_object('claimed', out);
