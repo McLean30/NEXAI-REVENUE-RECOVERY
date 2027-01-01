@@ -246,14 +246,22 @@ export async function getNeedsAttention(clientId?: string | null): Promise<Needs
 }
 
 // ---------------------------------------------------------------- follow-ups
+/** The sequence against the client's contact policy (from the database, explained before approval). */
+export interface FollowupPolicy { ok: boolean; problems: string[]; timing: string; step_days: number[]; messages_30_days: number; max_30_days: number | null; messages_90_days: number; max_90_days: number | null;
+  email_cooldown_days: number; sms_cooldown_days: number; cross_channel_cooldown_days: number }
 export interface SequenceRow { id: string; clientId: string; name: string; originKind: string; originName: string; status: string; version: number; approvedVersion: number | null; approvedAt: string | null; approvedAudience: number | null; mode: string; updatedAt: string; counts: Record<string, number> }
 export interface SequenceStep { stepNo: number; channel: "email" | "sms"; delayDays: number; subject: string | null; body: string; senderIdentity: string }
 export interface SequenceDetail extends SequenceRow {
-  originCampaignId: string | null; originSmsCampaignId: string | null; settings: { expiry_days: number; quiet_start_hour: number; quiet_end_hour: number; max_attempts: number; min_gap_hours: number };
+  originCampaignId: string | null; originSmsCampaignId: string | null;
+  /** timing "from_original": each step's days count from the original send (new sequences); otherwise from the previous step. */
+  settings: { expiry_days: number; quiet_start_hour: number; quiet_end_hour: number; max_attempts: number; min_gap_hours: number; timing?: "from_original" | "after_previous" };
+  /** The original campaign's personalisation basis and send time (follow-ups keep the same basis). */
+  originBasis: string | null; originSentAt: string | null;
   crossChannelAck: boolean; steps: SequenceStep[];
   enrolments: { id: string; contactId: string; customerName: string; status: string; nextStep: number; nextDueAt: string | null; stopReason: string | null; heldReason: string | null }[];
   attempts: { id: string; enrolmentId: string; stepNo: number; channel: string; status: string; claimedAt: string; customerName: string }[];
-  audience: { origin: { ok: boolean; reason?: string; sent_at?: string }; eligible: number; excluded: number; reasons: Record<string, number>; rows: { contact_id: string; eligible: boolean; reason: string | null }[] } | null;
+  audience: { origin: { ok: boolean; reason?: string; sent_at?: string }; eligible: number; excluded: number; held?: number; reasons: Record<string, number>; rows: { contact_id: string; eligible: boolean; reason: string | null }[];
+    policy?: FollowupPolicy } | null;
   fingerprint: string | null;
 }
 
@@ -277,14 +285,14 @@ function mapSequence(s: any, en: any[]): SequenceRow {
 export async function getSequence(id: string): Promise<SequenceDetail | null | NotReady> {
   if (!isUuid(id)) return null;
   const supabase = await db();
-  const { data: s, error } = await supabase.from("nrr_followup_sequences").select("*, nrr_campaigns(name), nrr_sms_campaigns(name)").eq("id", id).maybeSingle();
+  const { data: s, error } = await supabase.from("nrr_followup_sequences").select("*, nrr_campaigns(name, personalisation_basis, sent_at), nrr_sms_campaigns(name, personalisation_basis)").eq("id", id).maybeSingle();
   if (missing(error)) return "not_ready";
   if (error) fail(error, "follow-up sequence");
   if (!s) return null;
   const [steps, en, at, aud, fp] = await Promise.all([
     supabase.from("nrr_followup_steps").select("*").eq("sequence_id", id).order("step_no"),
     supabase.from("nrr_followup_enrolments").select("*, nrr_contacts(first_name, last_name, email, mobile_e164)").eq("sequence_id", id).order("next_due_at"),
-    supabase.from("nrr_followup_attempts").select("*").eq("sequence_id", id).order("claimed_at", { ascending: false }).limit(100),
+    supabase.from("nrr_followup_attempts").select("*").eq("sequence_id", id).order("claimed_at", { ascending: false }).limit(1000),
     supabase.rpc("nrr_followup_audience", { p_sequence_id: id }),
     supabase.rpc("nrr_followup_fingerprint", { p_sequence_id: id }),
   ]);
@@ -293,6 +301,8 @@ export async function getSequence(id: string): Promise<SequenceDetail | null | N
   return {
     ...mapSequence(s, enrol),
     originCampaignId: s.origin_campaign_id, originSmsCampaignId: s.origin_sms_campaign_id, settings: s.settings, crossChannelAck: s.cross_channel_ack,
+    originBasis: s.nrr_campaigns?.personalisation_basis ?? s.nrr_sms_campaigns?.personalisation_basis ?? null,
+    originSentAt: (aud.data as { origin?: { sent_at?: string } } | null)?.origin?.sent_at ?? s.nrr_campaigns?.sent_at ?? null,
     steps: ((steps.data ?? []) as any[]).map((x) => ({ stepNo: x.step_no, channel: x.channel, delayDays: x.delay_days, subject: x.subject, body: x.body, senderIdentity: x.sender_identity })),
     enrolments: enrol.map((e) => ({ id: e.id, contactId: e.contact_id, customerName: customerName(e.nrr_contacts), status: e.status, nextStep: e.next_step, nextDueAt: e.next_due_at, stopReason: e.stop_reason, heldReason: e.held_reason })),
     attempts: ((at.data ?? []) as any[]).map((a) => ({ id: a.id, enrolmentId: a.enrolment_id, stepNo: a.step_no, channel: a.channel, status: a.status, claimedAt: a.claimed_at, customerName: names.get(a.enrolment_id) ?? "Customer" })),
@@ -301,15 +311,15 @@ export async function getSequence(id: string): Promise<SequenceDetail | null | N
   };
 }
 
-export async function listFollowupOrigins(clientId: string): Promise<{ id: string; kind: "email_campaign" | "sms_campaign"; name: string; sent: boolean }[]> {
+export async function listFollowupOrigins(clientId: string): Promise<{ id: string; kind: "email_campaign" | "sms_campaign"; name: string; sent: boolean; basis: string | null }[]> {
   const supabase = await db();
   const [{ data: em }, { data: sm }] = await Promise.all([
-    supabase.from("nrr_campaigns").select("id, name, send_status").eq("client_id", clientId).order("created_at", { ascending: false }).limit(50),
-    supabase.from("nrr_sms_campaigns").select("id, name, status").eq("client_id", clientId).order("created_at", { ascending: false }).limit(50),
+    supabase.from("nrr_campaigns").select("id, name, send_status, personalisation_basis").eq("client_id", clientId).order("created_at", { ascending: false }).limit(50),
+    supabase.from("nrr_sms_campaigns").select("id, name, status, personalisation_basis").eq("client_id", clientId).order("created_at", { ascending: false }).limit(50),
   ]);
   return [
-    ...((em ?? []) as any[]).map((c) => ({ id: c.id, kind: "email_campaign" as const, name: c.name, sent: c.send_status === "sent" })),
-    ...((sm ?? []) as any[]).map((c) => ({ id: c.id, kind: "sms_campaign" as const, name: c.name, sent: ["sent", "completed"].includes(c.status) })),
+    ...((em ?? []) as any[]).map((c) => ({ id: c.id, kind: "email_campaign" as const, name: c.name, sent: c.send_status === "sent", basis: c.personalisation_basis ?? null })),
+    ...((sm ?? []) as any[]).map((c) => ({ id: c.id, kind: "sms_campaign" as const, name: c.name, sent: ["sent", "completed"].includes(c.status), basis: c.personalisation_basis ?? null })),
   ];
 }
 

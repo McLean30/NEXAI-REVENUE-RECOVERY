@@ -9,6 +9,9 @@ import { SequenceEditor } from "@/components/followups/sequence-editor";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
 import { getSequence, listFollowupOrigins } from "@/lib/data/conversations";
+import { getClientSender } from "@/lib/data/client-sender";
+import { registeredSenderIdentity } from "@/lib/followups/templates";
+import { liveConfig } from "@/lib/live/config";
 
 export const metadata: Metadata = { title: "Follow-up sequence" };
 
@@ -24,16 +27,18 @@ async function Live({ params }: { params: PageProps<"/campaign-studio/follow-ups
   if (seq === "not_ready") return (<><PageHeader title="Follow-up sequence" /><RiNotReady what="Follow-ups" /></>);
   if (!seq) notFound();
   const canEdit = canEditClients(staff.role);
-  const origins = canEdit && ["draft", "paused"].includes(seq.status) ? await listFollowupOrigins(seq.clientId) : [];
+  const [origins, sender] = await Promise.all([canEdit && ["draft", "paused"].includes(seq.status) ? listFollowupOrigins(seq.clientId) : Promise.resolve([]), getClientSender(seq.clientId)]);
+  // Real sending needs the server switch here AND the database switch (checked again on every claim).
+  const live = liveConfig().followups;
   return (
     <>
-      <PageHeader title={seq.name} description={`Follows up ${seq.originName}. Simulated: nothing is sent.`} />
+      <PageHeader title={seq.name} description={`Follows up ${seq.originName}. ${live ? "Sending is switched on: an approved step is sent for real." : "Sending is switched off on this server: steps can only be simulated."}`} />
       <p className="-mt-2 mb-4 text-sm"><Link href={`/campaign-studio/follow-ups?client=${seq.clientId}`} className="font-semibold text-brand underline">All follow-ups</Link>
         {" · "}<Link href={`/campaign-studio/personalisation?kind=followup_sequence&id=${seq.id}`} className="font-semibold text-brand underline" data-testid="pz-link">Preview personalised messages and exclusions</Link></p>
-      <SequenceDetail seq={seq} canEdit={canEdit} now={new Date().toISOString()} />
+      <SequenceDetail seq={seq} canEdit={canEdit} live={live} now={new Date().toISOString()} />
       {origins.length > 0 && (
         <details className="mt-6"><summary className="cursor-pointer text-sm font-semibold text-navy">Edit steps and limits (withdraws approval)</summary>
-          <div className="mt-3"><SequenceEditor clientId={seq.clientId} origins={origins} existing={seq} senderEmail={seq.steps[0]?.senderIdentity ?? "office"} smsSender="Client mobile" /></div></details>
+          <div className="mt-3"><SequenceEditor clientId={seq.clientId} origins={origins} existing={seq} senderEmail={registeredSenderIdentity(sender === "not_ready" ? null : sender)} smsSender="Client mobile" /></div></details>
       )}
     </>
   );

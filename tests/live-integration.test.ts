@@ -259,14 +259,24 @@ describe("follow-up dispatch personalisation", () => {
     history: { type: "completed_service", description: "boiler service", date: "2025-03-14", source_id: "job:1" }, source_id: "job:1", ...o });
   const begin = (personalisation: unknown, body_template = "Hi {{first_name}}, {{history_sentence}}. Shall we book this year's?") => () => ({
     status: "ready", attempt_id: RID, client_id: CID, client_name: "Clyde Boilers", customer_id: RID, channel: "email", to: "john@customer.test", first_name: "John",
-    sequence_id: CID, sender: "office@clyde.test", subject: "Your service", body_template, personalisation });
+    sequence_id: CID, sender: "Clyde Boilers <office@clyde.test>", sender_email: "office@clyde.test", sender_name: "Clyde Boilers", subject: "Your service", body_template, personalisation });
+  // Simulated Brevo: the client's sender is active, the customer hasn't opted out, the send is accepted.
+  const brevo = (o: { senders?: unknown[]; blacklisted?: boolean } = {}) => vi.fn(async (url: string) => {
+    if (url.endsWith("/senders")) return Response.json({ senders: o.senders ?? [{ id: 1, name: "Clyde Boilers", email: "office@clyde.test", active: true }] });
+    if (url.includes("/contacts/")) return Response.json({ email: "john@customer.test", emailBlacklisted: o.blacklisted ?? false });
+    return Response.json({ messageId: "<brevo-1@smtp>" }, { status: 201 });
+  });
+  const smtpCall = (f: ReturnType<typeof brevo>) => f.mock.calls.find((c) => String(c[0]).endsWith("/smtp/email")) as unknown as [string, RequestInit] | undefined;
+  const routed = { nrr_service_reply_routing: () => ({ ok: true, reply_address: "info@clyde.test", route_token: "b".repeat(32), reply_ref: "0123456789ab" }) };
   it("renders from the verified facts and sends that text", async () => {
-    const f = vi.fn(async () => Response.json({ messageId: "<brevo-1@smtp>" }, { status: 201 }));
+    const f = brevo();
     const db = fakeDb({ nrr_followup_dispatch_begin: begin(ctx()), nrr_followup_dispatch_finish: () => ({ status: "accepted" }),
       nrr_service_reply_routing: () => ({ ok: true, reply_address: "info@clyde.test", route_token: "b".repeat(32), reply_ref: "0123456789ab" }) });
     const r = await dispatchFollowupAttempt(RID, { db, env: { ...ENV, NRR_REPLY_CAPTURE_ADDRESS: "info@clyde.test" }, fetchImpl: f as unknown as typeof fetch, now: () => new Date("2026-12-22T12:00:00Z") });
     expect(r.status).toBe("accepted");
-    const sent = JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    const sent = JSON.parse(String(smtpCall(f)![1].body));
+    // From the client's registered sender (checked active in Brevo), never a hardcoded address.
+    expect(sent.sender).toEqual({ email: "office@clyde.test", name: "Clyde Boilers" });
     // Replies to a follow-up reach the client's inbox with its route token and the origin campaign's reference.
     expect(sent.replyTo).toEqual({ email: `info+${"b".repeat(32)}-nrr-0123456789ab@clyde.test` });
     expect(db.calls.find((c) => c.fn === "nrr_service_reply_routing")?.args).toMatchObject({ p_sequence_id: CID, p_campaign_id: null });
@@ -274,6 +284,34 @@ describe("follow-up dispatch personalisation", () => {
     expect(sent.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
     expect(sent.headers["List-Unsubscribe"]).toMatch(/^<https:\/\/nrr\.example\/api\/unsubscribe\/f/);
     expect(sent.htmlContent).toMatch(/<a href="https:\/\/nrr\.example\/u\/f/);
+  });
+  it("sender problems hold the step and nothing is sent", async () => {
+    const cases: [Record<string, unknown>, Parameters<typeof brevo>[0], RegExp][] = [
+      [{ sender_email: null }, {}, /no registered sender email/],
+      [{ sender: "Nexai Digital <info@nexai-digital.test>" }, {}, /isn't the client's registered sender \(office@clyde\.test\)/],
+      [{}, { senders: [] }, /isn't a sender in Brevo/],
+      [{}, { senders: [{ id: 1, name: "Clyde", email: "office@clyde.test", active: false }] }, /isn't verified \(active\) in Brevo/],
+      [{}, { blacklisted: true }, /unsubscribed in Brevo/],
+    ];
+    for (const [over, b, why] of cases) {
+      const f = brevo(b);
+      const base = begin(ctx())();
+      const db = fakeDb({ nrr_followup_dispatch_begin: () => ({ ...base, ...over }), nrr_followup_dispatch_hold: () => ({ status: "held" }), ...routed });
+      const r = await dispatchFollowupAttempt(RID, { db, env: { ...ENV, NRR_REPLY_CAPTURE_ADDRESS: "info@clyde.test" }, fetchImpl: f as unknown as typeof fetch, now: () => new Date("2026-12-22T12:00:00Z") });
+      expect(r).toMatchObject({ status: "blocked", reason: expect.stringMatching(why) });
+      expect(smtpCall(f)).toBeUndefined();
+      expect(db.calls.map((c) => c.fn)).not.toContain("nrr_followup_dispatch_finish");
+    }
+  });
+  it("Brevo rejects or times out: recorded as failed or uncertain, never retried here", async () => {
+    for (const [resp, outcome] of [[() => Response.json({ code: "invalid_parameter", message: "bad" }, { status: 400 }), "failed"], [() => { throw new Error("socket timeout"); }, "uncertain"]] as const) {
+      const f = vi.fn(async (url: string) => url.endsWith("/smtp/email") ? resp() : brevo()(url));
+      const db = fakeDb({ nrr_followup_dispatch_begin: begin(ctx()), nrr_followup_dispatch_finish: () => ({ status: outcome }), ...routed });
+      const r = await dispatchFollowupAttempt(RID, { db, env: { ...ENV, NRR_REPLY_CAPTURE_ADDRESS: "info@clyde.test" }, fetchImpl: f as unknown as typeof fetch, now: () => new Date("2026-12-22T12:00:00Z") });
+      expect(r.status).toBe(outcome);
+      expect(db.calls.find((c) => c.fn === "nrr_followup_dispatch_finish")?.args).toMatchObject({ p_outcome: outcome, p_provider_message_id: null });
+      expect(f.mock.calls.filter((c) => String(c[0]).endsWith("/smtp/email"))).toHaveLength(1);
+    }
   });
   it("no reply mailbox for the client: the email step is held, never sent", async () => {
     const f = vi.fn();

@@ -127,7 +127,9 @@ begin
   perform pg_temp.ck('routing for the follow-up: the origin campaign''s reference', j ->> 'reply_ref' = (select reply_ref from public.nrr_campaigns where id = camp), j::text);
   perform public.nrr_followup_dispatch_finish(sec, att, 'accepted', '<fu-1@brevo>', null);
   e := pg_temp.enr(seq.id, k[1]);
-  perform pg_temp.ck('accepted: step 2 scheduled, touch recorded', e.next_step = 2 and e.status = 'pending' and e.next_due_at > now() + interval '6 days'
+  -- New sequences time each step from the original send: step 2 (day 7) is due 7 days after the original, not after step 1.
+  perform pg_temp.ck('accepted: step 2 scheduled from the original send, touch recorded', e.next_step = 2 and e.status = 'pending'
+    and e.next_due_at = (select sent_at from public.nrr_campaigns where id = camp) + interval '7 days'
     and exists (select 1 from public.nrr_contact_touches where source_kind = 'followup_step' and source_id = att));
   perform pg_temp.ck('a late second result changes nothing', public.nrr_followup_dispatch_finish(sec, att, 'failed', null, 'late') ->> 'status' = 'unchanged');
   -- Provider timeout for customer 7 -> uncertain, held, never retried.

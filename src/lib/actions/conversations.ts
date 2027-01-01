@@ -18,9 +18,9 @@ import { runFollowupWorker, type WorkerReport } from "@/lib/followups/worker";
  * access, recipient ownership, contact restrictions, the latest customer
  * message and the exact approved version on every final action.
  *
- * Nothing here sends anything. "Simulate reply" and follow-up claims are
- * recorded as SIMULATED; real sending is disabled in the database and there is
- * no code path that asks for it.
+ * "Simulate reply" and simulated follow-up claims are recorded as SIMULATED.
+ * Real sends (sendReplyLiveAction, sendFollowupStepLiveAction) happen only when
+ * every server and database switch is on; otherwise they refuse and send nothing.
  */
 
 type Fail = { ok: false; code: string; message: string };
@@ -329,8 +329,12 @@ const stepSchema = z.object({ step_no: z.number().int().min(1).max(5), channel: 
 export async function saveSequenceAction(input: unknown): Promise<Result<string>> {
   const p = z.object({ id: uuid.nullable(), clientId: uuid, name: z.string().trim().min(2).max(80), originKind: z.enum(["email_campaign", "sms_campaign"]), originId: uuid,
     settings: z.object({ expiry_days: z.number().int().min(1).max(120), quiet_start_hour: z.number().int().min(0).max(23), quiet_end_hour: z.number().int().min(0).max(23),
-      max_attempts: z.number().int().min(1).max(5), min_gap_hours: z.number().int().min(24).max(720) }).strict(), steps: z.array(stepSchema).min(1).max(5) }).strict().safeParse(input);
+      max_attempts: z.number().int().min(1).max(5), min_gap_hours: z.number().int().min(24).max(720), timing: z.enum(["from_original", "after_previous"]).optional() }).strict(),
+    steps: z.array(stepSchema).min(1).max(5) }).strict().safeParse(input);
   if (!p.success) return fail("invalid", "Check the sequence: 1–5 steps, each with a delay, text and sender.");
+  if (p.data.settings.timing === "from_original" && p.data.steps.some((st, i) => i > 0 && st.delay_days <= p.data.steps[i - 1].delay_days))
+    return fail("invalid", "Each step must be due later than the one before (days after the original send, e.g. Day 4 then Day 8).");
+  if (p.data.steps.length > p.data.settings.max_attempts) return fail("invalid", `This sequence allows at most ${p.data.settings.max_attempts} follow-up${p.data.settings.max_attempts === 1 ? "" : "s"}. Remove a step or raise "Maximum follow-ups".`);
   const a = await authorise("edit"); if (!a.ok) return a;
   const r = await rpc<{ id: string }>("nrr_followup_sequence_save", { p_id: p.data.id, p_client_id: p.data.clientId, p_name: p.data.name, p_origin_kind: p.data.originKind,
     p_origin_id: p.data.originId, p_settings: p.data.settings, p_steps: p.data.steps }, "Couldn't save the sequence.");
@@ -342,6 +346,18 @@ export async function approveSequenceAction(input: unknown): Promise<Result> {
   const p = z.object({ id: uuid, version: z.number().int().min(1), fingerprint: z.string().regex(/^[0-9a-f]{64}$/), crossChannel: z.boolean() }).strict().safeParse(input);
   if (!p.success) return fail("invalid", "Review the sequence first.");
   const a = await authorise("edit"); if (!a.ok) return a;
+  // Follow-ups keep the original campaign's personalisation: if it used service or quotation history, every step must
+  // say so (otherwise each step would be held at dispatch). Checked here so the problem is fixed before approval.
+  const supabase = await db();
+  const { data: seq } = await supabase.from("nrr_followup_sequences").select("nrr_campaigns(personalisation_basis), nrr_sms_campaigns(personalisation_basis), nrr_followup_steps(step_no, subject, body)").eq("id", p.data.id).maybeSingle();
+  if (seq) {
+    const basis = seq.nrr_campaigns?.personalisation_basis ?? seq.nrr_sms_campaigns?.personalisation_basis ?? null;
+    const { historyUseProblem } = await import("@/lib/personalisation/render");
+    for (const st of ((seq.nrr_followup_steps ?? []) as { step_no: number; subject: string | null; body: string }[]).sort((x, y) => x.step_no - y.step_no)) {
+      const hp = historyUseProblem(`${st.subject ?? ""}\n${st.body}`, basis);
+      if (hp) return fail("invalid", `Step ${st.step_no}: ${hp}`);
+    }
+  }
   const r = await rpc("nrr_followup_approve", { p_sequence_id: p.data.id, p_version: p.data.version, p_fingerprint: p.data.fingerprint, p_cross_channel_ack: p.data.crossChannel }, "Couldn't approve.");
   if (!r.ok) return r;
   revalidatePath("/campaign-studio/follow-ups"); revalidatePath(`/campaign-studio/follow-ups/${p.data.id}`); return ok(undefined);
@@ -375,6 +391,28 @@ export async function claimStepAction(input: unknown): Promise<Result<{ status: 
   const r = await rpc<{ status: string; reason?: string }>("nrr_followup_claim", { p_enrolment_id: p.data.enrolmentId, p_step_no: p.data.stepNo, p_claim_key: p.data.claimKey, p_simulate: true }, "Couldn't claim the step.");
   if (!r.ok) return r;
   revalidatePath(`/campaign-studio/follow-ups/${p.data.sequenceId}`); revalidatePath("/"); return ok(r.data);
+}
+
+/**
+ * Send ONE due step to ONE customer now (manual mode), for real: the user claims it (every database check, the
+ * dispatch switch, the approved version, duplicates), then the server sends it through Brevo from the client's
+ * registered sender. Refused, with nothing sent, unless follow-up dispatch is enabled on the server and in the database.
+ */
+export async function sendFollowupStepLiveAction(input: unknown): Promise<Result<{ status: string; reason?: string }>> {
+  const p = z.object({ sequenceId: uuid, enrolmentId: uuid, stepNo: z.number().int().min(1).max(5), claimKey: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/) }).strict().safeParse(input);
+  if (!p.success) return fail("invalid", "Invalid request.");
+  const a = await authorise("edit"); if (!a.ok) return a;
+  const { liveConfig } = await import("@/lib/live/config");
+  if (!liveConfig().followups) return fail("disabled", "Follow-up sending isn't switched on for this server. Nothing was sent.");
+  const claim = await rpc<{ status: string; attempt_id?: string; duplicate?: boolean; reason?: string }>("nrr_followup_claim",
+    { p_enrolment_id: p.data.enrolmentId, p_step_no: p.data.stepNo, p_claim_key: p.data.claimKey, p_simulate: false }, "Couldn't claim the step. Nothing was sent.");
+  if (!claim.ok) return claim;
+  revalidatePath(`/campaign-studio/follow-ups/${p.data.sequenceId}`); revalidatePath("/");
+  if (claim.data.duplicate || claim.data.status !== "claimed" || !claim.data.attempt_id) return ok({ status: claim.data.status, reason: claim.data.reason });
+  const { dispatchFollowupAttempt } = await import("@/lib/live/dispatch");
+  const { serviceDb } = await import("@/lib/live/service-db");
+  const out = await dispatchFollowupAttempt(claim.data.attempt_id, { db: serviceDb() });
+  return ok({ status: out.status, reason: out.reason });
 }
 
 /** Run the local worker once for one client (simulation only). */

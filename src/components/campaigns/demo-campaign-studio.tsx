@@ -47,6 +47,18 @@ export interface BrevoRoutes { apiKey: boolean; bulkSending: boolean; individual
 export const DRAFT_STATUS_LABEL = "DEMO DRAFT — NOT APPROVED FOR SENDING";
 export const LIVE_DRAFT_STATUS_LABEL = "DRAFT — NOT APPROVED FOR SENDING";
 
+/** The status shown for a campaign: from its real send state, so a sent campaign is never called a draft. */
+export function campaignStatusLabel(live: boolean, sendStatus: string | null | undefined): { label: string; tone: "amber" | "teal" | "rose" | "sky" } {
+  if (!live) return { label: DRAFT_STATUS_LABEL, tone: "amber" };
+  switch (sendStatus) {
+    case "sent": return { label: "SENT", tone: "teal" };
+    case "sending": return { label: "SENDING", tone: "sky" };
+    case "uncertain": return { label: "SEND OUTCOME TO CHECK", tone: "rose" };
+    case "failed": return { label: "SEND FAILED — NOTHING SENT", tone: "rose" };
+    default: return { label: LIVE_DRAFT_STATUS_LABEL, tone: "amber" };
+  }
+}
+
 /** Campaign Studio. Storage comes from the backend: browser (demo) or the Supabase database (live). */
 export function DemoCampaignStudio({ scenarios, segments = [], database = { total: 0, verifiedEligible: 0, unverified: 0, ineligible: 0 }, backend: given, brevoRoutes }: {
   scenarios: ScenarioStatus[]; segments?: SegmentFacts[]; database?: DatabaseFacts; backend?: CampaignBackend; brevoRoutes?: BrevoRoutes;
@@ -225,7 +237,8 @@ function DraftEditor({ draft, backend, onDiscarded, nav, brevoRoutes }: { draft:
   const { toast } = useToast();
   const live = backend.mode === "live";
   const { segments, database } = backend.facts(draft);
-  const statusLabel = live ? LIVE_DRAFT_STATUS_LABEL : DRAFT_STATUS_LABEL;
+  const status = campaignStatusLabel(live, draft.sendStatus);
+  const statusLabel = status.label;
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
   const [w, setW] = useState<Working>(() => pickWorking(draft));
@@ -274,7 +287,7 @@ function DraftEditor({ draft, backend, onDiscarded, nav, brevoRoutes }: { draft:
       {/* H. Actions */}
       <Card className="p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <Badge tone="amber" className="self-start whitespace-normal" >{statusLabel}</Badge>
+          <Badge tone={status.tone} className="self-start whitespace-normal">{statusLabel}</Badge>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
             {editing ? (
               <>
@@ -311,7 +324,7 @@ function DraftEditor({ draft, backend, onDiscarded, nav, brevoRoutes }: { draft:
             )}
           </Item>
           <Item label={live ? "Client" : "Fictional client"}>{draft.clientName}</Item>
-          <Item label="Status"><span className="font-bold tracking-wide text-[#8a4b00]">{statusLabel}</span></Item>
+          <Item label="Status"><span className={`font-bold tracking-wide ${status.tone === "teal" ? "text-[#0f6e5c]" : status.tone === "rose" ? "text-[#9f1c13]" : "text-[#8a4b00]"}`}>{statusLabel}{draft.sendStatus === "sent" && draft.sentAt ? ` · ${new Date(draft.sentAt).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span></Item>
           <Item label="Target customer segment">
             {draft.segmentId ? (
               <Link href={`/customer-databases/segments/${draft.segmentId}`} className="font-semibold text-brand hover:underline" data-testid="linked-segment">{draft.segmentName ?? draft.targetSegment}</Link>

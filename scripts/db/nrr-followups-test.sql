@@ -56,7 +56,8 @@ begin
   -- 2. Audience preview with reasons; approval of the exact version, audience and channels.
   v_h := extract(hour from now() at time zone 'Europe/London')::int;
   seq := public.nrr_followup_sequence_save(null, c1, 'Winter service follow-up', 'email_campaign', camp,
-    jsonb_build_object('quiet_start_hour', (v_h + 2) % 24, 'quiet_end_hour', (v_h + 3) % 24), steps);
+    -- The older timing (each step after the previous one), as existing sequences keep it; new-sequence timing is in nrr-followup-timing-test.
+    jsonb_build_object('quiet_start_hour', (v_h + 2) % 24, 'quiet_end_hour', (v_h + 3) % 24, 'timing', 'after_previous'), steps);
   j := public.nrr_followup_audience(seq.id);
   perform pg_temp.ck('audience: 2 eligible, responder and unsubscribed excluded with reasons', (j ->> 'eligible')::int = 2 and (j ->> 'excluded')::int = 2
     and j -> 'reasons' ? 'Responded (email or SMS)', j::text);

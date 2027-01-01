@@ -13,6 +13,7 @@ import { sendWebPush, type PushSender } from "@/lib/push/sender";
 import { readSmsConfig } from "@/lib/sms/config";
 import { providerFor, type SmsProvider } from "@/lib/sms/provider";
 import { sendTransactional } from "./brevo-transactional";
+import { getMarketingOptOut, listSenders } from "@/lib/brevo/api";
 import { htmlWithUnsubscribeLink, unsubscribeFooter } from "@/lib/campaigns/individual-email";
 import { listUnsubscribeHeaders, unsubscribeConfig, unsubscribeUrls } from "@/lib/campaigns/unsubscribe";
 import { liveConfig } from "./config";
@@ -119,6 +120,40 @@ export async function runPresendCheck(d: DispatchDeps): Promise<{ ok: boolean; s
 }
 
 // ------------------------------------------------------------------ follow-ups
+/** The email address in a sender identity such as "Clyde Boilers <office@clyde.test>" (or a bare address). */
+export function senderAddress(identity: unknown): string | null {
+  if (typeof identity !== "string") return null;
+  const m = identity.match(/<\s*([^<>\s]+@[^<>\s]+)\s*>/) ?? identity.match(/([^\s<>"]+@[^\s<>"]+)/);
+  return m ? m[1].trim().toLowerCase() : null;
+}
+
+/**
+ * Follow-up emails go only from the client's registered sender (the client page), and only when Brevo has it as an
+ * active sender. A step written for another address, a client without a sender, or a Brevo check that can't be made
+ * holds the step; nothing is sent from a guessed or hardcoded address.
+ */
+export async function followupSender(b: { sender?: unknown; sender_email?: unknown; sender_name?: unknown; client_name?: unknown; to?: unknown }, d: Pick<DispatchDeps, "env" | "fetchImpl">):
+  Promise<{ ok: true; email: string; name: string | null } | { ok: false; problem: string }> {
+  const email = typeof b.sender_email === "string" && b.sender_email.includes("@") ? b.sender_email.trim().toLowerCase() : null;
+  if (!email) return { ok: false, problem: "The client has no registered sender email (add it on the client's page)." };
+  const stepAddr = senderAddress(b.sender);
+  if (stepAddr && stepAddr !== email) return { ok: false, problem: `This step's sender (${stepAddr}) isn't the client's registered sender (${email}). Edit the sequence and approve it again.` };
+  const opts = { env: d.env, fetchImpl: d.fetchImpl };
+  const senders = await listSenders(opts);
+  if (!senders.ok) return { ok: false, problem: `Couldn't check the sender in Brevo (${senders.message}).` };
+  const s = senders.data.find((x) => x.email === email);
+  if (!s) return { ok: false, problem: `${email} isn't a sender in Brevo. Add and verify it in Brevo first.` };
+  if (!s.active) return { ok: false, problem: `${email} isn't verified (active) in Brevo yet.` };
+  // Someone who unsubscribed in Brevo itself isn't sent promotional follow-ups either.
+  if (typeof b.to === "string") {
+    const o = await getMarketingOptOut(b.to, opts);
+    if (!o.ok) return { ok: false, problem: `Couldn't check the customer's opt-out in Brevo (${o.message}).` };
+    if (o.data.blacklisted) return { ok: false, problem: "The customer has unsubscribed in Brevo." };
+  }
+  const name = typeof b.sender_name === "string" && b.sender_name.trim() ? b.sender_name.trim() : typeof b.client_name === "string" ? b.client_name : null;
+  return { ok: true, email, name };
+}
+
 export async function dispatchFollowupAttempt(attemptId: string, d: DispatchDeps): Promise<DispatchOutcome> {
   const env = d.env ?? process.env;
   const cfg = liveConfig(env);
@@ -147,14 +182,20 @@ export async function dispatchFollowupAttempt(attemptId: string, d: DispatchDeps
     } else {
       // Replies must reach the client's own inbox with its route token (and the origin campaign's reference).
       const routing = await serviceReplyRouting(d, cfg.secret, b.client_id, { sequenceId: b.sequence_id ?? null }, env);
-      if (!routing.ok) {
+      const sender = routing.ok ? await followupSender(b, { env, fetchImpl: d.fetchImpl }) : null;
+      if (sender && !sender.ok) {
+        const { error: he } = await d.db.rpc("nrr_followup_dispatch_hold", { p_secret: cfg.secret, p_attempt_id: attemptId, p_reason: sender.problem });
+        if (!he) return { status: "blocked", reason: `Held: ${sender.problem}` };
+        out = { outcome: "failed", error: `Not sent: ${sender.problem}` };
+      } else if (!routing.ok) {
         const { error: he } = await d.db.rpc("nrr_followup_dispatch_hold", { p_secret: cfg.secret, p_attempt_id: attemptId, p_reason: routing.problem });
         if (!he) return { status: "blocked", reason: `Held: ${routing.problem}` };
         out = { outcome: "failed", error: `Not sent: ${routing.problem}` };
       } else {
+      const from = sender as { ok: true; email: string; name: string | null };
       const links = unsubscribeUrls(unsub, "followup", attemptId);
       const text = rendered.text + unsubscribeFooter(b.client_name ?? ctx!.business_name ?? "", links.page);
-      const r = await sendTransactional({ requestId: attemptId, to: b.to, toName: ctx!.first_name, senderEmail: b.sender, senderName: b.client_name, replyTo: routing.replyTo, subject: b.subject ?? "",
+      const r = await sendTransactional({ requestId: attemptId, to: b.to, toName: ctx!.first_name, senderEmail: from.email, senderName: from.name ?? b.client_name ?? "", replyTo: routing.replyTo, subject: b.subject ?? "",
         text, html: htmlWithUnsubscribeLink(text, links.page), tags: ["nrr-followup"], headers: listUnsubscribeHeaders(links.oneClick, routing.replyTo) }, { env, fetchImpl: d.fetchImpl });
       out = r.outcome === "accepted" ? { outcome: "accepted", id: r.messageId } : { outcome: r.outcome, error: r.error };
       }
