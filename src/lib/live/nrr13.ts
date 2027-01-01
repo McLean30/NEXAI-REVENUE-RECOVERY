@@ -56,6 +56,10 @@ export interface Nrr13Request {
   body_html: string;
   internet_message_id: string | null;
   provider_conversation_id: string | null;
+  /** Per-client routing from the dashboard (every client; Make needs no per-client mapping). */
+  client_reply_address: string | null;
+  /** Addresses this client's customers reply to; Make compares recipients after removing "+..." from the local part. */
+  expected_recipients: string[];
 }
 
 export interface Nrr13Input {
@@ -77,6 +81,9 @@ export interface Nrr13Input {
   provider_conversation_id: string | null;
   /** Address the customer's next reply should go to (Reply-To); null keeps the mailbox. */
   reply_to?: string | null;
+  /** The client's registered reply mailbox and the addresses its replies arrive at. */
+  client_reply_address?: string | null;
+  expected_recipients?: string[];
   /** Verified facts from the database (nrr_service_personalisation), sent as JSON text. */
   personalisation?: Record<string, unknown> | null;
   /** Live requests are never simulations; tests and dry runs pass true. */
@@ -108,6 +115,8 @@ export function buildNrr13Request(i: Nrr13Input): { ok: true; request: Nrr13Requ
   if (!UUID.test(i.request_id) || !UUID.test(i.client_id)) return { ok: false, reason: "invalid_id" };
   if (!EMAIL.test(i.to) || !EMAIL.test(i.mailbox)) return { ok: false, reason: "invalid_address" };
   if (i.reply_to && !EMAIL.test(i.reply_to)) return { ok: false, reason: "invalid_reply_to" };
+  if (i.client_reply_address && !EMAIL.test(i.client_reply_address)) return { ok: false, reason: "invalid_reply_to" };
+  if ((i.expected_recipients ?? []).some((a) => !EMAIL.test(a))) return { ok: false, reason: "invalid_reply_to" };
   if (!i.subject.trim() || i.subject.length > 200 || /[\r\n]/.test(i.subject)) return { ok: false, reason: "invalid_subject" };
   if (!i.body_text.trim() || i.body_text.length > 10_000) return { ok: false, reason: "invalid_body" };
   if (/\{\{|\}\}|\[\[|\]\]/.test(i.body_text)) return { ok: false, reason: "unresolved_placeholder" };
@@ -122,6 +131,7 @@ export function buildNrr13Request(i: Nrr13Input): { ok: true; request: Nrr13Requ
     personalisation_json: JSON.stringify(p ?? {}), body_core: bodyCore(i.body_text, i.client_name),
     to: i.to, reply_to_message_id: i.reply_to_message_id, subject: i.subject, body_text: i.body_text, body_html: textToSafeHtml(i.body_text),
     internet_message_id: i.internet_message_id, provider_conversation_id: i.provider_conversation_id,
+    client_reply_address: i.client_reply_address ?? null, expected_recipients: [...new Set((i.expected_recipients ?? []).map((a) => a.toLowerCase()))].slice(0, 10),
   } };
 }
 

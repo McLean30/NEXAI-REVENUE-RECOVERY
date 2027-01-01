@@ -18,6 +18,7 @@ import { listUnsubscribeHeaders, unsubscribeConfig, unsubscribeUrls } from "@/li
 import { liveConfig } from "./config";
 import { runAndWait } from "./make-run";
 import { parseContext, personalisationJson, renderPersonalised, splitCore, textProblems, type VerifiedContext } from "@/lib/personalisation/render";
+import { replyRouting } from "@/lib/campaigns/delivery";
 import { buildNrr13Request, sendViaNrr13, type Nrr13Outcome } from "./nrr13";
 import { presendFromRun } from "./nrr09c";
 import { sendSingleSms } from "./nrr07-single";
@@ -28,6 +29,20 @@ export interface DispatchDeps { db: ServiceDb; env?: Env; fetchImpl?: typeof fet
 export type DispatchOutcome = { status: "accepted" | "failed" | "uncertain" | "blocked" | "duplicate" | "not_configured" | "unchanged"; reason?: string };
 
 const err = (e: { message?: string } | null) => (e?.message ?? "database error").slice(0, 200);
+
+/**
+ * The client's reply routing for one outgoing email, from the dashboard's own
+ * records (nrr_service_reply_routing): never a server-wide address, so it is
+ * right for every client. An error means the routing couldn't be checked.
+ */
+export async function serviceReplyRouting(d: DispatchDeps, secret: string, clientId: string, ref: { campaignId?: string | null; sequenceId?: string | null }, env: Env) {
+  const { data, error } = await d.db.rpc("nrr_service_reply_routing", { p_secret: secret, p_client_id: clientId, p_campaign_id: ref.campaignId ?? null, p_sequence_id: ref.sequenceId ?? null });
+  if (error) return { ok: false as const, problem: `The client's reply routing couldn't be checked (${err(error)}).` };
+  if (!data?.ok) return { ok: false as const, problem: data?.reason === "several_mailboxes"
+    ? "This client has more than one active reply mailbox. Pause or retire all but one so replies can't be split."
+    : "This client has no active reply mailbox (client page → Campaign reply mailboxes)." };
+  return replyRouting({ reply_address: String(data.reply_address ?? ""), route_token: String(data.route_token ?? "") }, data.reply_ref ?? null, env.NRR_REPLY_CAPTURE_ADDRESS);
+}
 
 // ------------------------------------------------------------------ replies
 export async function dispatchReply(draftId: string, d: DispatchDeps): Promise<DispatchOutcome> {
@@ -47,11 +62,14 @@ export async function dispatchReply(draftId: string, d: DispatchDeps): Promise<D
   if (problem) out = { outcome: "failed", errorCode: "local_revalidation", error: `Not sent: ${problem.reason}` };
   else if (b.channel === "email") {
     const make = makeApiConfig(env);
+    const routing = cfg.email.enabled && make ? await serviceReplyRouting(d, cfg.secret, b.client_id, { campaignId: b.campaign_id ?? null }, env) : null;
     if (!cfg.email.enabled || !make || !cfg.email.scenarioId || !cfg.email.mailbox) out = { outcome: "failed", errorCode: "not_configured", error: "Microsoft 365 replies aren't configured on this server." };
+    else if (!routing?.ok) out = { outcome: "failed", errorCode: "routing_unavailable", error: `Not sent: ${routing?.problem ?? "reply routing unavailable"}` };
     else {
       const built = buildNrr13Request({ request_id: requestId, kind: "customer_reply", mailbox: cfg.email.mailbox, client_id: b.client_id, client_name: b.client_name, conversation_id: b.conversation_id,
         customer_id: b.customer_id, draft_id: b.draft_id, draft_version: b.version, to: b.to, subject: b.subject ?? "", body_text: b.body_text, reply_to_message_id: b.reply_to_message_id,
-        internet_message_id: b.internet_message_id, provider_conversation_id: b.provider_conversation_id, reply_to: cfg.email.replyTo,
+        internet_message_id: b.internet_message_id, provider_conversation_id: b.provider_conversation_id,
+        reply_to: routing.replyTo, client_reply_address: routing.clientReplyAddress, expected_recipients: routing.expectedRecipients,
         personalisation: personalisationJson(ctx!), simulation_mode: false });
       out = !built.ok ? { outcome: "failed", errorCode: `local_${built.reason}`, error: "The reply failed a final local check." }
         : await sendViaNrr13(make, cfg.email.scenarioId, built.request, { fetchImpl: d.fetchImpl, sleep: d.sleep, waitMs: d.waitMs }) as Nrr13Outcome;
@@ -127,11 +145,19 @@ export async function dispatchFollowupAttempt(attemptId: string, d: DispatchDeps
       if (!he) return { status: "blocked", reason: `Held: ${reason}` };
       out = { outcome: "failed", error: `Not sent: ${reason}` };
     } else {
+      // Replies must reach the client's own inbox with its route token (and the origin campaign's reference).
+      const routing = await serviceReplyRouting(d, cfg.secret, b.client_id, { sequenceId: b.sequence_id ?? null }, env);
+      if (!routing.ok) {
+        const { error: he } = await d.db.rpc("nrr_followup_dispatch_hold", { p_secret: cfg.secret, p_attempt_id: attemptId, p_reason: routing.problem });
+        if (!he) return { status: "blocked", reason: `Held: ${routing.problem}` };
+        out = { outcome: "failed", error: `Not sent: ${routing.problem}` };
+      } else {
       const links = unsubscribeUrls(unsub, "followup", attemptId);
       const text = rendered.text + unsubscribeFooter(b.client_name ?? ctx!.business_name ?? "", links.page);
-      const r = await sendTransactional({ requestId: attemptId, to: b.to, toName: ctx!.first_name, senderEmail: b.sender, senderName: b.client_name, replyTo: null, subject: b.subject ?? "",
-        text, html: htmlWithUnsubscribeLink(text, links.page), tags: ["nrr-followup"], headers: listUnsubscribeHeaders(links.oneClick, null) }, { env, fetchImpl: d.fetchImpl });
+      const r = await sendTransactional({ requestId: attemptId, to: b.to, toName: ctx!.first_name, senderEmail: b.sender, senderName: b.client_name, replyTo: routing.replyTo, subject: b.subject ?? "",
+        text, html: htmlWithUnsubscribeLink(text, links.page), tags: ["nrr-followup"], headers: listUnsubscribeHeaders(links.oneClick, routing.replyTo) }, { env, fetchImpl: d.fetchImpl });
       out = r.outcome === "accepted" ? { outcome: "accepted", id: r.messageId } : { outcome: r.outcome, error: r.error };
+      }
     }
   } else {
     const provider = d.sms ?? providerFor(readSmsConfig(env), env, d.fetchImpl);

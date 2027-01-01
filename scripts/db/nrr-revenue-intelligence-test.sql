@@ -284,11 +284,12 @@ begin
   perform pg_temp.ck('reports never deleted', ok);
   -- Monthly preparation is idempotent.
   insert into public.nrr_report_settings (client_id, monthly_enabled) values (c5, true);
-  j := public.nrr_prepare_monthly_reports('2026-11-01');
+  -- Relative to today: the last closed month, then the month still open.
+  j := public.nrr_prepare_monthly_reports((date_trunc('month', current_date) - interval '1 month')::date);
   perform pg_temp.ck('monthly prepared', (j ->> 'generated')::int = 1);
-  j := public.nrr_prepare_monthly_reports('2026-11-01');
+  j := public.nrr_prepare_monthly_reports((date_trunc('month', current_date) - interval '1 month')::date);
   perform pg_temp.ck('monthly not duplicated', (j ->> 'generated')::int = 0 and (j ->> 'skipped_existing')::int = 1);
-  begin j := public.nrr_prepare_monthly_reports('2026-12-01'); ok := false; exception when raise_exception then ok := true; end;
+  begin j := public.nrr_prepare_monthly_reports(date_trunc('month', current_date)::date); ok := false; exception when raise_exception then ok := true; end;
   perform pg_temp.ck('open month refused', ok);
 
   -- Pagination independence: totals over 1/5/20/100 rows come from the database.

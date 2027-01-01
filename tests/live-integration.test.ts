@@ -138,10 +138,20 @@ describe("reply dispatch orchestration", () => {
       return Response.json({ status: "SUCCESS", outputs: { nrr13_response: { request_id: req, status: "sent", provider_message_id: "AAMk-new" } } });
     }) as unknown as typeof fetch };
     const ctx = () => ({ ok: true, missing: [], client_id: CID, customer_id: CID, business_name: "Clyde", first_name: "Sam", basis: "first_name", history: null, source_id: `contact:${CID}` });
-    const db = fakeDb({ nrr_reply_dispatch_begin: begin, nrr_service_personalisation: ctx, nrr_reply_dispatch_finish: () => ({ status: "accepted" }) });
-    expect(await dispatchReply(CID, { db, env: LIVE_EMAIL, fetchImpl: m.f, sleep: noSleep })).toEqual({ status: "accepted", reason: undefined });
+    const routing = () => ({ ok: true, client_id: CID, reply_address: "info@clyde.test", route_token: "a".repeat(32), reply_ref: null });
+    let sentBody: Record<string, unknown> = {};
+    const f2 = (async (url: string, init?: RequestInit) => { if (url.endsWith("/run")) sentBody = JSON.parse(String(init?.body)).data; return m.f(url, init); }) as unknown as typeof fetch;
+    const db = fakeDb({ nrr_reply_dispatch_begin: begin, nrr_service_personalisation: ctx, nrr_service_reply_routing: routing, nrr_reply_dispatch_finish: () => ({ status: "accepted" }) });
+    expect(await dispatchReply(CID, { db, env: { ...LIVE_EMAIL, NRR_REPLY_CAPTURE_ADDRESS: "info@clyde.test" }, fetchImpl: f2, sleep: noSleep })).toEqual({ status: "accepted", reason: undefined });
     expect(db.calls.find((c) => c.fn === "nrr_reply_dispatch_finish")?.args).toMatchObject({ p_outcome: "accepted", p_provider_message_id: "AAMk-new" });
-    const db2 = fakeDb({ nrr_reply_dispatch_begin: begin, nrr_service_personalisation: ctx });
+    // Routing comes from the client's own mailbox (not a server-wide address).
+    expect(sentBody).toMatchObject({ reply_to: `info+${"a".repeat(32)}@clyde.test`, client_reply_address: "info@clyde.test", expected_recipients: ["info@clyde.test", `info+${"a".repeat(32)}@clyde.test`] });
+    // No routing (no mailbox): not sent, Make never called.
+    const m3 = fakeMake({});
+    const db3 = fakeDb({ nrr_reply_dispatch_begin: begin, nrr_service_personalisation: ctx, nrr_service_reply_routing: () => ({ ok: false, reason: "no_mailbox" }), nrr_reply_dispatch_finish: () => ({ status: "failed" }) });
+    expect(await dispatchReply(CID, { db: db3, env: LIVE_EMAIL, fetchImpl: m3.f, sleep: noSleep })).toMatchObject({ status: "failed", reason: expect.stringMatching(/no active reply mailbox/) });
+    expect(db3.calls.find((c) => c.fn === "nrr_reply_dispatch_finish")?.args).toMatchObject({ p_error_code: "routing_unavailable" });
+    const db2 = fakeDb({ nrr_reply_dispatch_begin: begin, nrr_service_personalisation: ctx, nrr_service_reply_routing: routing });
     expect((await dispatchReply(CID, { db: db2, env: LIVE_EMAIL, fetchImpl: m.f, sleep: noSleep })).status).toBe("uncertain");
   });
   it("unverifiable customer details or a leftover placeholder: recorded as not sent, Make never called", async () => {
@@ -249,17 +259,28 @@ describe("follow-up dispatch personalisation", () => {
     history: { type: "completed_service", description: "boiler service", date: "2025-03-14", source_id: "job:1" }, source_id: "job:1", ...o });
   const begin = (personalisation: unknown, body_template = "Hi {{first_name}}, {{history_sentence}}. Shall we book this year's?") => () => ({
     status: "ready", attempt_id: RID, client_id: CID, client_name: "Clyde Boilers", customer_id: RID, channel: "email", to: "john@customer.test", first_name: "John",
-    sender: "office@clyde.test", subject: "Your service", body_template, personalisation });
+    sequence_id: CID, sender: "office@clyde.test", subject: "Your service", body_template, personalisation });
   it("renders from the verified facts and sends that text", async () => {
     const f = vi.fn(async () => Response.json({ messageId: "<brevo-1@smtp>" }, { status: 201 }));
-    const db = fakeDb({ nrr_followup_dispatch_begin: begin(ctx()), nrr_followup_dispatch_finish: () => ({ status: "accepted" }) });
-    const r = await dispatchFollowupAttempt(RID, { db, env: ENV, fetchImpl: f as unknown as typeof fetch, now: () => new Date("2026-12-22T12:00:00Z") });
+    const db = fakeDb({ nrr_followup_dispatch_begin: begin(ctx()), nrr_followup_dispatch_finish: () => ({ status: "accepted" }),
+      nrr_service_reply_routing: () => ({ ok: true, reply_address: "info@clyde.test", route_token: "b".repeat(32), reply_ref: "0123456789ab" }) });
+    const r = await dispatchFollowupAttempt(RID, { db, env: { ...ENV, NRR_REPLY_CAPTURE_ADDRESS: "info@clyde.test" }, fetchImpl: f as unknown as typeof fetch, now: () => new Date("2026-12-22T12:00:00Z") });
     expect(r.status).toBe("accepted");
     const sent = JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    // Replies to a follow-up reach the client's inbox with its route token and the origin campaign's reference.
+    expect(sent.replyTo).toEqual({ email: `info+${"b".repeat(32)}-nrr-0123456789ab@clyde.test` });
+    expect(db.calls.find((c) => c.fn === "nrr_service_reply_routing")?.args).toMatchObject({ p_sequence_id: CID, p_campaign_id: null });
     expect(sent.textContent).toMatch(/^Hi John, we completed your boiler service last March\. Shall we book this year's\?\n\n--\nYou're receiving this because you're a customer of Clyde Boilers\. To stop these emails, unsubscribe here: https:\/\/nrr\.example\/u\/f/);
     expect(sent.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
     expect(sent.headers["List-Unsubscribe"]).toMatch(/^<https:\/\/nrr\.example\/api\/unsubscribe\/f/);
     expect(sent.htmlContent).toMatch(/<a href="https:\/\/nrr\.example\/u\/f/);
+  });
+  it("no reply mailbox for the client: the email step is held, never sent", async () => {
+    const f = vi.fn();
+    const db = fakeDb({ nrr_followup_dispatch_begin: begin(ctx()), nrr_followup_dispatch_hold: () => ({ status: "held" }), nrr_service_reply_routing: () => ({ ok: false, reason: "several_mailboxes" }) });
+    const r = await dispatchFollowupAttempt(RID, { db, env: ENV, fetchImpl: f as unknown as typeof fetch, now: () => new Date("2026-12-22T12:00:00Z") });
+    expect(r).toMatchObject({ status: "blocked", reason: expect.stringMatching(/more than one active reply mailbox/) });
+    expect(f).not.toHaveBeenCalled();
   });
   it("no unsubscribe link configured: the email step is held, never sent", async () => {
     const f = vi.fn();

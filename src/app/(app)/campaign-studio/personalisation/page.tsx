@@ -8,7 +8,7 @@ import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { RiNotReady } from "@/components/revenue-intelligence/shared";
 import { BASIS_LABELS, BasisSelect } from "@/components/personalisation/basis-select";
 import { IndividualDelivery } from "@/components/personalisation/individual-delivery";
-import { unsubscribeConfig } from "@/lib/campaigns/unsubscribe";
+import { TOKEN_HELP, PERSONALISATION_TOKENS } from "@/lib/personalisation/render";
 import { canEditClients, requireStaff } from "@/lib/auth/staff";
 import { IS_DEMO_MODE } from "@/lib/config";
 import { getPersonalisationPreview, type PreviewKind } from "@/lib/data/personalisation";
@@ -59,12 +59,35 @@ async function Live({ searchParams }: { searchParams: PageProps<"/campaign-studi
         </CardBody>
       </Card>
 
+      {p.templateProblem && (
+        <p role="alert" className="mt-6 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" data-testid="pz-template-problem">{p.templateProblem}</p>
+      )}
+
+      <Card className="mt-6">
+        <CardHeader title="Placeholders you can use" description="Each is filled only from this customer's recorded facts. If a customer lacks the fact a placeholder needs, they are excluded and listed below, never sent a generic version." />
+        <CardBody>
+          <ul className="grid gap-2 text-sm sm:grid-cols-2" data-testid="pz-tokens">
+            {PERSONALISATION_TOKENS.map((t) => {
+              const h = TOKEN_HELP[t];
+              const off = (h.needs === "quote" && p.basis !== "quote") || (h.needs === "completed_service" && p.basis !== "completed_service") || (h.needs === "any_history" && p.basis === "first_name");
+              return (
+                <li key={t} className={off ? "opacity-50" : ""}>
+                  <code className="rounded bg-canvas px-1 text-xs">{`{{${t}}}`}</code> {h.label} <span className="text-muted">(e.g. {h.example})</span>
+                  {off && <span className="text-xs text-muted"> · not available with this requirement</span>}
+                </li>
+              );
+            })}
+          </ul>
+        </CardBody>
+      </Card>
+
       {p.delivery && (
         <Card className="mt-6">
           <CardHeader title="Delivery" description="How this email campaign reaches each recipient." />
           <CardBody>
             <IndividualDelivery campaignId={p.id} mode={p.delivery.mode} summary={p.delivery.summary} fingerprint={p.delivery.fingerprint}
-              canManage={staff.role === "owner" || staff.role === "admin"} serverEnabled={process.env.NRR_PERSONALISED_CAMPAIGN_EMAIL_ENABLED === "true"} unsubscribeReady={!!unsubscribeConfig()} />
+              canManage={staff.role === "owner" || staff.role === "admin"} blockers={p.delivery.blockers} sender={p.delivery.sender} replyTo={p.delivery.replyTo}
+              recipients={p.delivery.recipients} campaignStatus={p.delivery.campaignStatus} />
           </CardBody>
         </Card>
       )}

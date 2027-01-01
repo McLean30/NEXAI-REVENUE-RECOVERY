@@ -53,6 +53,30 @@ export function replyToFor(mailboxes: readonly ReplyMailboxRow[], replyRef: stri
   return { ok: true, replyTo, direct };
 }
 
+/**
+ * Routing for ONE outgoing email of a client, from its single active reply
+ * mailbox (works for every client; no per-client mapping anywhere):
+ *  - replyTo: where the customer's next reply goes. When the client's mailbox is
+ *    the capture inbox (direct mode) it carries the client's route token, and the
+ *    campaign reference when there is one; otherwise the client's own mailbox
+ *    (tagged +nrr-<ref> for campaigns), which forwards to the capture inbox.
+ *  - clientReplyAddress: the client's registered mailbox, untagged.
+ *  - expectedRecipients: the addresses a genuine reply can arrive at, for Make's
+ *    recipient check (compare after removing "+..." from the local part).
+ */
+export function replyRouting(mailbox: { reply_address: string; route_token: string } | null, replyRef: string | null, captureAddress: string | undefined):
+  { ok: true; replyTo: string; clientReplyAddress: string; expectedRecipients: string[]; direct: boolean } | { ok: false; problem: string } {
+  if (!mailbox) return { ok: false, problem: "This client has no single active reply mailbox (client page → Campaign reply mailboxes)." };
+  const address = mailbox.reply_address.trim().toLowerCase();
+  const [local, domain] = address.split("@");
+  if (!local || !domain || local.includes("+") || !/^[0-9a-f]{32}$/.test(mailbox.route_token)) return { ok: false, problem: "The registered reply mailbox isn't valid." };
+  const ref = replyRef && /^[0-9a-f]{12}$/.test(replyRef) ? replyRef : null;
+  const direct = !!captureAddress && address === captureAddress.trim().toLowerCase();
+  const replyTo = direct ? `${local}+${mailbox.route_token}${ref ? `-nrr-${ref}` : ""}@${domain}` : ref ? `${local}+nrr-${ref}@${domain}` : address;
+  if (replyTo.length > 254 || replyTo.split("@")[0].length > 64) return { ok: false, problem: "The tagged reply address would be too long for email." };
+  return { ok: true, replyTo, clientReplyAddress: address, expectedRecipients: [...new Set([address, replyTo])], direct };
+}
+
 /** What the owner approves. Any change to any of these withdraws the approval. */
 export interface ApprovalFacts {
   campaignId: string; brevoCampaignId: string; listId: number; recipients: number; audienceSha256: string;

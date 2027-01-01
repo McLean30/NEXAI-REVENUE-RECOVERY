@@ -161,8 +161,9 @@ begin
 
   -- 9. Rates never exceed 100%: many interested replies from one customer, email replies with no texts sent.
   insert into public.nrr_replies (client_id, contact_id, campaign_name, reply_text, category, summary, recommended_action, received_at)
-    select c1, k4, 'RV', 'again ' || g, 'interested', 's', 'a', '2026-12-10 12:00+00' from generate_series(1, 4) g;
-  j := public.nrr_build_report_snapshot(c1, '2026-12-01', '2026-12-31', false);
+    select c1, k4, 'RV', 'again ' || g, 'interested', 's', 'a', now() from generate_series(1, 4) g;
+  -- The current month (the texts above were sent today).
+  j := public.nrr_build_report_snapshot(c1, date_trunc('month', current_date)::date, (date_trunc('month', current_date) + interval '1 month - 1 day')::date, false);
   perform pg_temp.ck('interest rate within 100%', (j #>> '{rates,interest_rate,value}')::numeric <= 1, j #>> '{rates,interest_rate}');
   perform pg_temp.ck('text reply rate within 100% (customers texted as denominator)', (j #>> '{rates,sms_reply_rate,denominator}')::int = 1 and coalesce((j #>> '{rates,sms_reply_rate,value}')::numeric, 0) <= 1, j #>> '{rates,sms_reply_rate}');
   perform pg_temp.ck('handover rate within 100%', coalesce((j #>> '{rates,handover_to_paying,value}')::numeric, 0) <= 1);

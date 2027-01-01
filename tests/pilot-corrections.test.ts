@@ -192,8 +192,11 @@ describe("Individually personalised campaign emails", () => {
     expect(renderIndividualEmail({ subject: "x", template: "Hi {{first_name}}, we installed your {{history_description}}.", ctx: ctxA, clientId: CA, contactId: K1, now: NOW })).toMatchObject({ ok: false });
     expect(renderIndividualEmail({ subject: "Hi {{discount}}", template: tpl, ctx: ctxA, clientId: CA, contactId: K1, now: NOW })).toMatchObject({ ok: false, reason: expect.stringMatching(/^Subject/) });
   });
-  it("approval fingerprint changes when the template, subject or basis changes", () => {
-    const f = (o = {}) => individualFingerprint({ id: CA, subject: "s", template: tpl, basis: "quote", ...o });
+  it("approval fingerprint changes when the template, subject, basis, sender or Reply-To changes", () => {
+    const f = (o = {}) => individualFingerprint({ id: CA, subject: "s", template: tpl, basis: "quote", senderEmail: "info@client.example", senderName: "Client", replyTo: "info+nrr-abc@client.example", ...o });
+    expect(f({ senderEmail: "other@client.example" })).not.toBe(f());
+    expect(f({ senderName: "Client Ltd" })).not.toBe(f());
+    expect(f({ replyTo: "info+nrr-def@client.example" })).not.toBe(f());
     expect(f()).toBe(f());
     expect(f({ template: tpl + "!" })).not.toBe(f());
     expect(f({ subject: "t" })).not.toBe(f());

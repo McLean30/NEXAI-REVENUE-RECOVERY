@@ -17,7 +17,11 @@ export type HistoryType = "quote" | "completed_service";
 export type MessageKind = "campaign" | "follow_up" | "reply";
 export type MessageChannel = "email" | "sms";
 
-export interface VerifiedHistory { type: HistoryType; description: string; date: string | null; source_id: string; reference?: string | null }
+export interface VerifiedHistory {
+  type: HistoryType; description: string; date: string | null; source_id: string; reference?: string | null;
+  /** Completed services: the next service due, only when recorded or worked out from the client's own catalogue interval. */
+  next_due?: string | null;
+}
 
 export interface VerifiedContext {
   ok: boolean;
@@ -49,7 +53,8 @@ export function parseContext(x: unknown): VerifiedContext | null {
     const description = str(h.description, 120);
     const source = str(h.source_id, 120);
     const date = typeof h.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(h.date) ? h.date : null;
-    if (type && description && source) history = { type, description, date, source_id: source, reference: str(h.reference, 100) };
+    const nextDue = type === "completed_service" && typeof h.next_due === "string" && /^\d{4}-\d{2}-\d{2}$/.test(h.next_due) ? h.next_due : null;
+    if (type && description && source) history = { type, description, date, source_id: source, reference: str(h.reference, 100), next_due: nextDue };
   }
   const missing = Array.isArray(o.missing) ? o.missing.filter((m): m is string => typeof m === "string").slice(0, 10) : [];
   // "ok" must agree with the facts: a context claiming ok without a first name (or the needed history) is not trusted.
@@ -94,7 +99,36 @@ export function historySentence(h: VerifiedHistory, now: Date): string {
     : `we completed ${historyObject(h.description)}${when ? ` ${when}` : ""}`;
 }
 
-export const PERSONALISATION_TOKENS = ["first_name", "business_name", "history_description", "history_when", "history_sentence", "previous_service", "next_service_due", "quote_reference"] as const;
+/** "is due in March", "was due in November", "is due this month" (London time). Null without a recorded or derived date. */
+export function dueWhen(date: string | null | undefined, now: Date): string | null {
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const [y, m] = date.split("-").map(Number);
+  if (m < 1 || m > 12) return null;
+  const ny = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric" }).format(now));
+  const nm = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", month: "numeric" }).format(now));
+  const month = MONTHS[m - 1] + (y === ny ? "" : ` ${y}`);
+  if (y === ny && m === nm) return "is due this month";
+  return y < ny || (y === ny && m < nm) ? `was due in ${month}` : `is due in ${month}`;
+}
+
+export const PERSONALISATION_TOKENS = ["first_name", "business_name", "history_description", "history_when", "history_sentence", "previous_service", "next_service_due",
+  "next_service_when", "quote_reference"] as const;
+
+/** Tokens that use the customer's recorded history: a history-based campaign must use at least one of them. */
+export const HISTORY_TOKENS: readonly PersonalisationToken[] = ["history_description", "history_when", "history_sentence", "previous_service", "next_service_due", "next_service_when", "quote_reference"];
+
+/** What each token is, for the operator (shown next to the editor). */
+export const TOKEN_HELP: Record<PersonalisationToken, { label: string; example: string; needs: "first_name" | "completed_service" | "quote" | "any_history" }> = {
+  first_name: { label: "Customer's first name", example: "Sarah", needs: "first_name" },
+  business_name: { label: "Your business name", example: "Example Heating", needs: "first_name" },
+  history_sentence: { label: "What you did or quoted, and when", example: "we completed your annual boiler service last January", needs: "any_history" },
+  history_description: { label: "The service or quotation", example: "Annual boiler service", needs: "any_history" },
+  history_when: { label: "When it was", example: "last January", needs: "any_history" },
+  previous_service: { label: "Last completed service", example: "Annual boiler service", needs: "completed_service" },
+  next_service_due: { label: "Next service due date", example: "14 January 2027", needs: "completed_service" },
+  next_service_when: { label: "When the next service is due", example: "is due this month", needs: "completed_service" },
+  quote_reference: { label: "Quotation reference", example: "Q-1042", needs: "quote" },
+};
 export type PersonalisationToken = (typeof PERSONALISATION_TOKENS)[number];
 /** Brevo's own first-name token (campaign emails): rendered in previews from the same verified first name. */
 export const BREVO_FIRSTNAME = /\{\{\s*contact\.FIRSTNAME(?:\s*\|\s*default:\s*"[^"]*")?\s*\}\}/g;
@@ -102,7 +136,7 @@ const TOKEN = /\{\{\s*([a-z_]+)\s*\}\}/g;
 
 export type RenderProblem =
   | "unverified" | "identity_mismatch" | "unknown_placeholder" | "missing_fact" | "unresolved_placeholder"
-  | "quote_described_as_completed" | "duplicate_greeting" | "duplicate_signature" | "duplicate_history" | "empty";
+  | "quote_described_as_completed" | "duplicate_greeting" | "duplicate_signature" | "duplicate_history" | "empty" | "history_not_used";
 
 export type RenderResult = { ok: true; text: string; sourceId: string } | { ok: false; problem: RenderProblem; reason: string };
 
@@ -144,8 +178,22 @@ export interface RenderOptions {
   expectedCustomerId: string;
   kind: MessageKind;
   now: Date;
+  /** A subject line alone needn't mention the history (the body must): set for subjects only. */
+  partOfMessage?: boolean;
   /** Other database facts for legacy SMS tokens (e.g. next_service_due), never from a browser. */
   extra?: { next_service_due?: string | null };
+}
+
+/**
+ * A message whose personalisation is based on history (completed service or
+ * quotation) must use at least one history placeholder. Null = fine.
+ */
+export function historyUseProblem(template: string, basis: PersonalisationBasis | string | null | undefined): string | null {
+  if (basis !== "completed_service" && basis !== "quote") return null;
+  const used = [...template.matchAll(TOKEN)].map((m) => m[1]);
+  if (used.some((t) => (HISTORY_TOKENS as readonly string[]).includes(t))) return null;
+  return `This message is set to use each customer's ${basis === "quote" ? "quotation" : "completed-service"} history, but the text doesn't mention it. `
+    + "Add {{history_sentence}} (or another history placeholder), or change the personalisation to first name only.";
 }
 
 /** Fill a template from the verified context, or say exactly why it can't be sent. */
@@ -158,6 +206,7 @@ export function renderPersonalised(template: string, ctxIn: VerifiedContext | nu
   // Marketing messages need every mandatory fact; a reply only needs the right identity.
   if (o.kind !== "reply" && !ctx.ok) return { ok: false, problem: "unverified", reason: ctx.reason ?? "Mandatory personalisation is missing." };
   const h = ctx.history;
+  const nextDue = h?.type === "completed_service" ? h.next_due ?? o.extra?.next_service_due ?? null : o.extra?.next_service_due ?? null;
   const facts: Record<PersonalisationToken, string | null> = {
     first_name: ctx.first_name,
     business_name: ctx.business_name,
@@ -165,8 +214,9 @@ export function renderPersonalised(template: string, ctxIn: VerifiedContext | nu
     history_when: h ? historyWhen(h.date, o.now) : null,
     history_sentence: h ? historySentence(h, o.now) : null,
     previous_service: h?.type === "completed_service" ? h.description : null,
-    next_service_due: o.extra?.next_service_due && /^\d{4}-\d{2}-\d{2}$/.test(o.extra.next_service_due)
-      ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${o.extra.next_service_due}T00:00:00Z`)) : null,
+    next_service_due: nextDue && /^\d{4}-\d{2}-\d{2}$/.test(nextDue)
+      ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${nextDue}T00:00:00Z`)) : null,
+    next_service_when: dueWhen(nextDue, o.now),
     quote_reference: h?.type === "quote" ? h.reference ?? null : null,
   };
   let problem: { problem: RenderProblem; reason: string } | null = null;
@@ -185,6 +235,11 @@ export function renderPersonalised(template: string, ctxIn: VerifiedContext | nu
   const text = filled.replace(/[ \t]{2,}/g, " ").replace(/ +([,.!?])/g, "$1").trim();
   const p = textProblems(text, ctx);
   if (p) return { ok: false, ...p };
+  // A campaign or follow-up based on history must actually use it: never quietly sent as a first-name-only message.
+  if (o.kind !== "reply" && !o.partOfMessage) {
+    const reason = historyUseProblem(template, ctx.basis);
+    if (reason) return { ok: false, problem: "history_not_used", reason };
+  }
   return { ok: true, text, sourceId: h?.source_id ?? ctx.source_id };
 }
 

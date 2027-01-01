@@ -19,9 +19,36 @@ import { textToSafeHtml } from "@/lib/live/nrr13";
 
 export const INDIVIDUAL_BATCH = 10;
 
-/** What the approval covers: template, subject and personalisation basis of THIS campaign (recipients are the database snapshot). */
-export function individualFingerprint(c: { id: string; subject: string; template: string; basis: string }): string {
-  return createHash("sha256").update(JSON.stringify(["nrr-individual-v1", c.id, c.subject, c.template, c.basis])).digest("hex");
+/**
+ * What the approval covers: template, subject, personalisation basis, sender and
+ * Reply-To of THIS campaign (recipients are the database snapshot). Changing any
+ * of them (including the client's sender or reply mailbox) withdraws the approval.
+ */
+export function individualFingerprint(c: { id: string; subject: string; template: string; basis: string; senderEmail: string | null; senderName: string | null; replyTo: string | null }): string {
+  return createHash("sha256").update(JSON.stringify(["nrr-individual-v2", c.id, c.subject, c.template, c.basis,
+    (c.senderEmail ?? "").toLowerCase(), c.senderName ?? "", (c.replyTo ?? "").toLowerCase()])).digest("hex");
+}
+
+export interface SenderIdentity { senderEmail: string; senderName: string; replyTo: string }
+
+/**
+ * Who an individually personalised email comes from, and where replies go:
+ * the client's registered sender (set by an owner/admin) and the campaign's
+ * tagged Reply-To built from the client's registered reply mailbox. Never typed
+ * in, never a default address. (The campaign's own sender_email/reply_to
+ * columns belong to the Brevo-campaign path and are empty in this mode.)
+ */
+export function individualIdentity(i: {
+  client: { sender_email?: string | null; sender_name?: string | null } | null;
+  replyTo: { ok: true; replyTo: string } | { ok: false; problem: string };
+}): { ok: true; identity: SenderIdentity } | { ok: false; problems: string[] } {
+  const problems: string[] = [];
+  const email = i.client?.sender_email?.trim().toLowerCase() ?? "";
+  const name = i.client?.sender_name?.trim() ?? "";
+  if (!email || !name) problems.push("This client has no registered sender. Set it on the client page (Campaign sender) before sending.");
+  if (!i.replyTo.ok) problems.push(i.replyTo.problem);
+  if (problems.length) return { ok: false, problems };
+  return { ok: true, identity: { senderEmail: email, senderName: name, replyTo: (i.replyTo as { replyTo: string }).replyTo } };
 }
 
 /** Where a preview shows the per-recipient link (each real email gets its own signed link). */
@@ -45,7 +72,7 @@ export function renderIndividualEmail(i: { subject: string; template: string; ct
   const opts = { expectedClientId: i.clientId, expectedCustomerId: i.contactId, kind: "campaign" as const, now: i.now };
   const body = renderPersonalised(i.template, i.ctx, opts);
   if (!body.ok) return { ok: false, reason: body.reason };
-  const subject = renderPersonalised(i.subject, i.ctx, opts);
+  const subject = renderPersonalised(i.subject, i.ctx, { ...opts, partOfMessage: true });
   if (!subject.ok) return { ok: false, reason: `Subject: ${subject.reason}` };
   if (/[\r\n]/.test(subject.text) || subject.text.length > 200) return { ok: false, reason: "The subject must be one line of at most 200 characters." };
   const text = body.text + unsubscribeFooter(i.ctx!.business_name!, i.unsubscribeUrl ?? null);

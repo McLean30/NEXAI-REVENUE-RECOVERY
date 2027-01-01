@@ -12,6 +12,13 @@ grant execute on function public.nrr_inbound_set_provider_ids(text, uuid, text, 
   public.nrr_atlas_assist_context(text, uuid, text), public.nrr_handover_delivery_finish(text, uuid, text, text, text), public.nrr_alert_push_batch(text, int),
   public.nrr_alert_push_results(text, jsonb), public.nrr_alert_queue_daily_summary(text) to anon;
 
+-- Reply routing for every client (20270102120000), when applied:
+do $$ begin
+  if to_regprocedure('public.nrr_service_reply_routing(text, uuid, uuid, uuid)') is not null then
+    grant execute on function public.nrr_service_reply_routing(text, uuid, uuid, uuid) to anon;
+  end if;
+end $$;
+
 -- Personalisation alignment (20261224120000), when applied:
 do $$ begin
   if to_regprocedure('public.nrr_service_personalisation(text, uuid, uuid, text)') is not null then
