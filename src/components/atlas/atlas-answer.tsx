@@ -27,7 +27,8 @@ const uniqueWarnings = (ws: string[]) => {
 export function AtlasAnswer({ r, provider }: { r: AtlasResponse; provider: "mock" | "make" | null }) {
   const knownMoney = r.financials.filter((f) => f.amount_minor !== null);
   const potential = r.financials.filter((f) => POTENTIAL_MONEY_KINDS.has(f.kind));
-  const confirmed = r.financials.filter((f) => !POTENTIAL_MONEY_KINDS.has(f.kind));
+  const confirmed = r.financials.filter((f) => !POTENTIAL_MONEY_KINDS.has(f.kind) && f.kind !== "historical_revenue");
+  const history = r.financials.filter((f) => f.kind === "historical_revenue");
   const warnings = uniqueWarnings(r.warnings);
   return (
     <article className={cn(styles.answer, "space-y-5 p-4 sm:p-6")} aria-label="Atlas answer">
@@ -125,6 +126,19 @@ export function AtlasAnswer({ r, provider }: { r: AtlasResponse; provider: "mock
                   <div key={f.kind} className={styles.money}>
                     <dt className={styles.muted}>{MONEY_KIND_LABELS[f.kind]}</dt>
                     <dd className={styles.strong} title={f.basis}>{formatMinor(f)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+          {history.length > 0 && (
+            <>
+              <p className={cn(styles.muted, "mt-3 text-xs font-medium tracking-wide uppercase")}>History (imported records)</p>
+              <dl className="grid gap-x-6 gap-y-0.5 text-sm sm:grid-cols-2">
+                {history.map((f) => (
+                  <div key={f.kind} className={styles.money}>
+                    <dt className={styles.muted}>{MONEY_KIND_LABELS[f.kind]}</dt>
+                    <dd className={f.amount_minor === null ? styles.muted : styles.strong} title={f.basis}>{formatMinor(f)}</dd>
                   </div>
                 ))}
               </dl>

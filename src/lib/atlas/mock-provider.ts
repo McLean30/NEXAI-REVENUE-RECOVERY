@@ -92,7 +92,7 @@ export const named = {
     link: l.link,
   }),
   quote: (q: QuotationItem): Rec => ({
-    title: `${who_(q)} — quotation ${q.reference}${q.service ? ` (${q.service})` : ""}`.slice(0, 200),
+    title: `${who_(q)} — Quotation ${q.reference}${q.service ? ` (${q.service})` : ""}`.slice(0, 200),
     detail: `${q.reasons.join(". ")}. Next step: ${q.next_action}`.slice(0, 2000),
     priority: q.expires_on && q.reasons.some((r) => r.startsWith("Expires")) ? "high" : "medium", confidence: "high", evidence: [`Stage: ${q.stage.replace(/_/g, " ")}`],
     requires_human_review: true, value: potentialFigure(q.value, "outstanding_quotation_value", "This quotation (not yet won)"), link: q.link,
