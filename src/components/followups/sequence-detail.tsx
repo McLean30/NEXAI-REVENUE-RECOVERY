@@ -152,7 +152,7 @@ export function SequenceDetail({ seq, canEdit, live, now }: { seq: Detail; canEd
             {seq.enrolments.map((e) => (
               <li key={e.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
                 <span className="font-semibold text-navy">{e.customerName}</span><Badge tone={TONE[e.status] ?? "slate"}>{e.status}</Badge>
-                <span className="text-xs text-muted">step {Math.min(e.nextStep, seq.steps.length)} · due {dt(e.nextDueAt)}{e.heldReason ? ` · held: ${e.heldReason}` : ""}{e.stopReason ? ` · ${e.stopReason}` : ""}</span>
+                <span className="text-xs text-muted">step {Math.min(e.nextStep, seq.steps.length)} · due {dt(e.nextDueAt ? nextPermittedTime(new Date(e.nextDueAt), quiet.start, quiet.end).toISOString() : null)}{e.heldReason ? ` · held: ${e.heldReason}` : ""}{e.stopReason ? ` · ${e.stopReason}` : ""}</span>
                 {canEdit && seq.status === "active" && (e.status === "due" || e.status === "pending") && e.nextDueAt && new Date(e.nextDueAt).getTime() <= new Date(now).getTime() && e.nextStep <= seq.steps.length && (live
                   ? <Button className="ml-auto" size="sm" loading={pending} disabled={quietNow} onClick={() => run(() => sendFollowupStepLiveAction({ sequenceId: seq.id, enrolmentId: e.id, stepNo: e.nextStep, claimKey: keyFor(e.id, e.nextStep) }),
                     { success: (r) => (r.status === "accepted" ? `Step ${e.nextStep} sent to ${e.customerName} (accepted by the provider).` : `Not sent (${r.status}): ${r.reason ?? "checked again and held"}`) })}>{quietNow ? "Quiet hours: send later" : `Send step ${e.nextStep} now`}</Button>
