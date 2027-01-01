@@ -109,7 +109,8 @@ begin
     j := public.nrr_followup_claim(e.id, 1, 'e2e-claim-' || i || '-aaaaaa', false);
     perform pg_temp.ck(format('claim customer %s', i), case i
       when 4 then j ->> 'status' = 'not_sent' and j ->> 'action' = 'stop'
-      when 5 then j ->> 'status' = 'not_sent' and j ->> 'action' = 'stop' and j ->> 'reason' ~ 'not_eligible'
+      -- 20270104120000 explains the channel; the previous functions (rollback rehearsal) give the protection code.
+      when 5 then j ->> 'status' = 'not_sent' and j ->> 'action' = 'stop' and j ->> 'reason' ~ '^Not eligible for email \(no recorded email marketing permission\)|not_eligible'
       when 6 then j ->> 'status' = 'not_sent' and j ->> 'action' = 'hold' and j ->> 'reason' ~ 'cooldown|Not currently allowed|protection'
       else j ->> 'status' = 'claimed' end, j::text);
     if i = 1 then att := (j ->> 'attempt_id')::uuid; elsif i = 7 then att2 := (j ->> 'attempt_id')::uuid; end if;
