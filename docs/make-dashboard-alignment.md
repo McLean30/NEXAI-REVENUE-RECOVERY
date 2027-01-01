@@ -395,7 +395,7 @@ Then run the activation grant `scripts/db/live-integration-grant-service-functio
 - **Request field notes:**
   - `body_text` is the exact text a person approved. It may differ from any generated draft, and Make must not compare it to one.
   - `body_core` is the same text without its greeting line and sign-off.
-  - `reply_to` is `NRR_M365_REPLY_TO` or `null` (keep the mailbox).
+  - `reply_to` is the **client's** tagged reply address from `nrr_service_reply_routing` (January 2027); `client_reply_address` and `expected_recipients` are also sent so Make can verify recipients for every client without a per-client mapping. See `docs/final-commissioning-2027-01.md` §6.
   - Handovers use `kind: "client_handover"`, `message_id: null`, and the client's verified address.
 - **Response (outputs, flat or inside `nrr13_response`):**
 
