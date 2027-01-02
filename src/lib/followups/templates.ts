@@ -46,9 +46,9 @@ const TEMPLATES: Record<FollowupBasis, [{ subject: string; body: string }, { sub
 
 /** Short, natural texts: they identify the business, use only recorded facts and end with STOP wording the inbound STOP handling recognises. */
 const SMS_TEMPLATES: Record<FollowupBasis, string> = {
-  completed_service: "Hi {{first_name}}, it's {{business_name}}. Just checking in about your {{previous_service}}: reply to this text if you'd like us to book it. Reply STOP to opt out.",
-  quote: "Hi {{first_name}}, it's {{business_name}} about your quotation for {{history_description}}. Any questions, or happy to go ahead? Just reply. Reply STOP to opt out.",
-  first_name: "Hi {{first_name}}, it's {{business_name}}. Just checking you saw our last message: reply to this text if we can help. Reply STOP to opt out.",
+  completed_service: "Hi {{first_name}}, {{business_name}} here. Shall we book your next {{previous_service}}? Just reply to this text. Reply STOP to opt out.",
+  quote: "Hi {{first_name}}, {{business_name}} here. Any questions about your {{history_description}} quote? Just reply. Reply STOP to opt out.",
+  first_name: "Hi {{first_name}}, {{business_name}} here. Just checking you saw our last message: reply if we can help. Reply STOP to opt out.",
 };
 
 export const STRATEGIES: Record<FollowupStrategy, { label: string; summary: string; origin: "email_campaign" | "sms_campaign"; plan: ["email" | "sms", number][] }> = {

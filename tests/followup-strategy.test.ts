@@ -128,6 +128,11 @@ describe("strategies", () => {
 describe("SMS follow-up text", () => {
   const now = new Date("2027-01-05T12:00:00Z");
   const opt = { expectedClientId: CID, expectedCustomerId: KID, kind: "follow_up" as const, now };
+  it("every default text fits one part even with a long business name and service (30 characters each)", () => {
+    const long = ctx({ business_name: "Glasgow Heating Solutions Ltd.", history: { type: "completed_service", description: "annual gas boiler safety check", date: "2026-01-10", source_id: "job:1" } });
+    const r = renderPersonalised(strategySteps("sms", "completed_service", "", "m")[0].body, long, opt);
+    expect(r.ok && analyseSms(r.text).segments).toBe(1);
+  });
   it("every default text names the business, has working STOP wording and passes the SMS checks", () => {
     for (const basis of ["completed_service", "quote", "first_name"]) {
       const body = strategySteps("sms", basis, "", "m")[0].body;
@@ -140,7 +145,7 @@ describe("SMS follow-up text", () => {
   });
   it("renders a short, natural text from recorded facts only (one part, GSM-7)", () => {
     const r = renderPersonalised(strategySteps("combined", "completed_service", "", "m")[1].body, ctx(), opt);
-    expect(r.ok && r.text).toBe("Hi Ailsa, it's Clyde Boilers. Just checking in about your annual boiler service: reply to this text if you'd like us to book it. Reply STOP to opt out.");
+    expect(r.ok && r.text).toBe("Hi Ailsa, Clyde Boilers here. Shall we book your next annual boiler service? Just reply to this text. Reply STOP to opt out.");
     const a = analyseSms(r.ok ? r.text : "");
     expect([a.encoding, a.segments]).toEqual(["GSM-7", 1]);
   });

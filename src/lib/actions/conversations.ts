@@ -44,6 +44,8 @@ function dbFail(error: { code?: string; message?: string; details?: string } | n
   const msg = error?.message ?? "";
   if (error?.code === "42501") return fail("forbidden", msg && !msg.includes("row-level security") ? msg : "You don't have permission to do that.");
   if ((error?.code === "P0001" || error?.code === "P0002" || error?.code === "22023") && msg) return fail(error?.details === "stale" ? "stale" : error?.details === "duplicate" ? "duplicate" : "invalid", msg);
+  // One approved, active or paused follow-up per original campaign: explain it rather than "already done".
+  if (error?.code === "23505" && msg.includes("nrr_followup_sequences_origin_idx")) return fail("duplicate", "This original campaign already has an approved, active or paused follow-up. Cancel that one first: each original campaign can have only one live follow-up sequence.");
   if (error?.code === "23505") return fail("duplicate", "That has already been done.");
   if (error?.code === "42P01" || error?.code === "PGRST205" || error?.code === "PGRST202" || error?.code === "42883") return fail("not_ready", "Conversations aren't set up in this database yet.");
   return fail("error", fallback);
