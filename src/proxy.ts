@@ -69,6 +69,13 @@ const SMS_MACHINE_PATHS = new Set(["/api/sms/inbound", "/api/sms/delivery", "/ap
 /** Atlas specialist endpoints: Make tool calls carry a single-request bearer token (checked in the route). */
 const ATLAS_TOOL_PATHS = new Set(["/api/atlas/customer-intelligence", "/api/atlas/campaign-intelligence", "/api/atlas/revenue-performance", "/api/atlas/operational-intelligence", "/api/atlas/briefing-context"]);
 const relayKeySet = () => (process.env.NRR_RELAY_API_KEY ?? "").length >= 43;
+/**
+ * Follow-up scheduler (Make NRR 11S): a machine request with no staff session. The route itself checks
+ * Authorization: Bearer NRR_INTERNAL_API_SECRET (constant-time) before anything runs, and the worker then
+ * obeys the app and database sending switches. Only this exact POST route, only once a secret is configured.
+ */
+const INTERNAL_SCHEDULER_PATHS = new Set(["/api/internal/followups/dispatch"]);
+const internalSecretSet = () => (process.env.NRR_INTERNAL_API_SECRET ?? "").length >= 32;
 
 export async function proxy(request: NextRequest) {
   if (IS_DEMO_MODE) return demoProxy(request);
@@ -87,7 +94,11 @@ export async function proxy(request: NextRequest) {
       && (request.headers.get("authorization") ?? "").startsWith("Bearer ")) {
     return NextResponse.next({ request });
   }
-    if (RELAY_PATHS.has(request.nextUrl.pathname) && request.method === "POST" && relayKeySet()) {
+  if (INTERNAL_SCHEDULER_PATHS.has(request.nextUrl.pathname) && request.method === "POST" && internalSecretSet()) {
+    // No session work for the scheduler: internalAuth() in the route is the check.
+    return NextResponse.next({ request });
+  }
+  if (RELAY_PATHS.has(request.nextUrl.pathname) && request.method === "POST" && relayKeySet()) {
     // No session work for machine requests: the route checks the key itself.
     return NextResponse.next({ request });
   }

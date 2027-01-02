@@ -66,3 +66,24 @@ describe("proxy: Make.com relay routes", () => {
     expect((await proxy(new NextRequest("https://app.test/api/inbound/relay/reply"))).status).toBe(401);
   });
 });
+
+describe("proxy: follow-up scheduler (NRR 11S)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const PATH = "/api/internal/followups/dispatch";
+
+  it("stays behind the session check until NRR_INTERNAL_API_SECRET is set with a valid length", async () => {
+    for (const key of ["", "too-short"]) {
+      vi.stubEnv("NRR_INTERNAL_API_SECRET", key);
+      expect((await proxy(post(PATH))).status).toBe(401);
+    }
+  });
+  it("then passes only that POST route to the route (which checks the bearer); other routes and methods stay closed", async () => {
+    vi.stubEnv("NRR_INTERNAL_API_SECRET", "s".repeat(32));
+    expect((await proxy(post(PATH))).status).toBe(200);
+    expect((await proxy(new NextRequest(`https://app.test${PATH}`))).status).toBe(401);
+    for (const p of ["/api/internal/alerts/dispatch", "/api/internal/reply-delivery", "/api/internal/followups/dispatch/x", "/api/internal/followups"])
+      expect((await proxy(post(p))).status).toBe(401);
+    // Dashboard pages still redirect to sign-in.
+    expect((await proxy(new NextRequest("https://app.test/campaign-studio/follow-ups"))).status).toBe(307);
+  });
+});
