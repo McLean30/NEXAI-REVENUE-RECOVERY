@@ -22,6 +22,7 @@ import { parseContext, personalisationJson, renderPersonalised, splitCore, textP
 import { replyRouting } from "@/lib/campaigns/delivery";
 import { buildNrr13Request, sendViaNrr13, type Nrr13Outcome } from "./nrr13";
 import { presendFromRun } from "./nrr09c";
+import { needsFreshCheck, type GatewayState } from "@/lib/sms/gateway-state";
 import { sendSingleSms } from "./nrr07-single";
 import type { ServiceDb } from "./service-db";
 
@@ -51,6 +52,8 @@ export async function dispatchReply(draftId: string, d: DispatchDeps): Promise<D
   const cfg = liveConfig(env);
   if (!cfg.secret) return { status: "not_configured", reason: "NRR_INTEGRATION_DB_SECRET isn't set." };
   const requestId = randomUUID();
+  // A text needs a ready phone: refresh the check if that could help (the database decides in begin).
+  if (cfg.sms.enabled && await sendChannel(d, cfg.secret, "reply", draftId) === "sms") await ensureGatewayReady(d);
   const { data: b, error } = await d.db.rpc("nrr_reply_dispatch_begin", { p_secret: cfg.secret, p_draft_id: draftId, p_request_id: requestId, p_device_ref: cfg.sms.deviceRef });
   if (error) return { status: "blocked", reason: err(error) };
   if (b.status === "blocked") return { status: "blocked", reason: b.reason };
@@ -104,7 +107,7 @@ async function serviceContext(d: DispatchDeps, secret: string, clientId: string,
 }
 
 // ------------------------------------------------------------------ NRR 09C
-export async function runPresendCheck(d: DispatchDeps): Promise<{ ok: boolean; state?: Record<string, unknown>; reason?: string }> {
+export async function runPresendCheck(d: DispatchDeps): Promise<{ ok: boolean; state?: GatewayState; reason?: string }> {
   const env = d.env ?? process.env;
   const cfg = liveConfig(env);
   const make = makeApiConfig(env);
@@ -117,6 +120,39 @@ export async function runPresendCheck(d: DispatchDeps): Promise<{ ok: boolean; s
   const { data, error } = await d.db.rpc("nrr_sms_record_presend", { p_secret: cfg.secret, p_device_ref: cfg.sms.deviceRef, p_request_id: requestId, p_result: p.result });
   if (error) return { ok: false, reason: err(error) };
   return { ok: !!data?.ok, state: data, reason: data?.ok ? undefined : data?.reason };
+}
+
+/**
+ * Before an SMS goes (campaign batch, reply or follow-up): is the phone ready? Reads the database's answer and runs
+ * NRR 09C once only when a fresh check could change it (none, older than 10 minutes, or not a live run). A phone that
+ * is offline or restricted is not checked again: that needs the phone or an owner. At most one NRR 09C per 5 minutes
+ * from this server, so a batch of due texts never costs more than one Make run. The database re-checks at send time.
+ */
+let lastGatewayCheck = 0;
+export async function ensureGatewayReady(d: DispatchDeps): Promise<GatewayState> {
+  const env = d.env ?? process.env;
+  const cfg = liveConfig(env);
+  if (!cfg.secret) return { ok: false, state: "unknown", code: "not_configured", reason: "NRR_INTEGRATION_DB_SECRET isn't set." };
+  if (!cfg.sms.deviceRef) return { ok: false, state: "unknown", code: "not_configured", reason: "No SMS phone is configured (NRR_SMS_DEVICE_ID)." };
+  const read = async (): Promise<GatewayState> => {
+    const { data, error } = await d.db.rpc("nrr_sms_service_gateway_state", { p_secret: cfg.secret, p_device_ref: cfg.sms.deviceRef });
+    return error || !data ? { ok: false, state: "unknown", code: "state_unavailable", reason: `The phone's status couldn't be read (${err(error)}).` } : data as GatewayState;
+  };
+  const state = await read();
+  if (!needsFreshCheck(state) || !cfg.presend.enabled || !makeApiConfig(env)) return state;
+  const now = (d.now?.() ?? new Date()).getTime();
+  if (now - lastGatewayCheck < 5 * 60_000) return state;
+  lastGatewayCheck = now;
+  const r = await runPresendCheck(d);
+  return r.state ?? { ...state, reason: r.reason ?? state.reason };
+}
+/** Test hook: forget the last NRR 09C run time. */
+export function resetGatewayThrottle() { lastGatewayCheck = 0; }
+
+/** The channel of a reply draft or follow-up step, so a phone check runs only before a text. */
+async function sendChannel(d: DispatchDeps, secret: string, kind: "reply" | "followup", id: string): Promise<string | null> {
+  const { data, error } = await d.db.rpc("nrr_service_send_channel", { p_secret: secret, p_kind: kind, p_id: id });
+  return error ? null : typeof data === "string" ? data : null;
 }
 
 // ------------------------------------------------------------------ follow-ups
@@ -158,6 +194,7 @@ export async function dispatchFollowupAttempt(attemptId: string, d: DispatchDeps
   const env = d.env ?? process.env;
   const cfg = liveConfig(env);
   if (!cfg.secret || !cfg.followups) return { status: "not_configured", reason: "Follow-up dispatch isn't enabled on this server." };
+  if (cfg.sms.deviceRef && await sendChannel(d, cfg.secret, "followup", attemptId) === "sms") await ensureGatewayReady(d);
   const { data: b, error } = await d.db.rpc("nrr_followup_dispatch_begin", { p_secret: cfg.secret, p_attempt_id: attemptId, p_device_ref: cfg.sms.deviceRef });
   if (error) return { status: "blocked", reason: err(error) };
   if (b.status !== "ready") return { status: b.status === "blocked" ? "blocked" : "unchanged", reason: b.reason };

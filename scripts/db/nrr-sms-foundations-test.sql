@@ -44,6 +44,10 @@ begin
   insert into public.nrr_sms_devices (device_ref, label, authorised) values ('textbee-test-01', 'Test phone', true) returning id into dev;
   insert into public.nrr_sms_device_checks (device_id, event_key, observed_at, online, battery_percent, connectivity, sending_available, check_kind)
   values (dev, 'pre-send-fixture-1', now(), true, 80, 'wifi', true, 'pre_send');
+  -- Where NRR 09C's fields exist (20261221+): a live answer, phone heartbeat just now, not simulated.
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'nrr_sms_device_checks' and column_name = 'last_seen') then
+    execute format('update public.nrr_sms_device_checks set last_seen = now(), simulation_mode = false, health_status = %L where event_key = %L', 'healthy', 'pre-send-fixture-1');
+  end if;
   insert into public.nrr_sms_settings (client_id, sms_enabled, daily_limit, batch_size, quiet_start_hour, quiet_end_hour) values (c1, true, 100, 20, 0, 0);
 
   -- 1. Operator creates a campaign; it starts as draft and can't self-approve.

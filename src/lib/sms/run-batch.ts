@@ -4,7 +4,8 @@ import "server-only";
  * "Run next batch" action and the scheduled-job executor. Runs as the
  * signed-in user; the database re-checks approval, client scope, audience,
  * eligibility, suppression, duplicates, both daily limits (atomically),
- * quiet hours, controls and the fresh device availability check.
+ * quiet hours, controls and the phone's availability (the same ready /
+ * restricted / offline / unknown answer replies and follow-ups use).
  *
  * With the current switches every batch is a SIMULATION. An uncertain outcome
  * pauses the campaign and is never retried automatically.
@@ -14,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { checkSmsBody } from "./compose";
 import { parseContext, personalisationJson, renderPersonalised, splitCore, type PersonalisationBasis, type VerifiedContext } from "@/lib/personalisation/render";
 import { inQuietHours, readSmsConfig, type SmsConfig } from "./config";
-import { freshAvailability, type DeviceHeartbeat } from "./device-health";
+import type { GatewayState } from "./gateway-state";
 import { buildNrr07Request, NRR07_MAX_BATCH } from "./nrr07";
 import { providerFor } from "./provider";
 import { approvalFingerprint } from "./workflow";
@@ -67,18 +68,13 @@ export interface BatchRunResult {
 
 export type BatchRun = { ok: true; data: BatchRunResult } | { ok: false; code: string; message: string; dbError?: { code?: string; message?: string } };
 
-export async function latestDeviceCheck(supabase: Sb, deviceRef: string): Promise<DeviceHeartbeat | null> {
-  const { data: dev } = await supabase.from("nrr_sms_devices").select("id").eq("device_ref", deviceRef).maybeSingle();
-  if (!dev) return null;
-  const { data: chk } = await supabase.from("nrr_sms_device_checks").select("*").eq("device_id", dev.id).order("observed_at", { ascending: false }).limit(1);
-  const k = chk?.[0];
-  return k ? {
-    device_id: deviceRef, observed_at: k.observed_at, online: k.online, battery_percent: k.battery_percent, charging: k.charging, connectivity: k.connectivity,
-    signal_bars: k.signal_bars, sending_available: k.sending_available, pending_messages: k.pending_messages, failed_last_hour: k.failed_last_hour, check_kind: k.check_kind,
-  } : null;
+/** The phone's state before a live batch: NRR 09C is run once if a fresh check could help (see ensureGatewayReady). */
+async function defaultGateway(): Promise<GatewayState> {
+  const [{ ensureGatewayReady }, { serviceDb }] = await Promise.all([import("@/lib/live/dispatch"), import("@/lib/live/service-db")]);
+  return ensureGatewayReady({ db: serviceDb() });
 }
 
-export async function runBatch(supabase: Sb, id: string, opts: { scheduleId?: string; config?: SmsConfig; now?: Date } = {}): Promise<BatchRun> {
+export async function runBatch(supabase: Sb, id: string, opts: { scheduleId?: string; config?: SmsConfig; now?: Date; gateway?: () => Promise<GatewayState> } = {}): Promise<BatchRun> {
   const config = opts.config ?? readSmsConfig();
   const live = config.sendEnabled;
   const loaded = await loadForApproval(supabase, id);
@@ -93,9 +89,9 @@ export async function runBatch(supabase: Sb, id: string, opts: { scheduleId?: st
   if (live) {
     if (inQuietHours(now, config.quietStartHour, config.quietEndHour)) return { ok: false, code: "invalid", message: `No texts are sent between ${config.quietStartHour}:00 and ${config.quietEndHour}:00 (UK time).` };
     if (!config.deviceId) return { ok: false, code: "invalid", message: "No SMS device is configured." };
-    // A separate, fresh pre-send availability check is required; stale or unknown health never authorises sending.
-    const fresh = freshAvailability(await latestDeviceCheck(supabase, config.deviceId), now);
-    if (!fresh.ok) return { ok: false, code: "invalid", message: fresh.reason! };
+    // Only "connected and ready" authorises a batch; stale, unknown, restricted or offline never does. The database re-checks.
+    const g = await (opts.gateway ?? defaultGateway)();
+    if (!g.ok) return { ok: false, code: "invalid", message: g.reason ?? "The SMS phone isn't confirmed ready. Run \"Recheck phone\"." };
   }
   const requestId = randomUUID();
   const { data: prep, error: prepErr } = await supabase.rpc("nrr_sms_prepare_batch", {

@@ -103,7 +103,7 @@ begin
   perform public.nrr_sms_record_presend(sec, 'li-phone-01', gen_random_uuid(), jsonb_build_object('device_id', 'li-phone-01', 'check_kind', 'pre_send', 'checked_at', now(),
     'last_seen', now() - interval '25 minutes', 'online', true, 'sending_available', true, 'health_status', 'healthy', 'simulation_mode', false));
   j := nrr_private.presend_state(dev);
-  perform pg_temp.ck('stale heartbeat blocked with a 30-minute explanation', j ->> 'code' = 'stale_heartbeat' and j ->> 'reason' ~ '30 minutes' and j ->> 'reason' ~ 'Recheck', j::text);
+  perform pg_temp.ck('stale heartbeat (no interval reported) blocked with the 10-minute rule', j ->> 'code' = 'stale_heartbeat' and coalesce(j ->> 'state', 'unknown') = 'unknown' and j ->> 'reason' ~ '10 minutes' and j ->> 'reason' ~ 'Recheck', j::text);
   update public.nrr_sms_device_checks set observed_at = now() - interval '11 minutes' where device_id = dev and check_kind = 'pre_send';
   perform pg_temp.ck('check older than 10 minutes is stale', nrr_private.presend_state(dev) ->> 'code' = 'stale_check');
   perform public.nrr_sms_record_presend(sec, 'li-phone-01', gen_random_uuid(), jsonb_build_object('device_id', 'li-phone-01', 'check_kind', 'pre_send', 'checked_at', now(),

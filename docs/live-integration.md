@@ -136,15 +136,9 @@ NRR 07 must return the existing response with one entry in `messages[]`, echoing
 ### 4.3 NRR 09C — pre-send device check (9339212, exists)
 
 - **Input:** `{ request_id, device_id, check_kind: "pre_send" }`.
-- **Outputs used:** `health_json`, `check_kind`, `health_status`, `device_id`, `checked_at`, `last_seen`, `online`, `sending_available`, `simulation_mode`. Top-level fields win; `health_json` fills gaps.
-- **Rule** (database, `nrr_private.presend_state`). All of the following must hold, and anything else blocks live SMS:
-  - the check is fresh, within 10 minutes;
-  - same device and `pre_send`;
-  - `online` and `sending_available` are true;
-  - `health_status` is `healthy`, `ok` or `online`;
-  - `simulation_mode` is false;
-  - `last_seen` is within 10 minutes of the check.
-- **The heartbeat gap:** the phone's own heartbeat is 30 minutes, so `last_seen` is often older than 10 minutes. NRR then blocks with an explanation. The fix is to open the Textbee app on the phone and press **Recheck phone**, in the composer or the control centre. The safeguard is **not** weakened.
+- **Outputs used:** `health_json`, `check_kind`, `health_status`, `device_id`, `checked_at`, `last_seen`, `online`, `sending_available`, `simulation_mode`, plus Textbee's device fields (flat, or the raw `GET /gateway/devices/:id` body in `health_json`): `heartbeat_interval_minutes`, `heartbeat_enabled`, `gateway_enabled`, `sms_permission`, `delivery_mode`, `account_connected`, `provider_offline`, `power_save`, `battery_percent`, `charging`, `connectivity`. Top-level fields win; `health_json` fills gaps.
+- **The rule (since 20270105120000):** one classifier, `nrr_private.sms_gateway_state`, used by campaigns, replies and follow-ups. It answers **ready**, **restricted**, **offline** or **unknown**; only ready sends. The check must be from the last 10 minutes, for this device, `pre_send`, and `simulation_mode: false`. The phone must have been seen within its reported heartbeat interval + 15 minutes (Textbee's own grace; 30 → 45 minutes). With no interval reported, the old strict 10 minutes applies. Independent evidence counts too: a text the phone forwarded, or a delivery report for one it sent.
+- **Before every SMS** the server reads this state, and runs NRR 09C once only if the check is missing, stale or not live (at most one run per 5 minutes). Full details: `docs/sms-gateway-availability-2027-01.md`.
 
 ### 4.4 NRR 10 — Atlas (9299508)
 
@@ -208,7 +202,7 @@ NRR 07 must return the existing response with one entry in `messages[]`, echoing
 
 ## 6. Differences from the earlier Make contracts
 
-- **NRR 09B pre-send:** `docs/make-integration-contracts.md` §4 described running 09B on demand. Live sends now use the **separate NRR 09C** (9339212), and 09B remains the 12-hour monitor. `src/lib/sms/availability.ts` (09B on demand) is still in place, but its checks don't meet the new 09C rule, which also needs `simulation_mode`, `health_status` and `last_seen`.
+- **NRR 09B pre-send:** `docs/make-integration-contracts.md` §4 described running 09B on demand. Live sends now use the **separate NRR 09C** (9339212), and 09B remains the 12-hour monitor. `src/lib/sms/availability.ts` (09B on demand) is no longer called: SMS Health's **Check availability now** runs NRR 09C, the same check every SMS path uses.
 - **NRR 07:** adds the `kind`, `conversation_id` and `reference_id` fields, and single-recipient use.
 - **NRR 10:** adds `conversation_assist` and the conversation-context tool.
 - **Microsoft 365 replies:** were described as a future scenario; the backend for NRR 13 now exists, with the contract above.

@@ -8,6 +8,7 @@ import "server-only";
  * recorded successful check (or a successful live operation) counts.
  */
 import { requireStaff } from "@/lib/auth/staff";
+import { gatewaySummary } from "@/lib/sms/gateway-state";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { liveConfig } from "@/lib/live/config";
 import { getVapidConfig } from "@/lib/push/config";
@@ -105,7 +106,7 @@ export async function getIntegrationCentre(): Promise<IntegrationCentre | "forbi
       detail: limits.data?.daily_limit ? `Plan limits set: ${limits.data.daily_limit}/day, ${limits.data.period_limit}/period.` : "Plan limits unknown: live SMS is blocked until they are entered.",
       outstanding: smsMissing, pauseKey: "sms_replies", test: null, scenario: "webhook (NRR_MAKE_SMS_SEND_WEBHOOK_URL)" }),
     card({ key: "device", title: "SMS device health (NRR 09C)", status: !cfg.presend.enabled ? "off" : presend.data?.ok ? "ready" : "simulation",
-      mode: cfg.presend.enabled ? "On-demand pre-send checks" : "Pre-send checks disabled", detail: presend.data ? (presend.data.ok ? "Cleared for live sending (10 minutes)." : String(presend.data.reason ?? "")) : "No device configured.",
+      mode: cfg.presend.enabled ? "On-demand pre-send checks" : "Pre-send checks disabled", detail: presend.data ? gatewaySummary(presend.data) : "No device configured.",
       outstanding: [...makeMissing, ...need(["NRR_SMS_DEVICE_ID"]), ...(cfg.presend.enabled ? [] : ["NRR_PRESEND_CHECK_ENABLED=true"])], pauseKey: "sms_campaigns", test: "make_nrr09c",
       scenario: String(cfg.presend.scenarioId), checkKeys: ["make_nrr09c"] }),
     card({ key: "atlas", title: "Atlas (NRR 10)", status: cfg.atlasAssist ? "ready" : process.env.NRR_ATLAS_MAKE_ENABLED === "true" ? "simulation" : "off",

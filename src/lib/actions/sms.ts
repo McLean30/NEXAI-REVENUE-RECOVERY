@@ -8,7 +8,6 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/data/supabase-clients";
 import { normalisePhone } from "@/lib/contacts/normalise";
 import { checkSmsBody } from "@/lib/sms/compose";
-import { requestAvailabilityCheck } from "@/lib/sms/availability";
 import { runDueSchedule, type ScheduleRun } from "@/lib/sms/scheduler";
 import { loadForApproval, runBatch, type BatchRunResult } from "@/lib/sms/run-batch";
 
@@ -278,19 +277,25 @@ export async function saveClientSmsSettingsAction(input: unknown): Promise<Resul
   return { ok: true, data: undefined };
 }
 
-/** Ask the SMS phone for a fresh availability check (runs NRR 09B once; disabled by default). */
-export async function requestAvailabilityCheckAction(deviceId: unknown): Promise<Result<{ requestId: string }>> {
+/**
+ * Check the SMS phone now: runs NRR 09C once, the same check SMS campaigns, replies and follow-ups use, and records
+ * the answer. (NRR 09B stays the 12-hourly health check; it never authorises a send.) Sends nothing.
+ */
+export async function requestAvailabilityCheckAction(deviceId: unknown): Promise<Result<{ ready: boolean; summary: string }>> {
   const auth = await authorise();
   if (!auth.ok) return auth;
   if (!auth.isAdmin) return fail("forbidden", "Only an owner or admin can run an availability check.");
   if (typeof deviceId !== "string" || !isUuid(deviceId)) return fail("invalid", "Invalid device.");
   const { data: dev } = await (await db()).from("nrr_sms_devices").select("device_ref").eq("id", deviceId).maybeSingle();
   if (!dev) return fail("not_found", "Device not found.");
-  const r = await requestAvailabilityCheck(dev.device_ref);
-  if (!r.requested) return fail(r.reason, r.reason === "disabled" ? "On-demand availability checks aren't switched on yet." : "Invalid device id.");
-  if (r.run.kind === "started") return { ok: true, data: { requestId: r.requestId } };
-  if (r.run.kind === "uncertain") return fail("uncertain", "The check may have started. Wait a minute and refresh before asking again.");
-  return fail(r.run.reason, `The check didn't start: ${r.run.message}`);
+  const [{ liveConfig }, { runPresendCheck }, { serviceDb }, { gatewaySummary }] = await Promise.all([
+    import("@/lib/live/config"), import("@/lib/live/dispatch"), import("@/lib/live/service-db"), import("@/lib/sms/gateway-state")]);
+  if (liveConfig().sms.deviceRef !== dev.device_ref) return fail("invalid", "This isn't the phone this server sends from (NRR_SMS_DEVICE_ID).");
+  const r = await runPresendCheck({ db: serviceDb() });
+  revalidatePath("/sms-health");
+  revalidatePath("/settings/integrations");
+  if (!r.state) return fail("unavailable", r.reason ?? "The check couldn't be run.");
+  return { ok: true, data: { ready: r.ok, summary: gatewaySummary(r.state) } };
 }
 
 /* ------------------------------------------------------------- schedules */

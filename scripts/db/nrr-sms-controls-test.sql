@@ -60,6 +60,10 @@ begin
   update public.nrr_sms_campaigns set state = 'approval' where id = sc1;
   insert into public.nrr_sms_device_checks (device_id, event_key, observed_at, online, battery_percent, connectivity, sending_available, check_kind)
   values (dev, 'ct-fresh-1', now(), true, 70, 'wifi', true, 'pre_send');
+  -- Where NRR 09C's fields exist (20261221+): a live answer, phone heartbeat just now, not simulated.
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'nrr_sms_device_checks' and column_name = 'last_seen') then
+    execute format('update public.nrr_sms_device_checks set last_seen = now(), simulation_mode = false, health_status = %L where event_key = %L', 'healthy', 'ct-fresh-1');
+  end if;
 
   -- 2. Controls: operator can't change; pause blocks live only; shutdown blocks everything.
   perform set_config('request.jwt.claim.sub', u_op::text, true);

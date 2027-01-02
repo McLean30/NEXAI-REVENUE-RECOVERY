@@ -381,7 +381,7 @@ export async function getAlertSettings(): Promise<{ prefs: AlertPreferences; rec
 
 // ---------------------------------------------------------------- live state (no secrets, ever)
 export interface ChannelLive { available: boolean; reasons: string[] }
-export interface LiveState { email: ChannelLive; sms: ChannelLive; presend: { ok: boolean; code?: string; reason?: string; checked_at?: string; last_seen?: string } | null; atlasMake: boolean; handover: boolean; usage: Record<string, unknown> | null }
+export interface LiveState { email: ChannelLive; sms: ChannelLive; presend: import("@/lib/sms/gateway-state").GatewayState | null; atlasMake: boolean; handover: boolean; usage: Record<string, unknown> | null }
 
 export async function getLiveState(): Promise<LiveState> {
   const { liveConfig, emailReadiness, smsReadiness } = await import("@/lib/live/config");

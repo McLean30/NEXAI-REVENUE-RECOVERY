@@ -33,3 +33,10 @@ do $$ begin
       public.nrr_reply_recheck_result(text, uuid, uuid, text, text, text, text), public.nrr_unsubscribe(text, text, uuid, boolean, text) to anon;
   end if;
 end $$;
+
+-- SMS gateway availability (20270105120000), when applied: the phone's state and a send's channel (read-only).
+do $$ begin
+  if to_regprocedure('public.nrr_sms_service_gateway_state(text, text)') is not null then
+    grant execute on function public.nrr_sms_service_gateway_state(text, text), public.nrr_service_send_channel(text, text, uuid) to anon;
+  end if;
+end $$;

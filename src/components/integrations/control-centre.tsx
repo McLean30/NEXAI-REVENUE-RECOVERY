@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AlertOctagon, CheckCircle2, CircleDashed, PauseCircle, PlayCircle, PlugZap, XCircle } from "lucide-react";
 import { Badge, type Tone } from "@/components/ui/badge";
+import { gatewaySummary, type GatewayState } from "@/lib/sms/gateway-state";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useAction } from "@/components/revenue-intelligence/use-action";
@@ -136,7 +137,7 @@ export function ControlCentre({ data }: { data: IntegrationCentre }) {
       <section aria-labelledby="dev-h" className="rounded-2xl border border-line bg-surface p-4 shadow-card">
         <h2 id="dev-h" className="text-[15px] font-semibold text-navy">SMS phone pre-send check</h2>
         <p className="text-sm text-muted">Live texts need a fresh NRR 09C check (within 10 minutes) showing the phone online, able to send, healthy and not in simulation. The 12-hour NRR 09B heartbeat never authorises a send. The phone&apos;s own heartbeat runs every 30 minutes, so if it last reported more than 10 minutes ago, open the Textbee app on the phone and recheck.</p>
-        <p className="mt-1 text-sm" role="status">{data.deviceRef ? (data.presend ? (data.presend.ok ? `Cleared (checked ${dt(data.presend.checked_at)}).` : data.presend.reason) : "Not checked.") : "No SMS phone is configured (NRR_SMS_DEVICE_ID)."}</p>
+        <p className="mt-1 text-sm" role="status">{data.deviceRef ? (data.presend ? `${gatewaySummary(data.presend as GatewayState)}${data.presend.checked_at ? ` (checked ${dt(data.presend.checked_at)})` : ""}` : "Not checked.") : "No SMS phone is configured (NRR_SMS_DEVICE_ID)."}</p>
         <Button className="mt-2" variant="secondary" loading={pending} onClick={() => run(() => recheckPhoneAction(), { success: (r) => (r.ok ? "Phone cleared for 10 minutes" : r.reason ?? "Not available") })}>Recheck phone</Button>
       </section>
 

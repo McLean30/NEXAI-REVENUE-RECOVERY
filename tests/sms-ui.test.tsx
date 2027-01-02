@@ -89,7 +89,7 @@ describe("SMS Health", () => {
     const now = new Date();
     const stale = { device_id: "tb-1", observed_at: new Date(now.getTime() - 20 * 3_600_000).toISOString(), online: true, battery_percent: 90, sending_available: true };
     const bad = { device_id: "tb-2", observed_at: now.toISOString(), online: true, battery_percent: 4, charging: false, connectivity: "none" as const, sending_available: false };
-    const view = (id: string, hb: typeof stale | typeof bad) => ({ id, label: `Phone ${id}`, deviceRef: hb.device_id, authorised: true, paused: false, pausedReason: null, dailyLimit: 200, usedToday: 0, lastAvailability: null, latest: hb, assessment: assessDevice(hb, now), history: [] });
+    const view = (id: string, hb: typeof stale | typeof bad) => ({ id, label: `Phone ${id}`, deviceRef: hb.device_id, authorised: true, paused: false, pausedReason: null, dailyLimit: 200, usedToday: 0, gateway: null, lastAvailability: null, latest: hb, assessment: assessDevice(hb, now), history: [] });
     render(<ToastProvider><SmsHealth devices={[view("a", stale), view("b", bad)]} switches={switches} isAdmin /></ToastProvider>);
     expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
     expect(screen.getByText(/more than 13 hours old/)).toBeInTheDocument();

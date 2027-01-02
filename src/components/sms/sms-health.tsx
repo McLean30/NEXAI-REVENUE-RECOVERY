@@ -12,6 +12,7 @@ import { useToast } from "@/components/ui/toast";
 import { registerSmsDeviceAction, requestAvailabilityCheckAction, updateSmsDeviceAction } from "@/lib/actions/sms";
 import type { DeviceHealthView, SmsSwitches } from "@/lib/data/sms";
 import { formatDateTime } from "@/lib/format";
+import { GATEWAY_LABEL, gatewayState, gatewaySummary, type GatewayStateName } from "@/lib/sms/gateway-state";
 
 const LEVEL: Record<string, { tone: Tone; label: string }> = {
   ok: { tone: "teal", label: "Healthy" },
@@ -20,6 +21,8 @@ const LEVEL: Record<string, { tone: Tone; label: string }> = {
   unknown: { tone: "slate", label: "Unknown" },
 };
 const STATE: Record<string, string> = { online: "Online", offline: "Offline", unknown: "Unknown" };
+
+const GATEWAY_TONE: Record<GatewayStateName, Tone> = { ready: "teal", restricted: "amber", offline: "rose", unknown: "slate" };
 
 export function SmsHealth({ devices, switches, isAdmin }: { devices: DeviceHealthView[]; switches: SmsSwitches; isAdmin: boolean }) {
   const id = useId();
@@ -35,6 +38,16 @@ export function SmsHealth({ devices, switches, isAdmin }: { devices: DeviceHealt
     setBusy(false);
     if (!r.ok) { toast({ tone: "error", title: "Not done", description: r.message }); return; }
     toast({ tone: "success", title: success });
+    router.refresh();
+  }
+
+  /** Runs NRR 09C once (nothing is sent) and says what it found. */
+  async function checkNow(deviceId: string) {
+    setBusy(true);
+    const r = await requestAvailabilityCheckAction(deviceId);
+    setBusy(false);
+    if (!r.ok) { toast({ tone: "error", title: "Check not completed", description: r.message }); return; }
+    toast({ tone: r.data.ready ? "success" : "error", title: r.data.ready ? "Phone ready" : "Phone not ready", description: r.data.summary });
     router.refresh();
   }
 
@@ -75,10 +88,16 @@ export function SmsHealth({ devices, switches, isAdmin }: { devices: DeviceHealt
                 <Item label="Paused" value={d.paused ? d.pausedReason ?? "Yes" : "No"} />
                 <Item label="Sent today / limit" value={`${d.usedToday} / ${d.dailyLimit}`} />
               </dl>
-              <p className="text-xs text-muted">
-                Last availability check: {d.lastAvailability ? `${formatDateTime(d.lastAvailability.observedAt)} — ${d.lastAvailability.available ? "available" : "not available"}` : "none"}.
-                {" "}Live sending needs one from the last 10 minutes; the 12-hourly health check doesn&apos;t count.
-              </p>
+              <div className="rounded-xl border border-line p-3 text-sm" role="status">
+                <p className="flex flex-wrap items-center gap-2"><span className="font-semibold">Ready to send?</span>
+                  <Badge tone={GATEWAY_TONE[gatewayState(d.gateway)]}>{GATEWAY_LABEL[gatewayState(d.gateway)]}</Badge></p>
+                <p className="mt-1 text-muted">{gatewayState(d.gateway) === "ready" ? gatewaySummary(d.gateway) : d.gateway?.reason ?? "Not checked."}</p>
+                <p className="mt-1 text-xs text-muted">
+                  Last pre-send check: {d.gateway?.checked_at ? formatDateTime(d.gateway.checked_at) : "none"}
+                  {d.gateway?.evidence_at ? ` · phone last seen ${formatDateTime(d.gateway.evidence_at)}` : ""}.
+                  {" "}Texts go only when the phone is connected and ready: seen within its heartbeat interval plus 15 minutes, in a check from the last 10 minutes. The 12-hourly health check doesn&apos;t count.
+                </p>
+              </div>
               {a.critical.map((w) => <p key={w} className="flex gap-2 text-[#912018]"><AlertOctagon className="mt-0.5 size-4 shrink-0" aria-hidden />{w}</p>)}
               {a.warnings.map((w) => <p key={w} className="flex gap-2 text-amber-800"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />{w}</p>)}
               {a.recommendPause && !d.paused && <p className="rounded-xl bg-[#fdeeee] p-3 text-[#912018]">Recommendation: pause SMS sending until this is resolved.</p>}
@@ -87,7 +106,7 @@ export function SmsHealth({ devices, switches, isAdmin }: { devices: DeviceHealt
                   <Button size="sm" variant="secondary" loading={busy} onClick={() => run(updateSmsDeviceAction(d.id, { authorised: !d.authorised }), d.authorised ? "Device de-authorised" : "Device authorised")}>
                     {d.authorised ? "De-authorise" : "Authorise for sending"}
                   </Button>
-                  <Button size="sm" variant="secondary" loading={busy} onClick={() => run(requestAvailabilityCheckAction(d.id), "Availability check requested — refresh in a minute")}>Check availability now</Button>
+                  <Button size="sm" variant="secondary" loading={busy} onClick={() => checkNow(d.id)}>Check availability now</Button>
                   <DeviceLimit id={d.id} limit={d.dailyLimit} onSave={(n) => run(updateSmsDeviceAction(d.id, { dailyLimit: n }), "Daily limit saved")} busy={busy} />
                   <Button size="sm" variant={d.paused ? "secondary" : "danger"} loading={busy} onClick={() => run(updateSmsDeviceAction(d.id, { paused: !d.paused }), d.paused ? "Device unpaused" : "Device paused")}>
                     {d.paused ? "Unpause device" : "Pause device"}

@@ -4,6 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isUuid } from "./supabase-clients";
 import { readSmsConfig } from "@/lib/sms/config";
 import { assessDevice, type DeviceHeartbeat, type HealthAssessment } from "@/lib/sms/device-health";
+import type { GatewayState } from "@/lib/sms/gateway-state";
 import { summariseDelivery, type DeliveryCounts, type SmsDeliveryStatus } from "@/lib/sms/delivery";
 import type { SmsState } from "@/lib/sms/workflow";
 
@@ -166,6 +167,8 @@ export interface DeviceHealthView {
   latest: DeviceHeartbeat | null;
   /** Latest pre-send availability check (sending needs one from the last 10 minutes). */
   lastAvailability: { observedAt: string; available: boolean } | null;
+  /** The shared answer for campaigns, replies and follow-ups: ready, restricted, offline or unknown. */
+  gateway: GatewayState | null;
   assessment: HealthAssessment;
   history: { observedAt: string; level: HealthAssessment["level"]; state: HealthAssessment["state"]; summary: string }[];
 }
@@ -191,10 +194,12 @@ export async function getSmsHealth(): Promise<DeviceHealthView[] | "not_ready"> 
       .eq("nrr_sms_batches.device_id", d.id).eq("nrr_sms_batches.simulation", false).gte("nrr_sms_batches.prepared_at", dayStart.toISOString())
       .in("nrr_sms_batches.status", ["prepared", "submitted", "accepted", "partially_accepted", "uncertain"]).limit(5000);
     const pre = hb.find((h: DeviceHeartbeat) => h.check_kind === "pre_send");
+    const { data: gateway } = await supabase.rpc("nrr_sms_presend_state", { p_device_ref: d.device_ref });
     out.push({
       id: d.id, label: d.label, deviceRef: d.device_ref, authorised: d.authorised, paused: d.paused, pausedReason: d.paused_reason,
       dailyLimit: d.daily_limit ?? 200, usedToday: (used ?? []).length,
       lastAvailability: pre ? { observedAt: pre.observed_at, available: pre.online === true && pre.sending_available === true } : null,
+      gateway: (gateway as GatewayState | null) ?? null,
       latest: hb[0] ?? null,
       assessment: assessDevice(hb[0] ?? null, now),
       history: hb.map((h: DeviceHeartbeat) => {

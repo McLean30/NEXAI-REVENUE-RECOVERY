@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Send, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { gatewaySummary, needsFreshCheck } from "@/lib/sms/gateway-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { approveReplyAction, discardDraftAction, personalisedDraftAction, recheckPhoneAction, saveDraftAction, sendReplyLiveAction, simulateReplyAction, type DraftState } from "@/lib/actions/conversations";
@@ -139,7 +140,7 @@ export function Composer({ thread, canEdit, inject, live }: { thread: Thread; ca
     setBusy(false);
     if (!r.ok) { toast({ tone: "error", title: r.message }); return; }
     setPhone((r.data.state as typeof phone) ?? { ok: r.data.ok, reason: r.data.reason });
-    toast({ tone: r.data.ok ? "success" : "error", title: r.data.ok ? "Phone is cleared for live sending (for 10 minutes)." : r.data.reason ?? "The phone isn't available." });
+    toast({ tone: r.data.ok ? "success" : "error", title: r.data.ok ? "Phone connected and ready (this check is good for 10 minutes)." : gatewaySummary(r.data.state ?? { ok: false, reason: r.data.reason }) });
   }
   async function discard() {
     if (!draft) { setBody(""); return; }
@@ -198,13 +199,14 @@ export function Composer({ thread, canEdit, inject, live }: { thread: Thread; ca
         <Button variant="secondary" onClick={() => void save()} disabled={busy}>Save draft</Button>
         <Button variant="secondary" icon={<Sparkles className="size-4" />} disabled={busy || !body.trim()} onClick={personalise} data-testid="personalise">Personalise</Button>
         <Button variant="secondary" icon={<CheckCircle2 className="size-4" />} loading={busy && !approved} disabled={busy || !body.trim() || approved} onClick={approve}>Approve this version</Button>
-        {live?.[channel].available && <Button icon={<Send className="size-4" />} loading={busy && approved} disabled={busy || !approved || !perm.ok || (channel === "sms" && !phone?.ok)} onClick={sendLive}>Send reply</Button>}
+        {live?.[channel].available && <Button icon={<Send className="size-4" />} loading={busy && approved} disabled={busy || !approved || !perm.ok || (channel === "sms" && !phone?.ok && !needsFreshCheck(phone))} onClick={sendLive}>Send reply</Button>}
         <Button variant={live?.[channel].available ? "secondary" : "primary"} icon={<Send className="size-4" />} loading={busy && approved} disabled={busy || !approved || !perm.ok} onClick={simulate}>Simulate reply</Button>
         <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={discard} disabled={busy}>Discard</Button>
       </div>
       {channel === "sms" && (phone || live?.sms.available) && (
         <div className={`rounded-xl p-3 text-sm ${phone?.ok ? "bg-teal-50 text-teal-900" : "bg-amber-50 text-amber-900"}`} role="status">
-          <p>{phone?.ok ? "SMS phone cleared for live sending." : phone?.reason ?? "No pre-send check yet."}</p>
+          <p>{phone ? gatewaySummary(phone) : "No pre-send check yet."}</p>
+          {!phone?.ok && needsFreshCheck(phone) && <p className="mt-1 text-xs">Sending checks the phone (NRR 09C) first, and sends only if it&apos;s connected and ready.</p>}
           <Button className="mt-2" size="sm" variant="secondary" loading={busy} onClick={recheck}>Recheck phone (NRR 09C)</Button>
         </div>
       )}

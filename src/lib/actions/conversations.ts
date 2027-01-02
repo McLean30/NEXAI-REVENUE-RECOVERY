@@ -479,7 +479,7 @@ export async function sendReplyLiveAction(input: unknown): Promise<Result<{ stat
 }
 
 /** Run NRR 09C for the configured phone and record the result (a check, not a send). */
-export async function recheckPhoneAction(): Promise<Result<{ ok: boolean; reason?: string; state?: Record<string, unknown> }>> {
+export async function recheckPhoneAction(): Promise<Result<{ ok: boolean; reason?: string; state?: import("@/lib/sms/gateway-state").GatewayState }>> {
   const a = await authorise("edit"); if (!a.ok) return a;
   const { runPresendCheck } = await import("@/lib/live/dispatch");
   const { serviceDb } = await import("@/lib/live/service-db");
