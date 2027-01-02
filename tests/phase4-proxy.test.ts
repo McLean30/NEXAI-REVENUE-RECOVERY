@@ -68,22 +68,52 @@ describe("proxy: Make.com relay routes", () => {
 });
 
 describe("proxy: follow-up scheduler (NRR 11S)", () => {
+  const PATH = "/api/internal/followups/dispatch";
+  const withAuth = (path: string, auth: string, method = "POST") =>
+    new NextRequest(`https://app.test${path}`, { method, headers: { authorization: auth }, ...(method === "POST" ? { body: "{}" } : {}) });
+
+  it("without a Bearer credential it still needs a staff session", async () => {
+    expect((await proxy(post(PATH))).status).toBe(401);
+    expect((await proxy(withAuth(PATH, "Basic abc"))).status).toBe(401);
+  });
+  it("passes only that POST route with a Bearer credential to the route (which checks the secret itself)", async () => {
+    expect((await proxy(withAuth(PATH, "Bearer anything"))).status).toBe(200);
+    expect((await proxy(withAuth(PATH, "Bearer anything", "GET"))).status).toBe(401);
+    for (const p of ["/api/internal/alerts/dispatch", "/api/internal/reply-delivery", "/api/internal/replies/recheck", "/api/internal/followups/dispatch/x", "/api/internal/followups"])
+      expect((await proxy(withAuth(p, "Bearer anything"))).status).toBe(401);
+    // Dashboard pages and other API routes are unaffected, Bearer or not.
+    expect((await proxy(new NextRequest("https://app.test/campaign-studio/follow-ups", { headers: { authorization: "Bearer anything" } }))).status).toBe(307);
+    expect((await proxy(withAuth("/api/nrr04/analyse-reply", "Bearer anything"))).status).toBe(401);
+  });
+});
+
+describe("follow-up dispatch route behind the proxy", () => {
   afterEach(() => vi.unstubAllEnvs());
   const PATH = "/api/internal/followups/dispatch";
-
-  it("stays behind the session check until NRR_INTERNAL_API_SECRET is set with a valid length", async () => {
-    for (const key of ["", "too-short"]) {
-      vi.stubEnv("NRR_INTERNAL_API_SECRET", key);
-      expect((await proxy(post(PATH))).status).toBe(401);
-    }
+  const SECRET = "internal-fictional-secret-0123456789abcdef";
+  const call = async (auth?: string) => {
+    const { POST } = await import("@/app/api/internal/followups/dispatch/route");
+    const req = new NextRequest(`https://app.test${PATH}`, { method: "POST", headers: auth ? { authorization: auth } : {}, body: "{}" });
+    const p = await proxy(req);
+    return p.status === 200 && !p.headers.get("location") ? POST(req) : p;
+  };
+  it("missing, wrong and right credentials; with sending off nothing is claimed or sent", async () => {
+    vi.stubEnv("NRR_INTERNAL_API_SECRET", SECRET);
+    vi.stubEnv("NRR_FOLLOWUP_DISPATCH_ENABLED", "");
+    const missing = await call();
+    expect(missing.status).toBe(401);
+    const wrong = await call("Bearer internal-fictional-wrong-0123456789abcdef0");
+    expect(wrong.status).toBe(401);
+    expect(await wrong.json()).toEqual({ ok: false, status: "unauthenticated" });
+    const right = await call(`Bearer ${SECRET}`);
+    expect(right.status).toBe(200);
+    const body = await right.json();
+    expect(body.ok).toBe(true);
+    expect(body.report).toMatchObject({ acquired: false, claimed: 0, dispatched: 0 });
+    expect(JSON.stringify(body)).not.toContain(SECRET);
   });
-  it("then passes only that POST route to the route (which checks the bearer); other routes and methods stay closed", async () => {
-    vi.stubEnv("NRR_INTERNAL_API_SECRET", "s".repeat(32));
-    expect((await proxy(post(PATH))).status).toBe(200);
-    expect((await proxy(new NextRequest(`https://app.test${PATH}`))).status).toBe(401);
-    for (const p of ["/api/internal/alerts/dispatch", "/api/internal/reply-delivery", "/api/internal/followups/dispatch/x", "/api/internal/followups"])
-      expect((await proxy(post(p))).status).toBe(401);
-    // Dashboard pages still redirect to sign-in.
-    expect((await proxy(new NextRequest("https://app.test/campaign-studio/follow-ups"))).status).toBe(307);
+  it("no secret configured: the route doesn't exist (404)", async () => {
+    vi.stubEnv("NRR_INTERNAL_API_SECRET", "");
+    expect((await call("Bearer whatever")).status).toBe(404);
   });
 });

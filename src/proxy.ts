@@ -72,10 +72,10 @@ const relayKeySet = () => (process.env.NRR_RELAY_API_KEY ?? "").length >= 43;
 /**
  * Follow-up scheduler (Make NRR 11S): a machine request with no staff session. The route itself checks
  * Authorization: Bearer NRR_INTERNAL_API_SECRET (constant-time) before anything runs, and the worker then
- * obeys the app and database sending switches. Only this exact POST route, only once a secret is configured.
+ * obeys the app and database sending switches (no secret configured: the route answers 404). Only this exact
+ * POST route, and only requests that carry a Bearer credential; anything else still needs a staff session.
  */
 const INTERNAL_SCHEDULER_PATHS = new Set(["/api/internal/followups/dispatch"]);
-const internalSecretSet = () => (process.env.NRR_INTERNAL_API_SECRET ?? "").length >= 32;
 
 export async function proxy(request: NextRequest) {
   if (IS_DEMO_MODE) return demoProxy(request);
@@ -94,7 +94,8 @@ export async function proxy(request: NextRequest) {
       && (request.headers.get("authorization") ?? "").startsWith("Bearer ")) {
     return NextResponse.next({ request });
   }
-  if (INTERNAL_SCHEDULER_PATHS.has(request.nextUrl.pathname) && request.method === "POST" && internalSecretSet()) {
+  if (INTERNAL_SCHEDULER_PATHS.has(request.nextUrl.pathname) && request.method === "POST"
+      && (request.headers.get("authorization") ?? "").startsWith("Bearer ")) {
     // No session work for the scheduler: internalAuth() in the route is the check.
     return NextResponse.next({ request });
   }
