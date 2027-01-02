@@ -347,15 +347,19 @@ async function followupPreviews(supabase: Awaited<ReturnType<typeof db>>, client
   return out;
 }
 
+/** SMS campaign states in which texts have gone out (some or all): the original's confirmed recipients are checked in the database. */
+const SMS_SENT_STATES = new Set(["sending", "completed", "failed", "paused", "uncertain"]);
+
 export async function listFollowupOrigins(clientId: string): Promise<{ id: string; kind: "email_campaign" | "sms_campaign"; name: string; sent: boolean; basis: string | null }[]> {
   const supabase = await db();
   const [{ data: em }, { data: sm }] = await Promise.all([
     supabase.from("nrr_campaigns").select("id, name, send_status, personalisation_basis").eq("client_id", clientId).order("created_at", { ascending: false }).limit(50),
-    supabase.from("nrr_sms_campaigns").select("id, name, status, personalisation_basis").eq("client_id", clientId).order("created_at", { ascending: false }).limit(50),
+    supabase.from("nrr_sms_campaigns").select("id, name, state, personalisation_basis").eq("client_id", clientId).order("created_at", { ascending: false }).limit(50),
   ]);
   return [
     ...((em ?? []) as any[]).map((c) => ({ id: c.id, kind: "email_campaign" as const, name: c.name, sent: c.send_status === "sent", basis: c.personalisation_basis ?? null })),
-    ...((sm ?? []) as any[]).map((c) => ({ id: c.id, kind: "sms_campaign" as const, name: c.name, sent: ["sent", "completed"].includes(c.status), basis: c.personalisation_basis ?? null })),
+    // A text campaign that has started sending can be followed up; the database then confirms which texts were really sent.
+    ...((sm ?? []) as any[]).map((c) => ({ id: c.id, kind: "sms_campaign" as const, name: c.name, sent: SMS_SENT_STATES.has(c.state), basis: c.personalisation_basis ?? null })),
   ];
 }
 
