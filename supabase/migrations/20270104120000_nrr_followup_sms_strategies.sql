@@ -408,6 +408,12 @@ end;
 $$;
 revoke all on function public.nrr_followup_service_backlog(text) from public, anon, authenticated;
 grant execute on function public.nrr_followup_service_backlog(text) to service_role;
+-- Reporting only: open to the server adapters' role exactly when the scheduler's own function already is (activated), never otherwise.
+do $g$ begin
+  if has_function_privilege('anon', 'public.nrr_followup_service_due(text, int)', 'execute') then
+    grant execute on function public.nrr_followup_service_backlog(text) to anon;
+  end if;
+end $g$;
 
 -- -----------------------------------------------------------------------------
 -- 6. Manual or automatic mode, chosen before approval (the scheduler only ever sends automatic sequences)

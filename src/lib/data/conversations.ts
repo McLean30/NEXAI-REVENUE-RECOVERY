@@ -254,16 +254,24 @@ export interface SequenceStep { stepNo: number; channel: "email" | "sms"; delayD
 export interface SequenceDetail extends SequenceRow {
   originCampaignId: string | null; originSmsCampaignId: string | null;
   /** timing "from_original": each step's days count from the original send (new sequences); otherwise from the previous step. */
-  settings: { expiry_days: number; quiet_start_hour: number; quiet_end_hour: number; max_attempts: number; min_gap_hours: number; timing?: "from_original" | "after_previous" };
+  settings: { expiry_days: number; quiet_start_hour: number; quiet_end_hour: number; max_attempts: number; min_gap_hours: number; timing?: "from_original" | "after_previous";
+    strategy?: "email" | "combined" | "sms" };
   /** The original campaign's personalisation basis and send time (follow-ups keep the same basis). */
   originBasis: string | null; originSentAt: string | null;
   crossChannelAck: boolean; steps: SequenceStep[];
   enrolments: { id: string; contactId: string; customerName: string; status: string; nextStep: number; nextDueAt: string | null; stopReason: string | null; heldReason: string | null }[];
-  attempts: { id: string; enrolmentId: string; stepNo: number; channel: string; status: string; claimedAt: string; customerName: string }[];
+  /** status is the provider's answer (accepted = taken by Brevo or the SMS gateway); deliveryStatus is the handset report for texts, when one arrives. */
+  attempts: { id: string; enrolmentId: string; stepNo: number; channel: string; status: string; claimedAt: string; customerName: string; deliveryStatus: string | null; deliveryStatusAt: string | null }[];
   audience: { origin: { ok: boolean; reason?: string; sent_at?: string }; eligible: number; excluded: number; held?: number; reasons: Record<string, number>; rows: { contact_id: string; eligible: boolean; reason: string | null }[];
-    policy?: FollowupPolicy } | null;
+    policy?: FollowupPolicy; channels?: FollowupChannels } | null;
   fingerprint: string | null;
+  clientName: string;
+  /** Each step exactly as a few eligible customers would receive it, from their verified facts (or why it would be held). */
+  previews: FollowupPreview[];
 }
+/** Among the eligible customers: how many can get email steps and SMS steps, and why the others can't (each channel needs its own permission). */
+export interface FollowupChannels { email_ok: number; sms_ok: number; email_reasons: Record<string, number>; sms_reasons: Record<string, number> }
+export interface FollowupPreview { customerName: string; steps: { stepNo: number; channel: "email" | "sms"; ok: boolean; subject: string | null; text: string | null; reason: string | null }[] }
 
 export async function listSequences(clientId: string): Promise<SequenceRow[] | NotReady> {
   const supabase = await db();
@@ -285,7 +293,7 @@ function mapSequence(s: any, en: any[]): SequenceRow {
 export async function getSequence(id: string): Promise<SequenceDetail | null | NotReady> {
   if (!isUuid(id)) return null;
   const supabase = await db();
-  const { data: s, error } = await supabase.from("nrr_followup_sequences").select("*, nrr_campaigns(name, personalisation_basis, sent_at), nrr_sms_campaigns(name, personalisation_basis)").eq("id", id).maybeSingle();
+  const { data: s, error } = await supabase.from("nrr_followup_sequences").select("*, nrr_campaigns(name, personalisation_basis, sent_at), nrr_sms_campaigns(name, personalisation_basis), nrr_clients(business_name)").eq("id", id).maybeSingle();
   if (missing(error)) return "not_ready";
   if (error) fail(error, "follow-up sequence");
   if (!s) return null;
@@ -298,17 +306,45 @@ export async function getSequence(id: string): Promise<SequenceDetail | null | N
   ]);
   const enrol = ((en.data ?? []) as any[]);
   const names = new Map(enrol.map((e) => [e.id, customerName(e.nrr_contacts)]));
+  const stepRows = ((steps.data ?? []) as any[]).map((x) => ({ stepNo: x.step_no as number, channel: x.channel as "email" | "sms", delayDays: x.delay_days as number, subject: x.subject as string | null, body: x.body as string, senderIdentity: x.sender_identity as string }));
+  const basis = s.nrr_campaigns?.personalisation_basis ?? s.nrr_sms_campaigns?.personalisation_basis ?? "first_name";
+  const sample = [...new Set([...enrol.filter((e) => ["pending", "due", "held"].includes(e.status)).map((e) => e.contact_id as string),
+    ...(((aud.data as { rows?: { contact_id: string; eligible: boolean }[] } | null)?.rows ?? []).filter((r) => r.eligible).map((r) => r.contact_id))])].slice(0, 3);
+  const previews = sample.length && stepRows.length ? await followupPreviews(supabase, s.client_id, sample, basis, stepRows) : [];
   return {
     ...mapSequence(s, enrol),
     originCampaignId: s.origin_campaign_id, originSmsCampaignId: s.origin_sms_campaign_id, settings: s.settings, crossChannelAck: s.cross_channel_ack,
     originBasis: s.nrr_campaigns?.personalisation_basis ?? s.nrr_sms_campaigns?.personalisation_basis ?? null,
     originSentAt: (aud.data as { origin?: { sent_at?: string } } | null)?.origin?.sent_at ?? s.nrr_campaigns?.sent_at ?? null,
-    steps: ((steps.data ?? []) as any[]).map((x) => ({ stepNo: x.step_no, channel: x.channel, delayDays: x.delay_days, subject: x.subject, body: x.body, senderIdentity: x.sender_identity })),
+    steps: stepRows,
     enrolments: enrol.map((e) => ({ id: e.id, contactId: e.contact_id, customerName: customerName(e.nrr_contacts), status: e.status, nextStep: e.next_step, nextDueAt: e.next_due_at, stopReason: e.stop_reason, heldReason: e.held_reason })),
-    attempts: ((at.data ?? []) as any[]).map((a) => ({ id: a.id, enrolmentId: a.enrolment_id, stepNo: a.step_no, channel: a.channel, status: a.status, claimedAt: a.claimed_at, customerName: names.get(a.enrolment_id) ?? "Customer" })),
+    attempts: ((at.data ?? []) as any[]).map((a) => ({ id: a.id, enrolmentId: a.enrolment_id, stepNo: a.step_no, channel: a.channel, status: a.status, claimedAt: a.claimed_at, customerName: names.get(a.enrolment_id) ?? "Customer",
+      deliveryStatus: a.delivery_status ?? null, deliveryStatusAt: a.delivery_status_at ?? null })),
     audience: aud.data ?? null,
     fingerprint: fp.data ?? null,
+    clientName: s.nrr_clients?.business_name ?? "",
+    previews,
   };
+}
+
+/** Render every step for a few customers from their verified facts, the same way the dispatcher does (nothing invented; a missing fact shows why it would be held). */
+async function followupPreviews(supabase: Awaited<ReturnType<typeof db>>, clientId: string, contactIds: string[], basis: string, steps: SequenceStep[]): Promise<FollowupPreview[]> {
+  const { parseContext, renderPersonalised } = await import("@/lib/personalisation/render");
+  const { data } = await supabase.rpc("nrr_personalisation_contexts", { p_client_id: clientId, p_contact_ids: contactIds, p_basis: basis });
+  const now = new Date();
+  const out: FollowupPreview[] = [];
+  for (const raw of (data ?? []) as unknown[]) {
+    const ctx = parseContext(raw);
+    if (!ctx) continue;
+    const opt = { expectedClientId: clientId, expectedCustomerId: ctx.customer_id, kind: "follow_up" as const, now };
+    out.push({ customerName: ctx.first_name ?? "Customer", steps: steps.map((st) => {
+      const body = renderPersonalised(st.body, ctx, opt);
+      const subject = st.channel === "email" && st.subject ? renderPersonalised(st.subject, ctx, { ...opt, partOfMessage: true }) : null;
+      const bad = !body.ok ? body : subject && !subject.ok ? subject : null;
+      return { stepNo: st.stepNo, channel: st.channel, ok: !bad, subject: subject?.ok ? subject.text : null, text: body.ok ? body.text : null, reason: bad && !bad.ok ? bad.reason : null };
+    }) });
+  }
+  return out;
 }
 
 export async function listFollowupOrigins(clientId: string): Promise<{ id: string; kind: "email_campaign" | "sms_campaign"; name: string; sent: boolean; basis: string | null }[]> {

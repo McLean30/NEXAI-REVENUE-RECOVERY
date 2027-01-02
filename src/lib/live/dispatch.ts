@@ -212,28 +212,63 @@ export async function dispatchFollowupAttempt(attemptId: string, d: DispatchDeps
   return { status: out.outcome, reason: out.outcome === "accepted" ? undefined : out.error };
 }
 
-export interface WorkerReport { acquired: boolean; claimed: number; dispatched: number; blocked: number; failed: number; uncertain: number; errors: string[] }
+export interface WorkerReport {
+  acquired: boolean; claimed: number; dispatched: number; blocked: number; failed: number; uncertain: number; errors: string[];
+  /** Claim-then-send rounds this run. */
+  batches?: number;
+  /** True when the run stopped starting new sends to stay inside its time limit (the rest wait, nothing is lost). */
+  stoppedForTime?: boolean;
+  /** What is still waiting after this run: due steps not yet claimed, and claimed steps not yet sent. Null if it couldn't be read. */
+  backlog?: { dueUnclaimed: number; claimedWaiting: number } | null;
+}
 
-/** The scheduled worker: one at a time (lease), auto-claims (automatic mode only), then dispatches claimed attempts. */
-export async function runFollowupWorker(d: DispatchDeps, trigger: "schedule" | "manual" = "schedule"): Promise<WorkerReport> {
+/** Steps claimed per round: small, so a reply or STOP that arrives during the run is seen before the next customer is claimed. */
+export const FOLLOWUP_BATCH = 10;
+/** New sends start only within this time (an SMS through NRR 07 can take up to 55 s to answer; the route allows 90 s). */
+export const FOLLOWUP_TIME_BUDGET_MS = 25_000;
+
+/**
+ * The scheduled worker: one at a time (lease). In rounds of FOLLOWUP_BATCH it claims due steps (automatic mode only;
+ * every database check, quiet hours, provider limits) and sends the claimed ones, until nothing is left or the time
+ * budget is used. Anything left is reported as backlog and picked up by the next run; nothing is skipped or sent twice.
+ */
+export async function runFollowupWorker(d: DispatchDeps & { budgetMs?: number; batch?: number }, trigger: "schedule" | "manual" = "schedule"): Promise<WorkerReport> {
   const env = d.env ?? process.env;
   const cfg = liveConfig(env);
-  const rep: WorkerReport = { acquired: false, claimed: 0, dispatched: 0, blocked: 0, failed: 0, uncertain: 0, errors: [] };
+  const rep: WorkerReport = { acquired: false, claimed: 0, dispatched: 0, blocked: 0, failed: 0, uncertain: 0, errors: [], batches: 0, stoppedForTime: false, backlog: null };
   if (!cfg.secret || !cfg.followups) { rep.errors.push("Follow-up dispatch isn't enabled."); return rep; }
   const holder = randomUUID();
   const { data: lease, error } = await d.db.rpc("nrr_worker_begin", { p_secret: cfg.secret, p_worker: "followup_dispatch", p_holder: holder, p_trigger: trigger, p_ttl_seconds: 300 });
   if (error || !lease?.acquired) { if (error) rep.errors.push(err(error)); return rep; }
   rep.acquired = true;
+  const clock = () => (d.now?.() ?? new Date()).getTime();
+  const started = clock();
+  const budget = d.budgetMs ?? FOLLOWUP_TIME_BUDGET_MS;
+  const outOfTime = () => clock() - started >= budget;
+  const seen = new Set<string>();
   let status = "succeeded";
   try {
-    const { data: due } = await d.db.rpc("nrr_followup_service_due", { p_secret: cfg.secret, p_limit: 50 });
-    rep.claimed = (due?.claimed ?? []).length;
-    const { data: pending } = await d.db.rpc("nrr_followup_service_pending", { p_secret: cfg.secret, p_limit: 50 });
-    for (const id of (pending ?? []) as string[]) {
-      const r = await dispatchFollowupAttempt(id, d);
-      if (r.status === "accepted") rep.dispatched++; else if (r.status === "blocked") rep.blocked++; else if (r.status === "failed") rep.failed++; else if (r.status === "uncertain") rep.uncertain++;
+    rounds: for (let round = 0; round < 50; round++) {
+      if (outOfTime()) { rep.stoppedForTime = true; break; }
+      const { data: due, error: de } = await d.db.rpc("nrr_followup_service_due", { p_secret: cfg.secret, p_limit: d.batch ?? FOLLOWUP_BATCH });
+      if (de) { rep.errors.push(err(de)); break; }
+      const claimedNow = ((due?.claimed ?? []) as unknown[]).length;
+      rep.claimed += claimedNow;
+      const { data: pending, error: pe } = await d.db.rpc("nrr_followup_service_pending", { p_secret: cfg.secret, p_limit: 50 });
+      if (pe) { rep.errors.push(err(pe)); break; }
+      const fresh = ((pending ?? []) as string[]).filter((id) => !seen.has(id));
+      rep.batches = (rep.batches ?? 0) + 1;
+      for (const id of fresh) {
+        if (outOfTime()) { rep.stoppedForTime = true; break rounds; }
+        seen.add(id);
+        const r = await dispatchFollowupAttempt(id, d);
+        if (r.status === "accepted") rep.dispatched++; else if (r.status === "blocked") rep.blocked++; else if (r.status === "failed") rep.failed++; else if (r.status === "uncertain") rep.uncertain++;
+      }
+      if (!claimedNow && !fresh.length) break;
     }
-    if (rep.failed || rep.uncertain) status = "partial";
+    const { data: bl, error: be } = await d.db.rpc("nrr_followup_service_backlog", { p_secret: cfg.secret });
+    if (!be && bl) rep.backlog = { dueUnclaimed: Number(bl.due_unclaimed ?? 0), claimedWaiting: Number(bl.claimed_waiting ?? 0) };
+    if (rep.failed || rep.uncertain || rep.stoppedForTime || (rep.backlog && (rep.backlog.dueUnclaimed || rep.backlog.claimedWaiting))) status = "partial";
   } catch (e) {
     status = "failed"; rep.errors.push(e instanceof Error ? e.message.slice(0, 200) : "worker error");
   } finally {

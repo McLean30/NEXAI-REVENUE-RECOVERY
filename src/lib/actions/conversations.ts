@@ -329,7 +329,8 @@ const stepSchema = z.object({ step_no: z.number().int().min(1).max(5), channel: 
 export async function saveSequenceAction(input: unknown): Promise<Result<string>> {
   const p = z.object({ id: uuid.nullable(), clientId: uuid, name: z.string().trim().min(2).max(80), originKind: z.enum(["email_campaign", "sms_campaign"]), originId: uuid,
     settings: z.object({ expiry_days: z.number().int().min(1).max(120), quiet_start_hour: z.number().int().min(0).max(23), quiet_end_hour: z.number().int().min(0).max(23),
-      max_attempts: z.number().int().min(1).max(5), min_gap_hours: z.number().int().min(24).max(720), timing: z.enum(["from_original", "after_previous"]).optional() }).strict(),
+      max_attempts: z.number().int().min(1).max(5), min_gap_hours: z.number().int().min(24).max(720), timing: z.enum(["from_original", "after_previous"]).optional(),
+      strategy: z.enum(["email", "combined", "sms"]).optional() }).strict(),
     steps: z.array(stepSchema).min(1).max(5) }).strict().safeParse(input);
   if (!p.success) return fail("invalid", "Check the sequence: 1–5 steps, each with a delay, text and sender.");
   if (p.data.settings.timing === "from_original" && p.data.steps.some((st, i) => i > 0 && st.delay_days <= p.data.steps[i - 1].delay_days))
@@ -349,18 +350,34 @@ export async function approveSequenceAction(input: unknown): Promise<Result> {
   // Follow-ups keep the original campaign's personalisation: if it used service or quotation history, every step must
   // say so (otherwise each step would be held at dispatch). Checked here so the problem is fixed before approval.
   const supabase = await db();
-  const { data: seq } = await supabase.from("nrr_followup_sequences").select("nrr_campaigns(personalisation_basis), nrr_sms_campaigns(personalisation_basis), nrr_followup_steps(step_no, subject, body)").eq("id", p.data.id).maybeSingle();
+  const { data: seq } = await supabase.from("nrr_followup_sequences").select("nrr_campaigns(personalisation_basis), nrr_sms_campaigns(personalisation_basis), nrr_clients(business_name), nrr_followup_steps(step_no, channel, subject, body)").eq("id", p.data.id).maybeSingle();
   if (seq) {
     const basis = seq.nrr_campaigns?.personalisation_basis ?? seq.nrr_sms_campaigns?.personalisation_basis ?? null;
     const { historyUseProblem } = await import("@/lib/personalisation/render");
-    for (const st of ((seq.nrr_followup_steps ?? []) as { step_no: number; subject: string | null; body: string }[]).sort((x, y) => x.step_no - y.step_no)) {
+    const { checkSmsBody } = await import("@/lib/sms/compose");
+    for (const st of ((seq.nrr_followup_steps ?? []) as { step_no: number; channel: string; subject: string | null; body: string }[]).sort((x, y) => x.step_no - y.step_no)) {
       const hp = historyUseProblem(`${st.subject ?? ""}\n${st.body}`, basis);
       if (hp) return fail("invalid", `Step ${st.step_no}: ${hp}`);
+      // A text must say who it is from, carry STOP wording and stay within the segment limit once personalised.
+      if (st.channel === "sms") {
+        const block = checkSmsBody(st.body, seq.nrr_clients?.business_name ?? "").problems.find((x) => x.severity === "block");
+        if (block) return fail("invalid", `Step ${st.step_no} (SMS): ${block.message}`);
+      }
     }
   }
   const r = await rpc("nrr_followup_approve", { p_sequence_id: p.data.id, p_version: p.data.version, p_fingerprint: p.data.fingerprint, p_cross_channel_ack: p.data.crossChannel }, "Couldn't approve.");
   if (!r.ok) return r;
   revalidatePath("/campaign-studio/follow-ups"); revalidatePath(`/campaign-studio/follow-ups/${p.data.id}`); return ok(undefined);
+}
+
+/** Manual (a person sends each due step) or automatic (the daily scheduler sends due steps). Drafts only; the change withdraws any review. */
+export async function sequenceModeAction(input: unknown): Promise<Result> {
+  const p = z.object({ id: uuid, mode: z.enum(["manual", "auto"]) }).strict().safeParse(input);
+  if (!p.success) return fail("invalid", "Invalid request.");
+  const a = await authorise("edit"); if (!a.ok) return a;
+  const r = await rpc("nrr_followup_set_mode", { p_sequence_id: p.data.id, p_mode: p.data.mode }, "Couldn't change the mode.");
+  if (!r.ok) return r;
+  revalidatePath(`/campaign-studio/follow-ups/${p.data.id}`); return ok(undefined);
 }
 
 export async function sequenceStatusAction(input: unknown): Promise<Result> {

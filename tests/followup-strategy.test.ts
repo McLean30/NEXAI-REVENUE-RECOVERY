@@ -90,3 +90,96 @@ describe("campaign status wording", () => {
     expect(campaignStatusLabel(false, "sent").label).toMatch(/^DEMO DRAFT/);
   });
 });
+
+// ============================================================ SMS and combined strategies
+import { STRATEGIES, nextDailyRun, strategiesFor, strategyOf, strategySettings, strategySteps } from "@/lib/followups/templates";
+import { checkSmsBody } from "@/lib/sms/compose";
+import { analyseSms } from "@/lib/sms/segments";
+
+describe("strategies", () => {
+  const E = "Clyde Boilers <office@clyde.test>", M = "Clyde Boilers mobile";
+  it("email only: Day 4 email, Day 8 email", () => {
+    expect(strategySteps("email", "completed_service", E, M).map((s) => [s.channel, s.delay_days, s.sender_identity])).toEqual([["email", 4, E], ["email", 8, E]]);
+    expect(strategySettings("email")).toMatchObject({ max_attempts: 2, timing: "from_original", strategy: "email" });
+  });
+  it("email then SMS: Day 4 email, Day 8 SMS from the client's registered phone", () => {
+    const s = strategySteps("combined", "completed_service", E, M);
+    expect(s.map((x) => [x.channel, x.delay_days, x.sender_identity, x.subject === null])).toEqual([["email", 4, E, false], ["sms", 8, M, true]]);
+    // The Day 4 email isn't the last message, so it keeps the first-follow-up wording (no "won't follow up again").
+    expect(s[0].body).not.toMatch(/won't follow up again/);
+  });
+  it("SMS only: one Day 4 text and no further contact", () => {
+    expect(strategySteps("sms", "quote", E, M).map((x) => [x.channel, x.delay_days])).toEqual([["sms", 4]]);
+    expect(strategySettings("sms").max_attempts).toBe(1);
+  });
+  it("an email original offers email or email-then-SMS; an SMS original offers SMS", () => {
+    expect(strategiesFor("email_campaign")).toEqual(["email", "combined"]);
+    expect(strategiesFor("sms_campaign")).toEqual(["sms"]);
+    expect(STRATEGIES.combined.origin).toBe("email_campaign");
+  });
+  it("recognises what a sequence's steps amount to (existing sequences are never relabelled by force)", () => {
+    expect(strategyOf([{ channel: "email" }, { channel: "email" }])).toBe("email");
+    expect(strategyOf([{ channel: "email" }, { channel: "sms" }])).toBe("combined");
+    expect(strategyOf([{ channel: "sms" }])).toBe("sms");
+    expect(strategyOf([{ channel: "sms" }, { channel: "email" }])).toBe("custom");
+  });
+});
+
+describe("SMS follow-up text", () => {
+  const now = new Date("2027-01-05T12:00:00Z");
+  const opt = { expectedClientId: CID, expectedCustomerId: KID, kind: "follow_up" as const, now };
+  it("every default text names the business, has working STOP wording and passes the SMS checks", () => {
+    for (const basis of ["completed_service", "quote", "first_name"]) {
+      const body = strategySteps("sms", basis, "", "m")[0].body;
+      const c = checkSmsBody(body, "Clyde Boilers");
+      expect(c.canSubmit, basis).toBe(true);
+      expect(body).toMatch(/\{\{business_name\}\}/);
+      expect(body).toMatch(/Reply STOP to opt out\.$/);
+      expect(historyUseProblem(body, basis)).toBeNull();
+    }
+  });
+  it("renders a short, natural text from recorded facts only (one part, GSM-7)", () => {
+    const r = renderPersonalised(strategySteps("combined", "completed_service", "", "m")[1].body, ctx(), opt);
+    expect(r.ok && r.text).toBe("Hi Ailsa, it's Clyde Boilers. Just checking in about your annual boiler service: reply to this text if you'd like us to book it. Reply STOP to opt out.");
+    const a = analyseSms(r.ok ? r.text : "");
+    expect([a.encoding, a.segments]).toEqual(["GSM-7", 1]);
+  });
+  it("a customer without the history the text needs is held, never sent generic text", () => {
+    const r = renderPersonalised(strategySteps("sms", "completed_service", "", "m")[0].body, ctx({ history: null, ok: false, missing: ["history"], reason: "No completed service recorded." }), opt);
+    expect(r.ok).toBe(false);
+  });
+  it("counts Unicode: an emoji or curly quote makes the text UCS-2 with fewer characters per part", () => {
+    const plain = analyseSms("x".repeat(160));
+    const uni = analyseSms(`${"x".repeat(70)}\u2019`);   // 71 characters: over the 70 that fit in one Unicode part
+    expect([plain.segments, plain.encoding]).toEqual([1, "GSM-7"]);
+    expect([uni.segments, uni.encoding]).toEqual([2, "UCS-2"]);
+    expect(checkSmsBody("Hi {first_name}, it\u2019s {business_name}. Reply STOP to opt out.", "Clyde Boilers").problems.map((p) => p.code)).toContain("unicode");
+  });
+  it("is refused without the business name or STOP wording", () => {
+    const codes = checkSmsBody("Hi {{first_name}}, just checking in. Reply if you want it.", "Clyde Boilers").problems.map((p) => p.code);
+    expect(codes).toEqual(expect.arrayContaining(["no_client_name", "no_opt_out"]));
+  });
+});
+
+describe("once-daily scheduler", () => {
+  it("a step due at 08:00 is sent at the 10:00 run that day; one due at 11:00 waits for tomorrow's run", () => {
+    expect(nextDailyRun(new Date("2027-01-05T08:00:00Z"), 10, 20, 9)?.toISOString()).toBe("2027-01-05T10:00:00.000Z");
+    expect(nextDailyRun(new Date("2027-01-05T11:00:00Z"), 10, 20, 9)?.toISOString()).toBe("2027-01-06T10:00:00.000Z");
+  });
+  it("uses UK time (10:00 BST is 09:00 UTC in summer)", () => {
+    expect(nextDailyRun(new Date("2027-07-05T07:00:00Z"), 10, 20, 9)?.toISOString()).toBe("2027-07-05T09:00:00.000Z");
+  });
+  it("never schedules a run inside the sequence's quiet hours", () => {
+    expect(nextDailyRun(new Date("2027-01-05T08:00:00Z"), 10, 8, 12)).toBeNull();
+  });
+  it("the breakdown shows texts accepted, delivered to the handset and not sent for lack of SMS permission", () => {
+    const b = followupBreakdown({ steps: 2, quiet: { start: 20, end: 9 }, audience: { eligible: 3, excluded: 0, reasons: {} },
+      enrolments: [
+        { status: "completed", nextStep: 3, nextDueAt: null, stopReason: "All steps sent", heldReason: null },
+        { status: "stopped", nextStep: 2, nextDueAt: null, stopReason: "Not eligible for SMS (no recorded SMS marketing permission): the SMS step isn't sent, and nothing is sent in its place", heldReason: null },
+        { status: "stopped", nextStep: 2, nextDueAt: null, stopReason: "Customer responded (email)", heldReason: null }],
+      attempts: [{ stepNo: 1, status: "accepted", channel: "email" }, { stepNo: 1, status: "accepted", channel: "email" }, { stepNo: 1, status: "accepted", channel: "email" },
+        { stepNo: 2, status: "accepted", channel: "sms", deliveryStatus: "delivered" }] }, new Date("2027-01-20T12:00:00Z"));
+    expect(b).toMatchObject({ emailSent: 3, smsSent: 1, smsDelivered: 1, smsNotEligible: 1, responded: 1, completed: 1, stopped: 2 });
+  });
+});

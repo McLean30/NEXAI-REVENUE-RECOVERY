@@ -50,7 +50,7 @@ async function Live({ searchParams }: { searchParams: PageProps<"/campaign-studi
       {canEditClients(staff.role) && (
         <section aria-labelledby="new-h">
           <h2 id="new-h" className="mb-2 text-[15px] font-semibold text-navy">New sequence</h2>
-          <SequenceEditor clientId={client.id} origins={origins} existing={null} senderEmail={registeredSenderIdentity(sender === "not_ready" ? null : sender)} smsSender={`${client.name} mobile`} />
+          <SequenceEditor clientId={client.id} clientName={client.name} origins={origins} existing={null} senderEmail={registeredSenderIdentity(sender === "not_ready" ? null : sender)} smsSender={`${client.name} mobile`} />
         </section>
       )}
     </div>

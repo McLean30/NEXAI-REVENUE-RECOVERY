@@ -188,6 +188,29 @@ describe("follow-up worker", () => {
     expect(r).toMatchObject({ acquired: true, blocked: 1, dispatched: 0 });
     expect(db.calls.at(-1)?.fn).toBe("nrr_worker_end");
   });
+  it("works through more due steps than one batch in rounds, never sending one twice, and reports what is left", async () => {
+    const ids = Array.from({ length: 23 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    let queue = [...ids]; const claimedWaiting: string[] = [];
+    const db = fakeDb({ nrr_worker_begin: () => ({ acquired: true, run_id: CID }),
+      nrr_followup_service_due: (a) => { const n = Number(a.p_limit); const c = queue.slice(0, n); queue = queue.slice(n); claimedWaiting.push(...c); return { claimed: c }; },
+      nrr_followup_service_pending: () => [...claimedWaiting],
+      nrr_followup_dispatch_begin: (a) => { claimedWaiting.splice(claimedWaiting.indexOf(String(a.p_attempt_id)), 1); return { status: "blocked", reason: "Customer responded" }; },
+      nrr_followup_service_backlog: () => ({ due_unclaimed: queue.length, claimed_waiting: claimedWaiting.length }), nrr_worker_end: () => null });
+    const r = await runFollowupWorker({ db, env, batch: 10 });
+    expect(r).toMatchObject({ claimed: 23, blocked: 23, stoppedForTime: false, backlog: { dueUnclaimed: 0, claimedWaiting: 0 } });
+    expect(db.calls.filter((c) => c.fn === "nrr_followup_dispatch_begin").map((c) => c.args.p_attempt_id).sort()).toEqual(ids);
+    expect(db.calls.filter((c) => c.fn === "nrr_followup_service_due").every((c) => c.args.p_limit === 10)).toBe(true);
+  });
+  it("stops starting new sends at its time limit and reports the backlog (the next run carries on)", async () => {
+    let t = 0;
+    const db = fakeDb({ nrr_worker_begin: () => ({ acquired: true, run_id: CID }), nrr_followup_service_due: () => ({ claimed: ["a", "b", "c"] }),
+      nrr_followup_service_pending: () => [RID, CID, "33333333-3333-4333-8333-333333333333"],
+      nrr_followup_dispatch_begin: () => { t += 20_000; return { status: "blocked", reason: "x" }; },
+      nrr_followup_service_backlog: () => ({ due_unclaimed: 40, claimed_waiting: 1 }), nrr_worker_end: () => null });
+    const r = await runFollowupWorker({ db, env, now: () => new Date(Date.UTC(2027, 0, 5, 10) + t) });
+    expect(r).toMatchObject({ blocked: 2, stoppedForTime: true, backlog: { dueUnclaimed: 40, claimedWaiting: 1 } });
+    expect(db.calls.find((c) => c.fn === "nrr_worker_end")?.args.p_status).toBe("partial");
+  });
 });
 
 describe("phone alerts", () => {
